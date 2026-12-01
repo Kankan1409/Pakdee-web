@@ -1310,6 +1310,48 @@ export const DatabaseService = {
     return roomA.trim().toLowerCase() === roomB.trim().toLowerCase();
   },
 
+  /**
+   * ตรวจก่อนผูก LINE กับห้อง (ยึดผู้เช่าที่ยังพักอยู่ในหน้าแผนผังเท่านั้น — ย้ายออกแล้วห้องว่าง ผูกใหม่ได้)
+   * - room_taken: ห้องนี้ผูกกับ LINE คนอื่นอยู่
+   * - line_taken: LINE นี้ผูกกับห้องอื่นที่ยังพักอยู่แล้ว
+   */
+  checkLineBindingConflict(
+    propertyId: string,
+    roomNumber: string,
+    lineUserId: string
+  ): { ok: true } | { ok: false; reason: "room_taken" | "line_taken"; roomNumber: string; propertyId?: string } {
+    const propId = propertyId || this.getActivePropertyId() || "prop-1";
+    const cleanRoom = roomNumber.trim();
+    const norm = (num: string) => {
+      const clean = (num || "").trim();
+      return /^\d+$/.test(clean) ? String(Number(clean)) : clean.toLowerCase();
+    };
+    const allRooms = this.getAllRawRooms();
+    const allTenants = getLocal<Tenant[]>(KEYS.TENANTS, []);
+    const boundLineOf = (r: Room): string | undefined => {
+      const cur = r.currentTenant;
+      if (!cur || r.status === "vacant") return undefined;
+      return cur.lineUserId || allTenants.find((t) => t.id === cur.id)?.lineUserId || undefined;
+    };
+    const target = allRooms.find(
+      (r) =>
+        (r.propertyId || "prop-1") === (propId || "prop-1") &&
+        (r.roomNumber.trim().toLowerCase() === cleanRoom.toLowerCase() || norm(r.roomNumber) === norm(cleanRoom))
+    );
+
+    if (target) {
+      const bound = boundLineOf(target);
+      if (bound && bound !== lineUserId) {
+        return { ok: false, reason: "room_taken", roomNumber: target.roomNumber, propertyId: target.propertyId };
+      }
+    }
+    const other = allRooms.find((r) => r !== target && boundLineOf(r) === lineUserId);
+    if (other) {
+      return { ok: false, reason: "line_taken", roomNumber: other.roomNumber, propertyId: other.propertyId };
+    }
+    return { ok: true };
+  },
+
   async bindTenantLineUser(
     propertyId: string,
     roomNumber: string,

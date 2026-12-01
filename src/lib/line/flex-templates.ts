@@ -807,6 +807,57 @@ export function buildWelcomeFlexMessage(branchName = "หอพัก") {
   };
 }
 
+/** Postback ปุ่มเลือกอาคารในข้อความต้อนรับเพื่อนใหม่ */
+export const CHOOSE_BUILDING_POSTBACK = "action=choose_building&propId=";
+
+/**
+ * 4b. ทักทายเพื่อนใหม่: การ์ดให้เลือกอาคารที่พัก (1 ปุ่มต่อ 1 สาขาที่ใช้ LINE OA นี้)
+ */
+export function buildChooseBuildingFlexMessage(buildings: { id: string; name: string }[]) {
+  return {
+    type: "flex",
+    altText: "กรุณาเลือกอาคารที่คุณพักอยู่",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#059669",
+        paddingAll: "16px",
+        contents: [
+          { type: "text", text: "🏢 เลือกอาคารที่คุณพักอยู่", color: "#FFFFFF", size: "md", weight: "bold" },
+          {
+            type: "text",
+            text: "แตะชื่ออาคาร แล้วพิมพ์เลขห้องของคุณ",
+            color: "#D1FAE5",
+            size: "xs",
+            margin: "xs",
+            wrap: true,
+          },
+        ],
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "12px",
+        spacing: "sm",
+        contents: buildings.map((b) => ({
+          type: "button",
+          style: "secondary",
+          height: "sm",
+          action: {
+            type: "postback",
+            label: b.name.slice(0, 40),
+            data: `${CHOOSE_BUILDING_POSTBACK}${b.id}`,
+            displayText: b.name.slice(0, 300),
+          },
+        })),
+      },
+    },
+  };
+}
+
 /**
  * 5. สร้าง Flex Message สำหรับประกาศข่าวสาร Broadcast ประจำหอพัก
  */

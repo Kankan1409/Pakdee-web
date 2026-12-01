@@ -1,5 +1,6 @@
 import { rememberPublicOrigin } from "@/lib/public-origin";
 import { branchLineToken, branchLineSecret } from "@/lib/line/branch-line-config";
+import { branchOwnerKey } from "@/lib/branch-ownership";
 import { CONTRACT_SIGN_POSTBACK } from "@/lib/line/contract-signing";
 import { NextRequest, NextResponse } from "next/server";
 import { DatabaseService } from "@/lib/database.service";
@@ -18,9 +19,29 @@ import {
   buildInvoiceFlexMessage,
   buildReceiptFlexMessage,
   buildRepairTicketFlexMessage,
-  buildWelcomeFlexMessage,
+  buildChooseBuildingFlexMessage,
+  CHOOSE_BUILDING_POSTBACK,
   getDefaultQuickReply,
 } from "@/lib/line/flex-templates";
+
+// อาคารที่เพื่อนใหม่เลือกไว้ (LINE userId → propId) รอให้พิมพ์เลขห้อง — อยู่ในหน่วยความจำ 1 วัน
+const CHOSEN_BUILDING_TTL_MS = 24 * 60 * 60 * 1000;
+const chosenBuildingStore = (globalThis as any).__pakdeeChosenBuilding as
+  | Map<string, { propId: string; at: number }>
+  | undefined;
+const chosenBuilding: Map<string, { propId: string; at: number }> =
+  chosenBuildingStore || ((globalThis as any).__pakdeeChosenBuilding = new Map());
+
+function getChosenBuilding(userId: string | undefined): string | undefined {
+  if (!userId) return undefined;
+  const hit = chosenBuilding.get(userId);
+  if (!hit) return undefined;
+  if (Date.now() - hit.at > CHOSEN_BUILDING_TTL_MS) {
+    chosenBuilding.delete(userId);
+    return undefined;
+  }
+  return hit.propId;
+}
 import { generatePromptPayQRCodeUrl } from "@/lib/promptpay";
 import type { BranchSettingsDetail, Property } from "@/types/dormitory";
 
@@ -49,6 +70,8 @@ async function resolveWebhookBranchContext(
 
   let hasConfiguredSecret = false;
   const matched: WebhookBranchContext[] = [];
+  // สาขาที่ยังไม่ได้ตั้ง LINE OA — ใช้ OA ของสาขาอื่นในบัญชีเดียวกันได้ (ขึ้นเป็นอาคารให้เลือก)
+  const withoutOa: { propId: string; property: Property | null; settings: BranchSettingsDetail }[] = [];
 
   for (const propId of candidateIds) {
     const property = await DatabaseService.getProperty(propId);
@@ -56,6 +79,10 @@ async function resolveWebhookBranchContext(
     const channelSecret = branchLineSecret(settings);
     const channelAccessToken =
       branchLineToken(settings);
+
+    if (!channelSecret.trim()) {
+      withoutOa.push({ propId, property, settings });
+    }
 
     if (channelSecret.trim()) {
       hasConfiguredSecret = true;
@@ -79,6 +106,22 @@ async function resolveWebhookBranchContext(
   if (matched.length === 0) {
     console.warn("[LINE-WEBHOOK] Unauthorized: Invalid HMAC-SHA256 signature");
     return { ok: false, status: 401, error: "Invalid webhook signature" };
+  }
+
+  const ownerKeys = new Set(matched.map((m) => branchOwnerKey(m.property)).filter(Boolean));
+  const base = matched[0];
+  for (const b of withoutOa) {
+    const key = branchOwnerKey(b.property);
+    if (!key || !ownerKeys.has(key)) continue;
+    matched.push({
+      propId: b.propId,
+      property: b.property,
+      settings: b.settings,
+      channelSecret: base.channelSecret,
+      channelAccessToken: base.channelAccessToken,
+      branchName: b.settings?.branchName || b.property?.name || "หอพัก",
+      promptpayNumber: b.settings?.promptpayNumber || b.property?.promptpayNumber || "",
+    });
   }
   return { ok: true, contexts: matched };
 }
@@ -134,7 +177,11 @@ export async function POST(req: NextRequest) {
     let selectedCtx = resolved.contexts[0];
     if (resolved.contexts.length > 1) {
       const firstUserId = events.find((e) => e?.source?.userId)?.source?.userId;
-      if (firstUserId) {
+      const chosenPropId = getChosenBuilding(firstUserId);
+      const chosenCtx = chosenPropId && resolved.contexts.find((c) => c.propId === chosenPropId);
+      if (chosenCtx) {
+        selectedCtx = chosenCtx;
+      } else if (firstUserId) {
         for (const ctx of resolved.contexts) {
           const tenantMatch = await DatabaseService.getTenantByLineUser(firstUserId, ctx.propId);
           if (tenantMatch) {
@@ -172,10 +219,35 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // Event: Follow (ผู้เช่าแอดไลน์เข้ามาใหม่)
+      // Event: Follow (เพิ่มเพื่อนใหม่) → 1) ทักทาย 2) การ์ดเลือกอาคาร (สาขาที่ใช้ LINE OA นี้ จากฐานข้อมูล)
       if (event.type === "follow") {
-        const welcomeFlex = buildWelcomeFlexMessage(branchName);
-        await sendReply([welcomeFlex]);
+        const buildings = resolved.contexts.map((c) => ({ id: c.propId, name: c.branchName }));
+        const greetingName = buildings.length === 1 ? buildings[0].name : "หอพักของเรา";
+        await sendReply([
+          {
+            type: "text",
+            text: `สวัสดีครับ 🙏 ยินดีต้อนรับสู่ ${greetingName}\n\nขอบคุณที่เพิ่มเพื่อนนะครับ กรุณาเลือกอาคารที่คุณพักอยู่ แล้วพิมพ์เลขห้อง เพื่อรับบิลค่าเช่าทาง LINE ทุกเดือนครับ`,
+          },
+          buildChooseBuildingFlexMessage(buildings),
+        ]);
+        continue;
+      }
+
+      // Event: Postback กดเลือกอาคาร → 3) ให้พิมพ์เลขห้อง
+      if (event.type === "postback" && String(event.postback?.data || "").startsWith(CHOOSE_BUILDING_POSTBACK)) {
+        const propId = String(event.postback.data).slice(CHOOSE_BUILDING_POSTBACK.length);
+        const ctx = resolved.contexts.find((c) => c.propId === propId);
+        if (!ctx || !userId) {
+          await sendReply([{ type: "text", text: "ไม่พบอาคารนี้ในระบบแล้ว กรุณาติดต่อผู้จัดการหอพักครับ" }]);
+          continue;
+        }
+        chosenBuilding.set(userId, { propId, at: Date.now() });
+        await sendReply([
+          {
+            type: "text",
+            text: `✅ เลือก ${ctx.branchName} แล้ว\n\n✏️ กรุณาพิมพ์เลขห้องของคุณ เช่น 101 แล้วกดส่งได้เลยครับ`,
+          },
+        ]);
         continue;
       }
 
@@ -202,6 +274,27 @@ export async function POST(req: NextRequest) {
             const requestedRoom = roomMatch[1];
             console.log(`[LINE-WEBHOOK] Attempting room binding: room=${requestedRoom} user=${userId}`);
 
+            // กันผูกซ้ำ: ห้องที่ผูก LINE คนอื่นอยู่ / LINE ที่ผูกห้องอื่นอยู่ — ผูกใหม่ได้เมื่อผู้เช่าเดิมย้ายออกแล้ว
+            const conflict = DatabaseService.checkLineBindingConflict(activePropId, requestedRoom, userId);
+            if (!conflict.ok) {
+              const otherBranch =
+                conflict.propertyId && conflict.propertyId !== activePropId
+                  ? resolved.contexts.find((c) => c.propId === conflict.propertyId)?.branchName
+                  : undefined;
+              const where = `ห้อง ${conflict.roomNumber}${otherBranch ? ` (${otherBranch})` : ""}`;
+              await sendReply([
+                {
+                  type: "text",
+                  text:
+                    conflict.reason === "room_taken"
+                      ? `⚠️ ${where} ผูกกับบัญชี LINE อื่นไว้แล้วครับ\n\nหากคุณเป็นผู้เช่าห้องนี้ กรุณาติดต่อผู้จัดการหอพักครับ`
+                      : `⚠️ บัญชี LINE นี้ผูกกับ${where} อยู่แล้วครับ\n\n1 บัญชี LINE ผูกได้ 1 ห้อง หากย้ายห้อง กรุณาติดต่อผู้จัดการหอพักครับ`,
+                  quickReply: getDefaultQuickReply(),
+                },
+              ]);
+              continue;
+            }
+
             // Store the tenant's real LINE display name (e.g. in tenants.Line_Acc)
             const lineProfile = await getLineUserProfile(channelAccessToken, userId);
             const boundTenant = await DatabaseService.bindTenantLineUser(
@@ -212,6 +305,7 @@ export async function POST(req: NextRequest) {
             );
 
             if (boundTenant) {
+              chosenBuilding.delete(userId);
               const invoices = await DatabaseService.getInvoices(activePropId);
               const payableStatuses = new Set(["unpaid", "overdue", "pending_review", "partial", "deferred"]);
               const unpaidForRoom = invoices.filter(

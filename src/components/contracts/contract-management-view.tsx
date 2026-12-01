@@ -23,7 +23,8 @@ import {
 import { formatCurrency, formatDateThai, localDateISO } from "@/lib/utils";
 import { isDateAfter, isValidThaiPhone, formatThaiPhone } from "@/lib/validators";
 import { numberToThaiBahtText, STANDARD_14_CLAUSES } from "@/components/contracts/contract-print-view";
-import { requestContractSign } from "@/lib/payment-slips-client";
+import { requestContractAddenda, requestContractSign } from "@/lib/payment-slips-client";
+import { ContractAddendaModal } from "@/components/contracts/contract-addenda-modal";
 import { ReviseContractModal, describeContractChanges } from "@/components/contracts/revise-contract-modal";
 
 interface ContractManagementViewProps {
@@ -88,6 +89,17 @@ export function ContractManagementView({
       const map = new Map<string, SignRequestStatus>();
       for (const r of (data.requests || []) as SignRequestStatus[]) map.set(r.contract_number, r);
       setSignRequests(map);
+      // จำนวนบันทึกแนบท้าย (ไม่นับที่ยกเลิก) ต่อสัญญา — แสดงบนปุ่มในแถว
+      try {
+        const add = await requestContractAddenda(propertyId, "list");
+        const counts = new Map<string, number>();
+        for (const a of (add.addenda || []) as { contract_number: string; status: string }[]) {
+          if (a.status !== "cancelled") counts.set(a.contract_number, (counts.get(a.contract_number) || 0) + 1);
+        }
+        setAddendaCounts(counts);
+      } catch {
+        // ยังไม่ได้รัน SQL ของบันทึกแนบท้าย
+      }
     } catch {
       // ยังไม่ได้รัน SQL หรือออฟไลน์ — ปุ่มเซ็นที่หอยังใช้ได้ตามปกติ
     }
@@ -169,6 +181,8 @@ export function ContractManagementView({
   const [signingContract, setSigningContract] = useState<ContractItem | null>(null);
   /** who is drawing in the signature pad: the tenant (at the dorm) or the landlord */
   const [signingRole, setSigningRole] = useState<"tenant" | "landlord">("tenant");
+  const [addendaContract, setAddendaContract] = useState<ContractItem | null>(null);
+  const [addendaCounts, setAddendaCounts] = useState<Map<string, number>>(new Map());
   // สัญญาฉบับแก้ไข: ฉบับที่กำลังแก้ / ประวัติสัญญา (ทุกฉบับของสัญญาเดียวกัน)
   const [reviseContract, setReviseContract] = useState<ContractItem | null>(null);
   const [historyRoot, setHistoryRoot] = useState<string | null>(null);
@@ -207,7 +221,10 @@ export function ContractManagementView({
   };
 
   const activeCount = contracts.filter((c) => c.status === "active").length;
-  const pendingCount = contracts.filter((c) => c.status === "pending_signature").length;
+  // รอลงนาม = ยังขาดลายเซ็นผู้เช่า หรือ ผู้ให้เช่า (ต้องเซ็นครบทั้งสองฝ่ายในสัญญาฉบับนั้น)
+  const needsSignature = (c: ContractItem) =>
+    c.status === "pending_signature" || (c.status === "active" && (!c.signatureUrl || !c.landlordSignatureUrl));
+  const pendingCount = contracts.filter(needsSignature).length;
   const draftCount = contracts.filter((c) => c.status === "draft").length;
   const expiredCount = contracts.filter((c) => c.status === "expired").length;
 
@@ -215,7 +232,7 @@ export function ContractManagementView({
     // ฉบับที่ถูกแทนที่แล้ว ดูได้จากปุ่ม "ประวัติ" ไม่แสดงในตารางหลัก
     if (c.status === "superseded") return false;
     if (activeTab === "active" && c.status !== "active") return false;
-    if (activeTab === "pending" && c.status !== "pending_signature") return false;
+    if (activeTab === "pending" && !needsSignature(c)) return false;
     if (activeTab === "draft" && c.status !== "draft") return false;
     if (activeTab === "expired" && c.status !== "expired") return false;
     if (searchQuery) {
@@ -440,7 +457,7 @@ export function ContractManagementView({
             <Clock className="w-3.5 h-3.5" /> รอลงนาม
           </div>
           <div className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">{pendingCount}</div>
-          <div className="text-[11px] text-[var(--muted)] mt-1">รอผู้เช่าเซ็นสัญญา</div>
+          <div className="text-[11px] text-[var(--muted)] mt-1">รอผู้เช่า / ผู้ให้เช่าเซ็นให้ครบ</div>
         </div>
 
         <div
@@ -501,12 +518,26 @@ export function ContractManagementView({
                   </td>
                   <td className="p-3.5 text-right">
                     <div className="flex items-center justify-end gap-1.5">
+                      {c.signatureUrl && !c.landlordSignatureUrl && (
+                        <button
+                          onClick={() => {
+                            setSigningRole("landlord");
+                            setSigningContract(c);
+                            setHasSignatureDrawn(false);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold text-[11px] border border-amber-200 dark:border-amber-800 transition cursor-pointer"
+                          title="ผู้เช่าเซ็นแล้ว รอผู้ให้เช่าเซ็น — กดเพื่อเซ็น"
+                        >
+                          <PenTool className="w-3 h-3" />
+                          <span>ผู้ให้เช่าเซ็น</span>
+                        </button>
+                      )}
                       {c.signatureUrl ? (
                         <span
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold text-[11px] border border-emerald-500/20"
-                          title="ลงนามสัญญาเรียบร้อยแล้ว"
+                          title={c.landlordSignatureUrl ? "ลงนามครบทั้งสองฝ่ายแล้ว" : "ผู้เช่าเซ็นแล้ว"}
                         >
-                          <Check className="w-3 h-3" /> เซ็นแล้ว
+                          <Check className="w-3 h-3" /> {c.landlordSignatureUrl ? "เซ็นครบแล้ว" : "ผู้เช่าเซ็นแล้ว"}
                         </span>
                       ) : (
                         <button
@@ -556,6 +587,15 @@ export function ContractManagementView({
                           title="ดูสัญญาทุกฉบับ (ฉบับเดิมและฉบับแก้ไข)"
                         >
                           ประวัติ ({contracts.filter((x) => familyOf(x) === familyOf(c)).length})
+                        </button>
+                      )}
+                      {c.signatureUrl && c.status === "active" && propertyId && (
+                        <button
+                          onClick={() => setAddendaContract(c)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 hover:bg-teal-100 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300 font-semibold text-[11px] border border-teal-200 dark:border-teal-800 transition cursor-pointer"
+                          title="บันทึกแนบท้ายสัญญา (เพิ่มรายการ เช่น เพิ่มเช่าตู้เย็น) ให้ผู้เช่าเซ็นเฉพาะบันทึกนี้"
+                        >
+                          {addendaCounts.get(c.contractNumber) ? `แนบท้าย (${addendaCounts.get(c.contractNumber)})` : "+ แนบท้าย"}
                         </button>
                       )}
                       <button
@@ -1428,6 +1468,18 @@ export function ContractManagementView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* บันทึกแนบท้ายสัญญา */}
+      {addendaContract && propertyId && (
+        <ContractAddendaModal
+          contract={addendaContract}
+          propertyId={propertyId}
+          landlordName={landlordName}
+          landlordSignatureUrl={addendaContract.landlordSignatureUrl || landlordSignatureUrl}
+          onClose={() => setAddendaContract(null)}
+          onShowToast={onShowToast}
+        />
       )}
 
       {/* E-Signature Drawing Modal */}

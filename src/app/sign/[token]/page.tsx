@@ -73,6 +73,27 @@ export default function SignContractPage() {
     if (view?.status === "pending") setupCanvas();
   }, [view?.status, setupCanvas]);
 
+  // ล็อกหน้าจอไม่ให้เลื่อนตามนิ้วตอนเซ็น (มือถือ / เบราว์เซอร์ใน LINE ไม่สนใจ touch-action อย่างเดียว)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || view?.status !== "pending") return;
+    const block = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    // ระหว่างลากเส้น นิ้วหลุดออกนอกกรอบก็ยังไม่เลื่อนหน้า
+    const blockWhileDrawing = (e: TouchEvent) => {
+      if (drawing.current && e.cancelable) e.preventDefault();
+    };
+    canvas.addEventListener("touchstart", block, { passive: false });
+    canvas.addEventListener("touchmove", block, { passive: false });
+    document.addEventListener("touchmove", blockWhileDrawing, { passive: false });
+    return () => {
+      canvas.removeEventListener("touchstart", block);
+      canvas.removeEventListener("touchmove", block);
+      document.removeEventListener("touchmove", blockWhileDrawing);
+    };
+  }, [view?.status]);
+
   const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -229,7 +250,8 @@ export default function SignContractPage() {
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
-              onPointerLeave={onUp}
+              onPointerCancel={onUp}
+              style={{ touchAction: "none", overscrollBehavior: "contain", WebkitUserSelect: "none", userSelect: "none" }}
               className="w-full h-44 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 touch-none"
             />
           </div>
