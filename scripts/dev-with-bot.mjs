@@ -26,8 +26,6 @@ function getArg(name, fallback) {
 }
 
 const MODE = getArg("--mode", "dev");
-const PORT = Number(getArg("--port", process.env.PORT || "3000"));
-const TARGET_HOST = getArg("--target-host", "127.0.0.1");
 const TUNNEL_ONLY = args.includes("--tunnel-only");
 const NO_LINE_SYNC = args.includes("--no-line-sync");
 const FORCE_RESTART = args.includes("--restart");
@@ -61,6 +59,9 @@ const envConfig = {
   ...loadEnvFile(path.join(ROOT_DIR, ".env.local")),
   ...process.env,
 };
+
+const PORT = Number(getArg("--port", envConfig.PORT || "3000"));
+const TARGET_HOST = getArg("--target-host", envConfig.PAKDEE_TARGET_HOST?.trim() || "127.0.0.1");
 
 function getLanIp() {
   const nets = os.networkInterfaces();
@@ -120,14 +121,25 @@ async function resolveLineTokens() {
   return Array.from(tokens);
 }
 
+async function isPakdeeWebhookReady(url) {
+  try {
+    const res = await fetch(`${url}/api/line/webhook`, {
+      method: "GET",
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return false;
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) return false;
+    const data = await res.json().catch(() => null);
+    return data?.service === "PAKDEE LINE Messaging Gateway" && data?.status === "ok";
+  } catch {
+    return false;
+  }
+}
+
 async function waitForLocalServer(url, maxAttempts = 60) {
   for (let i = 0; i < maxAttempts; i++) {
-    try {
-      const res = await fetch(`${url}/api/line/webhook`, { method: "GET" });
-      if (res.ok) return true;
-    } catch {
-      // Server still starting
-    }
+    if (await isPakdeeWebhookReady(url)) return true;
     await new Promise((r) => setTimeout(r, 1500));
   }
   return false;
@@ -345,7 +357,8 @@ async function main() {
         console.log(`[AUTO-BOT] ℹ️ พอร์ต ${PORT} มีเซิร์ฟเวอร์ PAKDEE เปิดใช้งานอยู่แล้ว — กำลังเชื่อม Cloudflare Tunnel ต่อให้ทันที...`);
         console.warn(`[AUTO-BOT] ⚠️ คำเตือน: เซิร์ฟเวอร์ Next.js เดิมยังคงทำงานอยู่ (ไม่ได้โหลดโค้ดใหม่จาก git pull) หากต้องการรีสตาร์ทโค้ดใหม่ให้ปิดหน้าต่างเซิร์ฟเวอร์เดิมก่อน หรือรันพร้อม --restart`);
       } else {
-        console.error(`[AUTO-BOT] ❌ พอร์ต ${PORT} ถูกโปรแกรมอื่นใช้งานอยู่ กรุณาปิดโปรแกรมนั้นก่อนหรือใช้ --port อื่น`);
+        console.error(`[AUTO-BOT] ❌ พอร์ต ${PORT} บน ${TARGET_HOST} ถูกโปรแกรมอื่นใช้งานอยู่ (ไม่ใช่ PAKDEE)`);
+        console.error(`[AUTO-BOT] 💡 ปิดโปรแกรมเดิมก่อน, หรือระบุ --port 3005, หรือใช้ --tunnel-only --target-host 192.168.7.126`);
         process.exit(1);
       }
     } else {
