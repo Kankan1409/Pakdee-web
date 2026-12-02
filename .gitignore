@@ -66,3 +66,6 @@ AGENTS.md
 next.config.ts
 next.config.js
 next.config.mjs
+
+# สำรองข้อมูลลูกค้าก่อนรีเซ็ตฐาน (หน้าผู้ดูแลระบบ) — มีข้อมูลส่วนตัว ห้าม commit
+/backups/

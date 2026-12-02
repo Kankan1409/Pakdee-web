@@ -1,0 +1,105 @@
+// ใช้ฝั่งเซิร์ฟเวอร์เท่านั้น — ตัวตนผู้ดูแลระบบ (dev) + บันทึกว่าใครทำอะไรในหน้า /developer
+import { timingSafeEqual } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import { getDbConfig, MAIN_DB_KEY, serviceKeyFor } from "@/lib/db-registry";
+
+/**
+ * รหัสเข้าหน้าผู้ดูแลระบบ แยกคนละรหัสต่อ dev (ใน .env):
+ *   DEV_PANEL_USERS='{"ชื่อคนที่1":"รหัส1","ชื่อคนที่2":"รหัส2","ชื่อคนที่3":"รหัส3"}'
+ * - รหัสอย่างน้อย 6 ตัว ห้ามซ้ำกัน · ชื่อ = ชื่อที่ขึ้นใน log
+ * - ตั้ง DEV_PANEL_USERS แล้ว รหัสกลาง DEV_PANEL_CODE ใช้ไม่ได้อีก (ทุกคนต้องใช้รหัสของตัวเอง log จะได้รู้ว่าใคร)
+ * - ยังไม่ตั้ง DEV_PANEL_USERS = ใช้ DEV_PANEL_CODE แบบเดิม (ขึ้นใน log ว่า "รหัสกลาง")
+ *
+ * log เก็บในตาราง dev_audit_logs ของฐานหลัก (docs/supabase_dev_audit_logs.sql) — ไม่เก็บรหัส/กุญแจ/รหัสผ่านเด็ดขาด
+ */
+
+export const SHARED_CODE_NAME = "รหัสกลาง";
+
+type DevUser = { name: string; code: string };
+
+export function devUsers(): DevUser[] {
+  const raw = (process.env.DEV_PANEL_USERS || "").trim().replace(/^'|'$/g, "");
+  if (raw) {
+    try {
+      const obj = JSON.parse(raw);
+      const list = Object.entries(obj || {})
+        .map(([name, code]) => ({ name: String(name).trim(), code: String(code ?? "").trim() }))
+        .filter((u) => u.name && u.code.length >= 6);
+      // รหัสซ้ำกัน = แยกคนไม่ได้ → ตัดทิ้งทั้งคู่
+      const dup = new Set(list.map((u) => u.code).filter((c, i, a) => a.indexOf(c) !== i));
+      const ok = list.filter((u) => !dup.has(u.code));
+      if (ok.length) return ok;
+    } catch {
+      console.warn("[dev-audit] DEV_PANEL_USERS อ่านไม่ได้ (ต้องเป็น JSON object {\"ชื่อ\":\"รหัส\"})");
+    }
+  }
+  const shared = (process.env.DEV_PANEL_CODE || "").trim();
+  return shared.length >= 6 ? [{ name: SHARED_CODE_NAME, code: shared }] : [];
+}
+
+/** รหัสนี้เป็นของ dev คนไหน (ไม่ตรง = null) — เทียบแบบ timing-safe */
+export function identifyDev(code: unknown): string | null {
+  const given = Buffer.from(String(code || "").trim());
+  if (!given.length) return null;
+  let found: string | null = null;
+  for (const u of devUsers()) {
+    const expected = Buffer.from(u.code);
+    if (expected.length === given.length && timingSafeEqual(expected, given)) found = u.name;
+  }
+  return found;
+}
+
+export const devPanelConfigured = () => devUsers().length > 0;
+
+function mainClient() {
+  const url = getDbConfig(MAIN_DB_KEY).url;
+  const key = serviceKeyFor(MAIN_DB_KEY);
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+export interface DevLogEntry {
+  dev: string | null; // null = รหัสผิด (ไม่รู้ว่าใคร)
+  action: string;
+  target?: string;
+  detail?: Record<string, unknown>;
+  success: boolean;
+  error?: string;
+  ip?: string;
+}
+
+/** บันทึก log (ไม่สำเร็จ = แค่เตือนใน console ไม่ทำให้งานหลักล้ม) */
+export async function writeDevLog(entry: DevLogEntry): Promise<void> {
+  try {
+    const db = mainClient();
+    if (!db) return;
+    const { error } = await db.from("dev_audit_logs").insert({
+      dev_name: entry.dev,
+      action: entry.action,
+      target: entry.target || null,
+      detail: entry.detail || {},
+      success: entry.success,
+      error: entry.error ? String(entry.error).slice(0, 500) : null,
+      ip: entry.ip || null,
+    });
+    if (error) console.warn("[dev-audit] เขียน log ไม่ได้:", error.message);
+  } catch (e: any) {
+    console.warn("[dev-audit] เขียน log ไม่ได้:", e?.message);
+  }
+}
+
+/** อ่าน log ล่าสุด — ตารางยังไม่มี = needsSql */
+export async function readDevLogs(limit = 500): Promise<{ logs: any[]; needsSql: boolean; error?: string }> {
+  const db = mainClient();
+  if (!db) return { logs: [], needsSql: false, error: "ไม่มี service key ของฐานหลัก" };
+  const { data, error } = await db
+    .from("dev_audit_logs")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(Math.min(Math.max(limit, 1), 2000));
+  if (error) {
+    const needsSql = /dev_audit_logs/.test(error.message);
+    return { logs: [], needsSql, error: needsSql ? undefined : error.message };
+  }
+  return { logs: data || [], needsSql: false };
+}

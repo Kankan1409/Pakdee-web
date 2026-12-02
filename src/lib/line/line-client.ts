@@ -5,9 +5,17 @@
  */
 
 import crypto from "crypto";
+import { isLineTokenSuspended, LINE_ACCOUNT_SUSPENDED } from "@/lib/line/account-suspension";
 
 const LINE_API_BASE = "https://api.line.me/v2/bot";
 const LINE_DATA_BASE = "https://api-data.line.me/v2/bot";
+
+/** บัญชีเจ้าของ OA ถูกปิดในหน้าผู้ดูแลระบบ = ไม่ส่งอะไรออกทาง LINE (src/lib/line/account-suspension.ts) */
+async function suspendedResult(channelAccessToken: string): Promise<LineSendResult | null> {
+  if (!(await isLineTokenSuspended(channelAccessToken))) return null;
+  console.warn("[LINE-CLIENT] Blocked: account suspended");
+  return { success: false, statusCode: 423, error: LINE_ACCOUNT_SUSPENDED };
+}
 
 export interface LineSendResult {
   success: boolean;
@@ -46,6 +54,8 @@ export async function replyLineMessage(
     console.warn("[LINE-CLIENT] Simulated reply (No Channel Access Token configured)");
     return { success: true, isSimulated: true };
   }
+  const blocked = await suspendedResult(channelAccessToken);
+  if (blocked) return blocked;
 
   try {
     const res = await fetch(`${LINE_API_BASE}/message/reply`, {
@@ -87,6 +97,8 @@ export async function pushLineMessage(
     console.warn("[LINE-CLIENT] Simulated push (No Channel Access Token configured)");
     return { success: true, isSimulated: true };
   }
+  const blocked = await suspendedResult(channelAccessToken);
+  if (blocked) return blocked;
 
   if (!toUserId || !toUserId.trim()) {
     return { success: false, error: "Missing recipient LINE User ID (to)" };
@@ -215,6 +227,8 @@ export async function multicastLineMessage(
     console.warn("[LINE-CLIENT] Simulated multicast (No Channel Access Token configured)");
     return { success: true, isSimulated: true };
   }
+  const blocked = await suspendedResult(channelAccessToken);
+  if (blocked) return blocked;
 
   const validIds = toUserIds.filter((id) => id && id.trim().startsWith("U"));
   if (validIds.length === 0) {
@@ -259,6 +273,8 @@ export async function broadcastLineMessage(
     console.warn("[LINE-CLIENT] Simulated broadcast (No Channel Access Token configured)");
     return { success: true, isSimulated: true };
   }
+  const blocked = await suspendedResult(channelAccessToken);
+  if (blocked) return blocked;
 
   try {
     const res = await fetch(`${LINE_API_BASE}/message/broadcast`, {

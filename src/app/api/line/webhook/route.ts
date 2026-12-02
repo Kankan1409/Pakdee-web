@@ -3,6 +3,7 @@ import { buildReceiptLineMessage } from "@/lib/line/receipt-image";
 import { runWithDb } from "@/lib/db-context-server";
 import { listDatabases, MAIN_DB_KEY } from "@/lib/db-registry";
 import { branchLineToken, branchLineSecret } from "@/lib/line/branch-line-config";
+import { isLineSecretSuspended } from "@/lib/line/account-suspension";
 import { branchOwnerKey } from "@/lib/branch-ownership";
 import { CONTRACT_SIGN_POSTBACK } from "@/lib/line/contract-signing";
 import { NextRequest, NextResponse } from "next/server";
@@ -211,6 +212,13 @@ async function handlePOST(req: NextRequest) {
     const resolved = await resolveWebhookBranchContext(rawBody, signature);
     if (!resolved.ok) {
       return NextResponse.json({ error: resolved.error }, { status: resolved.status });
+    }
+
+    // บัญชีเจ้าของ OA ถูกปิดในหน้าผู้ดูแลระบบ → ไม่ประมวลผลอะไรเลย (บอทเงียบ ไม่บันทึกสลิป/แจ้งซ่อม)
+    // ตอบ 200 ให้ LINE ไม่ส่งซ้ำ
+    if (await isLineSecretSuspended(resolved.contexts[0]?.channelSecret || "")) {
+      console.warn("[LINE-WEBHOOK] Ignored: account suspended");
+      return NextResponse.json({ success: true, ignored: "account-suspended" });
     }
 
     const payload = JSON.parse(rawBody || "{}");

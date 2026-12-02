@@ -27,6 +27,7 @@ import {
 import { BranchItem } from "@/components/branch/branch-selector-view";
 import { supabase } from "@/lib/supabase";
 import { formatMeterTimestampThai } from "@/lib/utils";
+import { AuditChange, BRANCH_SECRET_FIELDS, BRANCH_SETTING_LABELS, CONTRACT_LABELS, diffFields, REPAIR_LABELS, writeAuditLog } from "@/lib/audit-log";
 import { currentDbKey } from "@/lib/db-registry";
 import {
   syncKeyToRelationalTable,
@@ -1116,6 +1117,16 @@ export const DatabaseService = {
       await this.terminateRoomContracts(targetRoom.roomNumber, targetRoom.propertyId);
     }
 
+    if (targetRoom && targetRoom.status !== status) {
+      const th: Record<string, string> = { vacant: "ว่าง", occupied: "มีผู้เช่า", overdue: "ค้างชำระ", cleaning: "ทำความสะอาด", maintenance: "ซ่อมบำรุง", daily: "รายวัน", reserved: "จองแล้ว" };
+      await this.logActivity(
+        "UPDATE",
+        "ROOM",
+        `เปลี่ยนสถานะห้อง ${targetRoom.roomNumber}: ${th[targetRoom.status] || targetRoom.status} → ${th[status] || status}`,
+        targetRoom.propertyId,
+        { entityId: targetRoom.roomNumber, changes: [{ field: "สถานะห้อง", from: th[targetRoom.status] || targetRoom.status, to: th[status] || status }] }
+      );
+    }
     return true;
   },
 
@@ -2149,6 +2160,26 @@ export const DatabaseService = {
       });
       setLocal(KEYS.ROOMS, updatedRooms);
     }
+    if (target && target.status !== status) {
+      const statusTh: Record<string, string> = {
+        active: "มีผลอยู่",
+        pending_signature: "รอลงนาม",
+        expired: "หมดอายุ",
+        terminated: "ยกเลิก/สิ้นสุด",
+        draft: "ฉบับร่าง",
+        superseded: "ถูกแทนที่",
+      };
+      await this.logActivity(
+        "UPDATE",
+        "CONTRACT",
+        `เปลี่ยนสถานะสัญญา ${target.contractNumber || id} ห้อง ${target.roomNumber}: ${statusTh[target.status] || target.status} → ${statusTh[status] || status}`,
+        target.propertyId,
+        {
+          entityId: target.contractNumber || id,
+          changes: [{ field: "สถานะสัญญา", from: statusTh[target.status] || target.status, to: statusTh[status] || status }],
+        }
+      );
+    }
     return true;
   },
 
@@ -2206,7 +2237,13 @@ export const DatabaseService = {
       createdAt: new Date().toISOString().slice(0, 10),
     };
     setLocal(KEYS.CONTRACTS, [revised, ...all]);
-    await this.logActivity("CREATE", "CONTRACT", `สร้างสัญญาฉบับแก้ไข ${revised.contractNumber} (แทน ${base.contractNumber})`, revised.propertyId);
+    await this.logActivity(
+      "CREATE",
+      "CONTRACT",
+      `สร้างสัญญาฉบับแก้ไข ${revised.contractNumber} (แทน ${base.contractNumber}) ห้อง ${base.roomNumber}`,
+      revised.propertyId,
+      { entityId: revised.contractNumber, changes: diffFields(base as any, changes as any, CONTRACT_LABELS) }
+    );
     return revised;
   },
 
@@ -2363,6 +2400,26 @@ export const DatabaseService = {
       setLocal(KEYS.ROOMS, updatedRooms);
     }
 
+    if (target) {
+      const changes = diffFields(target as any, updates as any, {
+        guestName: "ชื่อผู้เข้าพัก",
+        guestPhone: "เบอร์ผู้เข้าพัก",
+        roomNumber: "ห้อง",
+        checkInDate: "วันเช็กอิน",
+        checkOutDate: "วันเช็กเอาต์",
+        status: "สถานะการจอง",
+        notes: "หมายเหตุ",
+      });
+      if (changes.length) {
+        await this.logActivity(
+          "UPDATE",
+          "ROOM",
+          `แก้ไขการจองรายวันห้อง ${target.roomNumber} (${target.guestName}): ${changes.map((c) => c.field).join(", ")}`,
+          target.propertyId,
+          { entityId: id, changes }
+        );
+      }
+    }
     return true;
   },
 
@@ -2389,17 +2446,27 @@ export const DatabaseService = {
       return t;
     });
     setLocal(KEYS.TENANTS, updated);
+    await this.logActivity(
+      "UPDATE",
+      "TENANT",
+      `เช็กเอาต์ผู้เข้าพักรายวันห้อง ${booking.roomNumber} (${booking.guestName}) วันที่ ${checkoutDate}`,
+      branch
+    );
     return updated;
   },
 
   async removeDailyBooking(id: string, roomNumber?: string): Promise<boolean> {
     const all = getLocal<DailyBooking[]>(KEYS.DAILY_BOOKINGS, []);
+    const removed = all.filter((b) => (id ? b.id === id : Boolean(roomNumber) && b.roomNumber === roomNumber));
     const updated = all.filter((b) => {
       if (id) return b.id !== id;
       if (roomNumber) return b.roomNumber !== roomNumber;
       return true;
     });
     setLocal(KEYS.DAILY_BOOKINGS, updated);
+    for (const b of removed) {
+      await this.logActivity("DELETE", "ROOM", `ลบการจองรายวันห้อง ${b.roomNumber} (${b.guestName})`, b.propertyId, { entityId: b.id });
+    }
     return true;
   },
 
@@ -2442,6 +2509,17 @@ export const DatabaseService = {
     if (!updatedItem) return null;
     setLocal(KEYS.REPAIRS, updated);
     await saveRepairPatchToDb(id, patch);
+    const before = all.find((r) => r.id === id);
+    const changes = diffFields(before as any, patch as any, REPAIR_LABELS);
+    if (before && changes.length) {
+      await this.logActivity(
+        "UPDATE",
+        "REPAIR",
+        `แก้ไขใบแจ้งซ่อม ${id} ห้อง ${before.roomNumber}: ${changes.map((c) => c.field).join(", ")}`,
+        before.propertyId,
+        { entityId: id, changes }
+      );
+    }
     return updatedItem;
   },
 
@@ -2473,6 +2551,14 @@ export const DatabaseService = {
     );
     setLocal(KEYS.REPAIRS, updated);
     await saveRepairPatchToDb(id, { status });
+    const before = all.find((r) => r.id === id);
+    if (before && before.status !== status) {
+      const changes = diffFields(before as any, { status } as any, REPAIR_LABELS);
+      await this.logActivity("UPDATE", "REPAIR", `เปลี่ยนสถานะใบแจ้งซ่อม ${id} ห้อง ${before.roomNumber}`, before.propertyId, {
+        entityId: id,
+        changes,
+      });
+    }
     return true;
   },
 
@@ -2496,7 +2582,7 @@ export const DatabaseService = {
       propertyId: propId,
     };
     setLocal(KEYS.EXPENSES, [newExpense, ...all]);
-    await this.logActivity("CREATE", "SETTINGS", `บันทึกรายจ่าย: ${item.title} (฿${item.amount.toLocaleString()})`, propId);
+    await this.logActivity("CREATE", "SETTINGS", `บันทึกรายจ่าย: ${item.title} (฿${item.amount.toLocaleString()})`, propId, { audit: false });
     return newExpense;
   },
 
@@ -2516,7 +2602,7 @@ export const DatabaseService = {
     }
 
     if (target) {
-      await this.logActivity("DELETE", "SETTINGS", `ลบรายการรายจ่าย: ${target.title} (฿${target.amount.toLocaleString()})`, propId);
+      await this.logActivity("DELETE", "SETTINGS", `ลบรายการรายจ่าย: ${target.title} (฿${target.amount.toLocaleString()})`, propId, { audit: false });
     }
     return true;
   },
@@ -2560,9 +2646,25 @@ export const DatabaseService = {
     action: ActivityLogItem["action"],
     entity: ActivityLogItem["entity"],
     description: string,
-    propertyId?: string
+    propertyId?: string,
+    extra?: { changes?: AuditChange[]; entityId?: string; audit?: boolean }
   ): Promise<void> {
     const propId = propertyId || this.getActivePropertyId();
+    // log ถาวรฝั่งลูกค้า (ใคร/บทบาท/ค่าก่อน-หลัง) — src/lib/audit-log.ts
+    // ผู้ใช้กำหนด: เก็บทุกอย่าง ยกเว้นเรื่องเงิน/การคำนวณ/ใบเสร็จ
+    // (บิล INVOICE, มิเตอร์ METER, รับชำระ PAYMENT, ตรวจสลิป VERIFY, รายจ่าย = audit: false)
+    const moneyRelated =
+      entity === "INVOICE" || entity === "METER" || action === "PAYMENT" || action === "VERIFY";
+    if (extra?.audit !== false && (extra?.audit || !moneyRelated)) {
+      await writeAuditLog({
+        propertyId: propId,
+        action,
+        entity,
+        description,
+        changes: extra?.changes,
+        entityId: extra?.entityId,
+      });
+    }
     const all = getLocal<ActivityLogItem[]>(KEYS.ACTIVITY_LOGS, initialActivityLogs);
     const newLog: ActivityLogItem = {
       id: nextShortId("L", all.map((l) => l.id)),
@@ -2770,12 +2872,17 @@ export const DatabaseService = {
       }
     }
 
-    await this.logActivity(
-      "UPDATE",
-      "SETTINGS",
-      `อัปเดตการตั้งค่าสาขา: ${updated.branchName} (ไฟ ${updated.electricRate} บ., น้ำ ${updated.waterRate} บ.)`,
-      propId
-    );
+    // บันทึกว่าเปลี่ยนช่องไหน จากค่าอะไรเป็นค่าอะไร (กุญแจ/ลายเซ็นแสดงแค่ว่าเปลี่ยน)
+    const changes = diffFields(current as any, updates as any, BRANCH_SETTING_LABELS, BRANCH_SECRET_FIELDS);
+    if (changes.length > 0 && !skipLineShare) {
+      await this.logActivity(
+        "UPDATE",
+        "SETTINGS",
+        `แก้ไขตั้งค่าหอพักสาขา ${updated.branchName || propId}: ${changes.map((c) => c.field).join(", ")}`,
+        propId,
+        { changes, audit: true }
+      );
+    }
     return updated;
   },
 
@@ -2795,6 +2902,14 @@ export const DatabaseService = {
 
   async clearAllData(): Promise<boolean> {
     const clearErrors: string[] = [];
+    // บันทึกก่อนล้าง (audit_logs ไม่ถูกปุ่มนี้ลบ) — จะได้รู้ว่าใครกดรีเซ็ตระบบ เมื่อไร
+    await writeAuditLog({
+      propertyId: this.getActivePropertyId(),
+      action: "RESET",
+      entity: "SYSTEM",
+      description:
+        "กดปุ่ม \"รีเซ็ตระบบ\": ล้างห้อง ผู้เช่า สัญญา บิล สลิป มิเตอร์ แจ้งซ่อม รายจ่าย การจองรายวัน และประวัติการใช้งาน (activity_logs) ทั้งหมดในฐานนี้",
+    });
 
     // 0) ลบสลิปโอนเงิน (payment_slips) ของทุกสาขาที่ผู้ใช้เห็น ผ่าน API ฝั่งเซิร์ฟเวอร์
     //    ต้องทำก่อน resetToCleanSlate (ใช้ session ใน localStorage) และก่อนลบ invoices (FK ผูกอยู่)

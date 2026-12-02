@@ -5,6 +5,9 @@ import {
   ArrowLeft,
   CheckCircle2,
   Copy,
+  History,
+  Download,
+  RotateCcw,
   Database,
   ExternalLink,
   Plus,
@@ -40,6 +43,11 @@ interface BranchRow {
 interface DbRow {
   key: string;
   host?: string;
+  ref?: string;
+  dashboardUrl?: string;
+  projectName?: string;
+  projectNameSource?: "supabase" | "manual" | "none";
+  supabaseAccount?: string;
   error?: string;
   branches: BranchRow[];
 }
@@ -64,7 +72,90 @@ interface ListResult {
   databases: DbRow[];
 }
 
-type Tab = "overview" | "accounts" | "line" | "databases";
+type Tab = "overview" | "accounts" | "line" | "databases" | "logs";
+
+interface DevLogRow {
+  id: number;
+  created_at: string;
+  dev_name: string | null;
+  action: string;
+  target: string | null;
+  detail: Record<string, any> | null;
+  success: boolean;
+  error: string | null;
+  ip: string | null;
+}
+
+interface CustomerLogRow {
+  id: number;
+  db: string;
+  created_at: string;
+  property_id: string | null;
+  branch_name: string;
+  user_id: string | null;
+  user_name: string;
+  user_role: string;
+  user_role_title: string;
+  action: string;
+  entity: string;
+  entity_id: string | null;
+  description: string;
+  changes: { field: string; from: any; to: any }[] | null;
+}
+const CUSTOMER_ACTION_TH: Record<string, string> = {
+  CREATE: "สร้าง",
+  UPDATE: "แก้ไข",
+  DELETE: "ลบ",
+  SEND: "ส่ง LINE",
+  PAYMENT: "รับชำระ",
+  VERIFY: "ตรวจสลิป",
+  RESET: "รีเซ็ตระบบ",
+};
+const CUSTOMER_ENTITY_TH: Record<string, string> = {
+  SETTINGS: "ตั้งค่าหอพัก",
+  CONTRACT: "สัญญาเช่า",
+  ROOM: "ห้องพัก",
+  TENANT: "ผู้เช่า",
+  INVOICE: "ใบแจ้งหนี้",
+  METER: "มิเตอร์",
+  REPAIR: "แจ้งซ่อม",
+  PROPERTY: "สาขา",
+  SYSTEM: "ทั้งระบบ",
+};
+
+/** ชื่อการกระทำใน log (ภาษาไทย) */
+const ACTION_LABELS: Record<string, string> = {
+  login: "เข้าสู่ระบบ",
+  login_failed: "ใส่รหัสผิด",
+  save: "ตั้ง LINE OA",
+  setPassword: "เปลี่ยนรหัสผ่านลูกค้า",
+  setActive: "เปิด/ปิดบัญชี",
+  testDb: "ทดสอบฐานใหม่",
+  addDb: "เพิ่มฐานข้อมูล",
+  resetDb: "คืนฐาน (ล้างข้อมูล)",
+  exportDb: "Export สำรอง",
+  setDbName: "ตั้งชื่อ/บัญชีฐาน",
+  setSlip2go: "ตั้งคีย์ Slip2Go",
+};
+const DANGER_ACTIONS = new Set(["resetDb", "setPassword", "setActive", "login_failed", "addDb"]);
+
+function describeLogDetail(l: DevLogRow): string {
+  const d = l.detail || {};
+  const parts: string[] = [];
+  if (l.action === "setActive") parts.push(d.active ? "เปิดบัญชี" : "ปิดบัญชี");
+  if (l.action === "save") {
+    if (d.token) parts.push(`Token: ${d.token}`);
+    if (d.secret) parts.push(`Secret: ${d.secret}`);
+  }
+  if (l.action === "setSlip2go" && d.key) parts.push(`คีย์: ${d.key}`);
+  if (l.action === "exportDb" && d.format) parts.push(String(d.format));
+  if (l.action === "setDbName") parts.push(`${d.field || ""}: ${d.value || "(ลบ)"}`);
+  if ((l.action === "testDb" || l.action === "addDb") && d.project) parts.push(`project ${d.project}`);
+  if (l.action === "testDb") parts.push(d.passed ? "ผ่าน" : "ไม่ผ่าน");
+  if (d.backupFile) parts.push(`สำรองไว้: ${d.backupFile}`);
+  if (d.envBackup) parts.push(`สำรอง .env: ${d.envBackup}`);
+  return parts.join(" · ");
+}
 
 const CODE_KEY = "pakdee_dev_code";
 
@@ -106,6 +197,20 @@ export default function DeveloperConsolePage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState("");
+  const [devName, setDevName] = useState("");
+  // บันทึกการใช้งาน
+  const [logs, setLogs] = useState<DevLogRow[]>([]);
+  const [logDevs, setLogDevs] = useState<string[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsNeedSql, setLogsNeedSql] = useState(false);
+  const [logsError, setLogsError] = useState("");
+  const [logDevFilter, setLogDevFilter] = useState("all");
+  const [logSearch, setLogSearch] = useState("");
+  const [logKind, setLogKind] = useState<"dev" | "customer">("dev");
+  const [custLogs, setCustLogs] = useState<CustomerLogRow[]>([]);
+  const [custMissing, setCustMissing] = useState<string[]>([]);
+  const [custRoleFilter, setCustRoleFilter] = useState("all");
+  const [openChanges, setOpenChanges] = useState<number | null>(null);
 
   // modals
   const [lineEdit, setLineEdit] = useState<{ db: string; branch: BranchRow } | null>(null);
@@ -131,11 +236,16 @@ export default function DeveloperConsolePage() {
     setTimeout(() => setToast(""), 3000);
   };
 
-  const load = useCallback(async (c: string) => {
+  const load = useCallback(async (c: string, login = false) => {
     setLoading(true);
     setError("");
     try {
-      const d = await callDev({ code: c, action: "list" });
+      // login = true → บันทึก log "เข้าสู่ระบบ" (กดรีเฟรชข้อมูลไม่บันทึก)
+      const d = await callDev({ code: c, action: "list", login });
+      if (login) {
+        const who = await callDev({ code: c, action: "whoami" }).catch(() => null);
+        setDevName(who?.dev || "");
+      }
       setData(d);
       setCode(c);
     } catch (e: any) {
@@ -145,6 +255,33 @@ export default function DeveloperConsolePage() {
       setLoading(false);
     }
   }, []);
+
+  const loadLogs = useCallback(async () => {
+    if (!code) return;
+    setLogsLoading(true);
+    setLogsError("");
+    try {
+      if (logKind === "customer") {
+        const r = await callDev({ code, action: "customerLogs" });
+        setCustLogs(r.logs || []);
+        setCustMissing(r.missingDbs || []);
+        if (r.errors?.length) setLogsError(r.errors.join(" · "));
+      } else {
+        const r = await callDev({ code, action: "logs" });
+        setLogs(r.logs || []);
+        setLogDevs(r.devs || []);
+        setLogsNeedSql(Boolean(r.needsSql));
+        if (r.error) setLogsError(r.error);
+      }
+    } catch (e: any) {
+      setLogsError(e.message);
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [code, logKind]);
+  useEffect(() => {
+    if (tab === "logs") void loadLogs();
+  }, [tab, loadLogs]);
 
   // ไม่จำรหัสไว้ในเบราว์เซอร์: เปิด/รีเฟรชหน้าต้องใส่รหัสใหม่ทุกครั้ง (เดิมจำไว้ในแท็บ → เด้งเข้าเอง)
   // ล้างรหัสที่หน้าเก่าเคยจำไว้ด้วย
@@ -225,10 +362,14 @@ export default function DeveloperConsolePage() {
 
   const toggleActive = async (a: AccountRow) => {
     const next = !a.active;
-    if (!window.confirm(next ? `เปิดใช้งานบัญชี ${a.name}?` : `ปิดบัญชี ${a.name}? (ล็อกอินไม่ได้ ข้อมูลหอไม่ถูกลบ)`)) return;
+    if (!window.confirm(next ? `เปิดใช้งานบัญชี ${a.name}? (ล็อกอินได้ + LINE OA กลับมาทำงาน)` : `ปิดบัญชี ${a.name}? 
+
+• ล็อกอินไม่ได้
+• LINE OA ของบัญชีนี้หยุด (บอทไม่ตอบ ไม่ส่งบิล/ใบเสร็จ/แจ้งเตือน)
+• ข้อมูลหอไม่ถูกลบ เปิดบัญชีแล้วกลับมาใช้ได้ทันที`)) return;
     try {
       await callDev({ code, action: "setActive", accountId: a.id, active: next });
-      showToast(next ? `เปิดบัญชี ${a.name} แล้ว` : `ปิดบัญชี ${a.name} แล้ว`);
+      showToast(next ? `เปิดบัญชี ${a.name} แล้ว` : `ปิดบัญชี ${a.name} แล้ว — LINE OA หยุดทำงาน`);
       await load(code);
     } catch (e: any) {
       showToast("ไม่สำเร็จ: " + e.message);
@@ -304,6 +445,83 @@ export default function DeveloperConsolePage() {
     }
   };
 
+  // ชื่อ project ใน Supabase (ตั้งเองเมื่อไม่มี SUPABASE_ACCESS_TOKEN)
+  const [dbNameEdit, setDbNameEdit] = useState<{ key: string; field: "name" | "account"; value: string } | null>(null);
+  const [dbNameBusy, setDbNameBusy] = useState(false);
+  const saveDbName = async () => {
+    if (!dbNameEdit) return;
+    setDbNameBusy(true);
+    try {
+      await callDev({ code, action: "setDbName", db: dbNameEdit.key, field: dbNameEdit.field, name: dbNameEdit.value });
+      setDbNameEdit(null);
+      showToast(dbNameEdit.field === "account" ? "บันทึกบัญชี Supabase แล้ว" : "บันทึกชื่อฐานแล้ว");
+      await load(code);
+    } catch (e: any) {
+      window.alert(e.message);
+    } finally {
+      setDbNameBusy(false);
+    }
+  };
+
+  // ---------- Export สำรอง / คืนฐาน (ล้างข้อมูลหอ ให้ลูกค้าใหม่ใช้) ----------
+  const [exportingDb, setExportingDb] = useState<string | null>(null);
+  const exportDb = async (dbKey: string, format: "xlsx" | "json" = "xlsx") => {
+    setExportingDb(`${dbKey}:${format}`);
+    try {
+      const res = await fetch("/api/dev/line", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, action: "exportDb", db: dbKey, format }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const name =
+        res.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || `pakdee-backup-${dbKey}.${format}`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+      showToast(`ดาวน์โหลดไฟล์สำรองฐาน ${dbKey} แล้ว`);
+    } catch (e: any) {
+      window.alert(`Export ไม่สำเร็จ: ${e.message}`);
+    } finally {
+      setExportingDb(null);
+    }
+  };
+
+  const [resetTarget, setResetTarget] = useState<string | null>(null);
+  const [resetConfirmName, setResetConfirmName] = useState("");
+  const [resetConfirmCode, setResetConfirmCode] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState("");
+  const [resetDone, setResetDone] = useState<{ db: string; backupFile: string; counts: Record<string, number> } | null>(null);
+  const openReset = (dbKey: string) => {
+    setResetTarget(dbKey);
+    setResetConfirmName("");
+    setResetConfirmCode("");
+    setResetError("");
+    setResetDone(null);
+  };
+  const runReset = async () => {
+    if (!resetTarget) return;
+    setResetBusy(true);
+    setResetError("");
+    try {
+      const r = await callDev({ code, action: "resetDb", db: resetTarget, confirm: resetConfirmName, confirmCode: resetConfirmCode });
+      setResetDone({ db: resetTarget, backupFile: r.backupFile, counts: r.counts || {} });
+      await load(code);
+    } catch (e: any) {
+      setResetError(e.message);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
   const copyWebhook = async () => {
     if (!data?.webhookUrl) return;
     try {
@@ -323,7 +541,7 @@ export default function DeveloperConsolePage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void load(codeInput);
+            void load(codeInput, true);
           }}
           className="w-full max-w-sm bg-[var(--card)] rounded-2xl border border-[var(--border)] shadow-sm p-6 space-y-4"
         >
@@ -337,7 +555,7 @@ export default function DeveloperConsolePage() {
             autoFocus
             value={codeInput}
             onChange={(e) => setCodeInput(e.target.value)}
-            placeholder="รหัสผู้ดูแลระบบ (DEV_PANEL_CODE)"
+            placeholder="รหัสผู้ดูแลระบบของคุณ"
             className={input + " text-sm"}
           />
           {error && <div className="text-xs text-rose-600">{error}</div>}
@@ -361,6 +579,7 @@ export default function DeveloperConsolePage() {
     { id: "accounts", label: "บัญชีลูกค้า", icon: Users, badge: String(data.accounts.length) },
     { id: "line", label: "LINE OA", icon: MessageSquare, badge: `${stats?.lineConnected}/${stats?.branches}` },
     { id: "databases", label: "ฐานข้อมูล", icon: Database, badge: String(data.databases.length) },
+    { id: "logs", label: "บันทึกการใช้งาน", icon: History },
   ];
   const tabTitle = nav.find((n) => n.id === tab)?.label || "";
 
@@ -378,8 +597,11 @@ export default function DeveloperConsolePage() {
               <TerminalSquare className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-xs font-bold">ผู้ดูแลระบบ PAKDEE</div>
-              <div className="text-[10px] text-[var(--muted)]">{data.databases.length} ฐานข้อมูล · {data.accounts.length} บัญชี</div>
+              <div className="text-xs font-bold">{devName || "ผู้ดูแลระบบ PAKDEE"}</div>
+              <div className="text-[10px] text-[var(--muted)]">
+                {devName ? "เข้าสู่ระบบอยู่ · " : ""}
+                {data.databases.length} ฐาน · {data.accounts.length} บัญชี
+              </div>
             </div>
           </div>
         </div>
@@ -575,7 +797,7 @@ export default function DeveloperConsolePage() {
                           <div>{a.phone || "-"}</div>
                           <div className="text-[10px] text-[var(--muted)]">{a.email}</div>
                         </td>
-                        <td className="px-4 py-3"><Badge tone="info">{a.db}</Badge></td>
+                        <td className="px-4 py-3">{a.db.startsWith("released:") ? <Badge tone="danger">คืนฐาน {a.db.slice(9)} แล้ว</Badge> : <Badge tone="info">{a.db}</Badge>}</td>
                         <td className="px-4 py-3">{a.branchCount}</td>
                         <td className="px-4 py-3">{a.branchCount === 0 ? <Badge tone="muted">ยังไม่มีสาขา</Badge> : a.lineConnected ? <Badge tone="ok">เชื่อมแล้ว</Badge> : <Badge tone="warn">ยังไม่ตั้ง</Badge>}</td>
                         <td className="px-4 py-3">{a.active ? <Badge tone="ok">เปิดใช้งาน</Badge> : <Badge tone="danger">ปิดบัญชี</Badge>}</td>
@@ -683,32 +905,596 @@ export default function DeveloperConsolePage() {
               <table className="w-full text-xs">
                 <thead className="text-[11px] text-[var(--muted)] bg-[var(--subtle)] border-b border-[var(--border)]">
                   <tr>
-                    <th className="px-4 py-3 text-left font-semibold">ฐาน</th>
+                    <th className="px-4 py-3 text-left font-semibold">ฐาน / ชื่อใน Supabase</th>
                     <th className="px-4 py-3 text-left font-semibold">Supabase project</th>
-                    <th className="px-4 py-3 text-left font-semibold">ใช้โดย</th>
-                    <th className="px-4 py-3 text-left font-semibold">สาขา</th>
+                    <th className="px-4 py-3 text-left font-semibold">บัญชี Supabase (เมลที่สร้างฐาน)</th>
+                    <th className="px-4 py-3 text-left font-semibold">ลูกค้าที่ใช้ฐานนี้ (เมล / เบอร์)</th>
+                    <th className="px-4 py-3 text-left font-semibold">สาขาในฐานนี้</th>
                     <th className="px-4 py-3 text-left font-semibold">สถานะ</th>
+                    <th className="px-4 py-3 text-right font-semibold">จัดการ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
                   {data.databases.map((d) => {
                     const owners = data.accounts.filter((a) => a.db === d.key);
+                    const orphanBranches = d.branches.filter((b) => !owners.some((a) => String(a.id) === String(b.ownerId)));
+                    const editing = dbNameEdit?.key === d.key && dbNameEdit.field === "name";
+                    const editingAccount = dbNameEdit?.key === d.key && dbNameEdit.field === "account";
                     return (
-                      <tr key={d.key}>
-                        <td className="px-4 py-3 font-mono font-bold">{d.key}</td>
-                        <td className="px-4 py-3 font-mono text-[var(--muted)]">{d.host}</td>
-                        <td className="px-4 py-3">{owners.length ? owners.map((a) => `${a.name} (${a.id})`).join(", ") : "—"}</td>
-                        <td className="px-4 py-3">{d.branches.length}</td>
-                        <td className="px-4 py-3">{d.error ? <Badge tone="danger">เชื่อมต่อไม่ได้</Badge> : owners.length ? <Badge tone="info">มีเจ้าของแล้ว</Badge> : <Badge tone="ok">ว่าง — รับลูกค้าใหม่ได้</Badge>}</td>
+                      <tr key={d.key} className="align-top">
+                        {/* ฐาน + ชื่อ project จริงใน Supabase */}
+                        <td className="px-4 py-3">
+                          <div className="font-mono font-bold">{d.key}</div>
+                          {editing ? (
+                            <div className="mt-1.5 flex items-center gap-1">
+                              <input
+                                autoFocus
+                                value={dbNameEdit.value}
+                                onChange={(e) => setDbNameEdit({ key: d.key, field: "name", value: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") saveDbName();
+                                  if (e.key === "Escape") setDbNameEdit(null);
+                                }}
+                                placeholder="ชื่อ project ใน Supabase"
+                                className="w-40 px-2 py-1 rounded-lg border border-[var(--border)] bg-transparent text-xs"
+                              />
+                              <button onClick={saveDbName} disabled={dbNameBusy} className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50">
+                                บันทึก
+                              </button>
+                              <button onClick={() => setDbNameEdit(null)} className="p-1 rounded-lg text-[var(--muted)] cursor-pointer">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="mt-1 flex items-center gap-1.5">
+                              <span className={d.projectName ? "font-semibold" : "text-[var(--muted)] italic"}>
+                                {d.projectName || "ยังไม่ได้ตั้งชื่อ"}
+                              </span>
+                              {d.projectNameSource !== "supabase" && (
+                                <button
+                                  onClick={() => setDbNameEdit({ key: d.key, field: "name", value: d.projectName || "" })}
+                                  className="text-[11px] text-emerald-600 hover:underline cursor-pointer"
+                                >
+                                  {d.projectName ? "แก้" : "ตั้งชื่อ"}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          <div className="text-[10px] text-[var(--muted)] mt-0.5">
+                            {d.projectNameSource === "supabase" ? "ดึงจาก Supabase อัตโนมัติ" : d.projectNameSource === "manual" ? "ตั้งเองในหน้านี้" : ""}
+                          </div>
+                        </td>
+                        {/* รหัส project + ลิงก์ Dashboard */}
+                        <td className="px-4 py-3">
+                          <div className="font-mono">{d.ref || d.host}</div>
+                          {d.dashboardUrl && (
+                            <a href={d.dashboardUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-600 hover:underline">
+                              เปิด Dashboard <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </td>
+                        {/* บัญชี Supabase ที่สร้าง project (พิมพ์ตั้งเอง) */}
+                        <td className="px-4 py-3">
+                          {editingAccount ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                autoFocus
+                                type="email"
+                                value={dbNameEdit.value}
+                                onChange={(e) => setDbNameEdit({ key: d.key, field: "account", value: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") saveDbName();
+                                  if (e.key === "Escape") setDbNameEdit(null);
+                                }}
+                                placeholder="เมลที่ล็อกอิน Supabase"
+                                className="w-48 px-2 py-1 rounded-lg border border-[var(--border)] bg-transparent text-xs"
+                              />
+                              <button onClick={saveDbName} disabled={dbNameBusy} className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50">
+                                บันทึก
+                              </button>
+                              <button onClick={() => setDbNameEdit(null)} className="p-1 rounded-lg text-[var(--muted)] cursor-pointer">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5">
+                              <span className={d.supabaseAccount ? "font-semibold" : "text-[var(--muted)] italic"}>
+                                {d.supabaseAccount || "ยังไม่ได้ใส่"}
+                              </span>
+                              <button
+                                onClick={() => setDbNameEdit({ key: d.key, field: "account", value: d.supabaseAccount || "" })}
+                                className="text-[11px] text-emerald-600 hover:underline cursor-pointer"
+                              >
+                                {d.supabaseAccount ? "แก้" : "ใส่เมล"}
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                        {/* ลูกค้า: ชื่อ + เมล/เบอร์ที่สมัครเว็บ */}
+                        <td className="px-4 py-3">
+                          {owners.length === 0 ? (
+                            <span className="text-[var(--muted)]">—</span>
+                          ) : (
+                            <div className="space-y-2">
+                              {owners.map((a) => (
+                                <div key={a.id}>
+                                  <div className="font-semibold">
+                                    {a.name} <span className="font-mono font-normal text-[var(--muted)]">({a.id})</span>
+                                  </div>
+                                  <div className="text-[11px] text-[var(--muted)]">
+                                    {a.email || "ไม่มีเมล"}
+                                    {a.phone ? ` · ${a.phone}` : ""}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        {/* สาขา (แยกตามเจ้าของ) */}
+                        <td className="px-4 py-3">
+                          {d.branches.length === 0 ? (
+                            <span className="text-[var(--muted)]">ยังไม่มีสาขา</span>
+                          ) : (
+                            <div className="space-y-2">
+                              {owners.map((a) => {
+                                const mine = d.branches.filter((b) => String(b.ownerId) === String(a.id));
+                                if (mine.length === 0) return null;
+                                return (
+                                  <div key={a.id}>
+                                    {owners.length > 1 && <div className="text-[10px] text-[var(--muted)]">{a.name}</div>}
+                                    <div className="flex flex-wrap gap-1">
+                                      {mine.map((b) => (
+                                        <span key={b.propertyId} className="px-2 py-0.5 rounded-md bg-[var(--subtle)] border border-[var(--border)] text-[11px]">
+                                          {b.name} <span className="font-mono text-[var(--muted)]">{b.propertyId}</span>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                              {orphanBranches.length > 0 && (
+                                <div>
+                                  <div className="text-[10px] text-amber-600">ไม่มีเจ้าของ / เจ้าของอยู่ฐานอื่น</div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {orphanBranches.map((b) => (
+                                      <span key={b.propertyId} className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[11px]">
+                                        {b.name} <span className="font-mono text-[var(--muted)]">{b.propertyId}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {d.error ? (
+                            <Badge tone="danger">เชื่อมต่อไม่ได้</Badge>
+                          ) : owners.length && owners.every((a) => !a.active) ? (
+                            <Badge tone="warn">บัญชีถูกปิด</Badge>
+                          ) : owners.length ? (
+                            <Badge tone="info">มีเจ้าของแล้ว</Badge>
+                          ) : (
+                            <Badge tone="ok">ว่าง — รับลูกค้าใหม่ได้</Badge>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-col items-end gap-1.5">
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => exportDb(d.key, "xlsx")}
+                                disabled={Boolean(exportingDb) || Boolean(d.error)}
+                                title="Excel — เปิดอ่านง่าย 1 ตาราง = 1 แผ่นงาน"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border)] text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+                              >
+                                <Download className="w-3.5 h-3.5" /> {exportingDb === `${d.key}:xlsx` ? "กำลัง export..." : "Excel"}
+                              </button>
+                              <button
+                                onClick={() => exportDb(d.key, "json")}
+                                disabled={Boolean(exportingDb) || Boolean(d.error)}
+                                title="JSON — ครบทุกช่อง ใช้กู้คืนข้อมูล"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border)] text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+                              >
+                                <Download className="w-3.5 h-3.5" /> {exportingDb === `${d.key}:json` ? "กำลัง export..." : "JSON"}
+                              </button>
+                            </div>
+                            {d.key !== "main" && !d.error && owners.every((a) => !a.active) && (owners.length > 0 || d.branches.length > 0) && (
+                              <button
+                                onClick={() => openReset(d.key)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-300 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" /> คืนฐาน
+                              </button>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
               <div className="px-4 py-3 border-t border-[var(--border)] text-[11px] text-[var(--muted)] flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4" /> กด "เพิ่มฐานข้อมูลใหม่" แล้วทำตามขั้นตอน · ฉบับเอกสาร: docs/วิธีเพิ่มฐานข้อมูลลูกค้าใหม่.pdf
+                <ShieldCheck className="w-4 h-4" /> กด "เพิ่มฐานข้อมูลใหม่" แล้วทำตามขั้นตอน · ฉบับเอกสาร: docs/วิธีเพิ่มฐานข้อมูลลูกค้าใหม่.pdf · ปุ่ม "คืนฐาน" ขึ้นเมื่อบัญชีเจ้าของถูกปิดแล้วเท่านั้น
               </div>
             </section>
+          )}
+
+          {/* ---------- บันทึกการใช้งาน (ใครทำอะไร) ---------- */}
+          {tab === "logs" && (
+            <section className="rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--border)] flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--subtle)] border border-[var(--border)] mr-auto">
+                  {([
+                    ["dev", "ผู้ดูแลระบบ (dev)"],
+                    ["customer", "ลูกค้า (เจ้าของ / ลูกน้อง)"],
+                  ] as const).map(([k, label]) => (
+                    <button
+                      key={k}
+                      onClick={() => {
+                        setLogKind(k);
+                        setLogsError("");
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        logKind === k ? "bg-[var(--card)] shadow-sm text-emerald-600" : "text-[var(--muted)]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {logKind === "customer" ? (
+                  <select
+                    value={custRoleFilter}
+                    onChange={(e) => setCustRoleFilter(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs cursor-pointer"
+                  >
+                    <option value="all">ทุกคน</option>
+                    <option value="owner">เจ้าของ</option>
+                    <option value="manager">ผู้จัดการ/ลูกน้อง</option>
+                    <option value="system">ระบบอัตโนมัติ / LINE</option>
+                  </select>
+                ) : (
+                <select
+                  value={logDevFilter}
+                  onChange={(e) => setLogDevFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs cursor-pointer"
+                >
+                  <option value="all">ทุกคน</option>
+                  {Array.from(new Set([...logDevs, ...logs.map((l) => l.dev_name || "").filter(Boolean)])).map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                  <option value="__unknown">ใส่รหัสผิด (ไม่รู้ว่าใคร)</option>
+                </select>
+                )}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
+                  <input
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.target.value)}
+                    placeholder="ค้นหา บัญชี ฐาน การกระทำ..."
+                    className="pl-8 pr-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs w-56"
+                  />
+                </div>
+                <button
+                  onClick={loadLogs}
+                  disabled={logsLoading}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[var(--border)] text-xs font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${logsLoading ? "animate-spin" : ""}`} /> รีเฟรช
+                </button>
+              </div>
+
+              {logKind === "customer" ? (
+                <>
+                  {custMissing.length > 0 && (
+                    <div className="px-4 py-3 text-xs bg-amber-500/10 border-b border-amber-500/30 text-amber-700 dark:text-amber-400">
+                      ฐาน {custMissing.join(", ")} ยังไม่ได้สร้างตาราง log ลูกค้า — รัน <code className="font-mono">docs/supabase_audit_logs.sql</code> ใน SQL Editor ของฐานนั้น
+                    </div>
+                  )}
+                  {logsError && <div className="px-4 py-3 text-xs text-rose-600">{logsError}</div>}
+                  {(() => {
+                    const q = logSearch.trim().toLowerCase();
+                    const rows = custLogs.filter((l) => {
+                      if (custRoleFilter !== "all" && l.user_role !== custRoleFilter) return false;
+                      if (!q) return true;
+                      return [l.user_name, l.user_id, l.user_role_title, l.branch_name, l.db, l.description, l.entity_id, JSON.stringify(l.changes || "")]
+                        .join(" ")
+                        .toLowerCase()
+                        .includes(q);
+                    });
+                    return (
+                      <table className="w-full text-xs">
+                        <thead className="text-[11px] text-[var(--muted)] bg-[var(--subtle)] border-b border-[var(--border)]">
+                          <tr>
+                            <th className="px-4 py-3 text-left font-semibold">เวลา</th>
+                            <th className="px-4 py-3 text-left font-semibold">ผู้ทำ</th>
+                            <th className="px-4 py-3 text-left font-semibold">ฐาน / สาขา</th>
+                            <th className="px-4 py-3 text-left font-semibold">การกระทำ</th>
+                            <th className="px-4 py-3 text-left font-semibold">รายละเอียด</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border)]">
+                          {rows.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="px-4 py-8 text-center text-[var(--muted)]">
+                                {logsLoading ? "กำลังโหลด..." : "ยังไม่มีบันทึก"}
+                              </td>
+                            </tr>
+                          ) : (
+                            rows.map((l) => {
+                              const key = l.id * 100 + l.db.length;
+                              const hasChanges = Array.isArray(l.changes) && l.changes.length > 0;
+                              return (
+                                <tr key={`${l.db}-${l.id}`} className={l.action === "RESET" ? "bg-rose-500/5" : "align-top"}>
+                                  <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px]">
+                                    {new Date(l.created_at).toLocaleString("th-TH", {
+                                      timeZone: "Asia/Bangkok",
+                                      day: "2-digit",
+                                      month: "2-digit",
+                                      year: "numeric",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                      second: "2-digit",
+                                    })}
+                                  </td>
+                                  <td className="px-4 py-3 whitespace-nowrap">
+                                    <div className="font-semibold">{l.user_name || "-"}</div>
+                                    <div className="mt-0.5 flex items-center gap-1">
+                                      <Badge tone={l.user_role === "owner" ? "info" : l.user_role === "manager" ? "warn" : "muted"}>
+                                        {l.user_role_title || l.user_role}
+                                      </Badge>
+                                      {l.user_id && <span className="font-mono text-[10px] text-[var(--muted)]">{l.user_id}</span>}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3 whitespace-nowrap">
+                                    <div className="font-mono font-bold">{l.db}</div>
+                                    <div className="text-[11px] text-[var(--muted)]">
+                                      {l.branch_name || "-"} {l.property_id ? <span className="font-mono">({l.property_id})</span> : null}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3 whitespace-nowrap">
+                                    <Badge tone={l.action === "RESET" || l.action === "DELETE" ? "danger" : l.action === "UPDATE" ? "warn" : "info"}>
+                                      {CUSTOMER_ACTION_TH[l.action] || l.action}
+                                    </Badge>
+                                    <div className="text-[11px] text-[var(--muted)] mt-0.5">{CUSTOMER_ENTITY_TH[l.entity] || l.entity}</div>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <div>{l.description}</div>
+                                    {hasChanges && (
+                                      <>
+                                        <button
+                                          onClick={() => setOpenChanges(openChanges === key ? null : key)}
+                                          className="mt-1 text-[11px] text-emerald-600 hover:underline cursor-pointer"
+                                        >
+                                          {openChanges === key ? "ซ่อน" : `ดูค่าที่เปลี่ยน (${l.changes!.length})`}
+                                        </button>
+                                        {openChanges === key && (
+                                          <table className="mt-2 w-full text-[11px] border border-[var(--border)] rounded-lg overflow-hidden">
+                                            <thead className="bg-[var(--subtle)] text-[var(--muted)]">
+                                              <tr>
+                                                <th className="px-2 py-1.5 text-left font-semibold">ช่อง</th>
+                                                <th className="px-2 py-1.5 text-left font-semibold">ค่าเดิม</th>
+                                                <th className="px-2 py-1.5 text-left font-semibold">ค่าใหม่</th>
+                                              </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-[var(--border)]">
+                                              {l.changes!.map((c, i) => (
+                                                <tr key={i}>
+                                                  <td className="px-2 py-1.5 font-semibold whitespace-nowrap">{c.field}</td>
+                                                  <td className="px-2 py-1.5 text-rose-600 break-all">{String(c.from ?? "") || "(ว่าง)"}</td>
+                                                  <td className="px-2 py-1.5 text-emerald-600 break-all">{String(c.to ?? "") || "(ว่าง)"}</td>
+                                                </tr>
+                                              ))}
+                                            </tbody>
+                                          </table>
+                                        )}
+                                      </>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    );
+                  })()}
+                </>
+              ) : logsNeedSql ? (
+                <div className="p-6 text-xs space-y-1">
+                  <div className="font-bold text-amber-600">ยังไม่ได้สร้างตารางเก็บ log</div>
+                  <div className="text-[var(--muted)]">
+                    รัน <code className="font-mono">docs/supabase_dev_audit_logs.sql</code> ใน SQL Editor ของฐาน main แล้วกดรีเฟรช
+                  </div>
+                </div>
+              ) : logsError ? (
+                <div className="p-6 text-xs text-rose-600">{logsError}</div>
+              ) : (
+                (() => {
+                  const q = logSearch.trim().toLowerCase();
+                  const rows = logs.filter((l) => {
+                    if (logDevFilter === "__unknown" ? l.dev_name : logDevFilter !== "all" && l.dev_name !== logDevFilter) return false;
+                    if (!q) return true;
+                    return [l.dev_name, ACTION_LABELS[l.action] || l.action, l.target, describeLogDetail(l), l.error, l.ip]
+                      .join(" ")
+                      .toLowerCase()
+                      .includes(q);
+                  });
+                  return (
+                    <table className="w-full text-xs">
+                      <thead className="text-[11px] text-[var(--muted)] bg-[var(--subtle)] border-b border-[var(--border)]">
+                        <tr>
+                          <th className="px-4 py-3 text-left font-semibold">เวลา</th>
+                          <th className="px-4 py-3 text-left font-semibold">ผู้ดูแล</th>
+                          <th className="px-4 py-3 text-left font-semibold">การกระทำ</th>
+                          <th className="px-4 py-3 text-left font-semibold">กับ</th>
+                          <th className="px-4 py-3 text-left font-semibold">รายละเอียด</th>
+                          <th className="px-4 py-3 text-left font-semibold">ผล</th>
+                          <th className="px-4 py-3 text-left font-semibold">IP</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border)]">
+                        {rows.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="px-4 py-8 text-center text-[var(--muted)]">
+                              {logsLoading ? "กำลังโหลด..." : "ยังไม่มีบันทึก"}
+                            </td>
+                          </tr>
+                        ) : (
+                          rows.map((l) => (
+                            <tr key={l.id} className={l.success ? "" : "bg-rose-500/5"}>
+                              <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px]">
+                                {new Date(l.created_at).toLocaleString("th-TH", {
+                                  timeZone: "Asia/Bangkok",
+                                  day: "2-digit",
+                                  month: "2-digit",
+                                  year: "numeric",
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                  second: "2-digit",
+                                })}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap font-semibold">
+                                {l.dev_name || <span className="text-rose-600">ไม่รู้ว่าใคร</span>}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <Badge tone={DANGER_ACTIONS.has(l.action) ? "warn" : l.action === "login" ? "muted" : "info"}>
+                                  {ACTION_LABELS[l.action] || l.action}
+                                </Badge>
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">{l.target || "—"}</td>
+                              <td className="px-4 py-3 text-[var(--muted)]">{describeLogDetail(l) || "—"}</td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                {l.success ? (
+                                  <Badge tone="ok">สำเร็จ</Badge>
+                                ) : (
+                                  <span title={l.error || ""}>
+                                    <Badge tone="danger">ไม่สำเร็จ</Badge>
+                                  </span>
+                                )}
+                                {!l.success && l.error && <div className="text-[10px] text-rose-600 mt-1 max-w-[220px] truncate">{l.error}</div>}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-[var(--muted)]">{l.ip || "—"}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  );
+                })()
+              )}
+              <div className="px-4 py-3 border-t border-[var(--border)] text-[11px] text-[var(--muted)] flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4" /> ไม่เก็บรหัส กุญแจ หรือรหัสผ่านใน log · ลบ log จากหน้านี้ไม่ได้
+              </div>
+            </section>
+          )}
+
+          {/* ---------- คืนฐาน (ล้างข้อมูลหอทั้งหมด) ---------- */}
+          {resetTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <div className="absolute inset-0 bg-black/60" onClick={() => !resetBusy && setResetTarget(null)} />
+              <div className="relative w-full max-w-lg rounded-2xl bg-[var(--card)] border-2 border-rose-500/40 shadow-2xl p-6 space-y-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold">คืนฐาน {resetTarget} ให้ลูกค้าใหม่</h3>
+                  <button onClick={() => !resetBusy && setResetTarget(null)} className="p-1.5 rounded-lg text-[var(--muted)] cursor-pointer">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {resetDone ? (
+                  <div className="space-y-3">
+                    <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3 text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4" /> คืนฐาน {resetDone.db} แล้ว — ลูกค้าใหม่ที่สมัครจะได้ฐานนี้
+                    </div>
+                    <div>
+                      ลบข้อมูลไป:{" "}
+                      {Object.entries(resetDone.counts)
+                        .filter(([, n]) => n > 0)
+                        .map(([t, n]) => `${t} ${n}`)
+                        .join(" · ") || "ไม่มีข้อมูล"}
+                    </div>
+                    <div>
+                      ไฟล์สำรองบนเครื่องเซิร์ฟเวอร์: <code className="font-mono">{resetDone.backupFile}</code>
+                    </div>
+                    <div className="flex justify-end">
+                      <button onClick={() => setResetTarget(null)} className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer">
+                        ปิด
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 space-y-1 text-rose-700 dark:text-rose-400">
+                      <div className="font-bold">⚠ ลบข้อมูลหอในฐานนี้ทั้งหมด — กู้คืนจากหน้าเว็บไม่ได้</div>
+                      <div>สาขา ห้อง ผู้เช่า สัญญา บิล สลิป มิเตอร์ แจ้งซ่อม รายจ่าย log · บัญชีเจ้าของเดิมจะล็อกอินไม่ได้อีก</div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border)] p-3 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="font-semibold">1. แนะนำ: Export สำรองเก็บไว้ก่อน</div>
+                        <div className="text-[var(--muted)]">ระบบสำรองไว้ในเครื่องเซิร์ฟเวอร์ (โฟลเดอร์ backups/) ให้อีกชุดอัตโนมัติ</div>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <button
+                          onClick={() => exportDb(resetTarget, "xlsx")}
+                          disabled={Boolean(exportingDb)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border)] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+                        >
+                          <Download className="w-3.5 h-3.5" /> {exportingDb === `${resetTarget}:xlsx` ? "กำลัง export..." : "Excel"}
+                        </button>
+                        <button
+                          onClick={() => exportDb(resetTarget, "json")}
+                          disabled={Boolean(exportingDb)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border)] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+                        >
+                          <Download className="w-3.5 h-3.5" /> {exportingDb === `${resetTarget}:json` ? "กำลัง export..." : "JSON"}
+                        </button>
+                      </div>
+                    </div>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">
+                        2. พิมพ์ชื่อฐาน <code className="font-mono text-rose-600">{resetTarget}</code> เพื่อยืนยัน
+                      </span>
+                      <input
+                        value={resetConfirmName}
+                        onChange={(e) => {
+                          setResetConfirmName(e.target.value);
+                          setResetError("");
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-transparent font-mono"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">3. ใส่รหัสผู้ดูแลระบบอีกครั้ง</span>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={resetConfirmCode}
+                        onChange={(e) => {
+                          setResetConfirmCode(e.target.value);
+                          setResetError("");
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-transparent"
+                      />
+                    </label>
+                    {resetError && <div className="text-rose-600 font-semibold">{resetError}</div>}
+                    <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+                      <button onClick={() => setResetTarget(null)} disabled={resetBusy} className="px-4 py-2 rounded-xl border border-[var(--border)] font-semibold cursor-pointer">
+                        ยกเลิก
+                      </button>
+                      <button
+                        onClick={runReset}
+                        disabled={resetBusy || resetConfirmName.trim() !== resetTarget || !resetConfirmCode}
+                        className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-40 cursor-pointer"
+                      >
+                        {resetBusy ? "กำลังสำรองและล้างข้อมูล..." : "ยืนยันคืนฐาน"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
           )}
         </main>
       </div>

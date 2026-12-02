@@ -21,6 +21,9 @@ export interface DbConfig {
 
 export const MAIN_DB_KEY = "main";
 export const DB_HEADER = "x-pakdee-db";
+/** user_profiles.data_db ขึ้นต้นด้วยค่านี้ = ฐานของบัญชีถูกรีเซ็ตแล้ว (หน้าผู้ดูแลระบบ) → บัญชีไม่มีฐาน ล็อกอินไม่ได้ */
+export const RELEASED_DB_PREFIX = "released:";
+export const isReleasedDb = (v: unknown) => String(v || "").startsWith(RELEASED_DB_PREFIX);
 
 const cleanUrl = (u: string) => u.trim().replace(/\/rest\/v1\/?$/, "").replace(/\/+$/, "");
 

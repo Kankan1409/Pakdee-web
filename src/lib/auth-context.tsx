@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 // บัญชีผู้ใช้ทุกคนอยู่ในฐานหลักเสมอ (ข้อมูลหอของแต่ละบัญชีอาจอยู่คนละฐาน — ดู user_profiles.data_db)
 import { supabaseMain as supabase } from "@/lib/supabase";
-import { listDatabases, MAIN_DB_KEY } from "@/lib/db-registry";
+import { isReleasedDb, listDatabases, MAIN_DB_KEY } from "@/lib/db-registry";
 import { toUuid } from "@/lib/supabase-relational";
 
 export type UserRole = "owner" | "manager";
@@ -196,6 +196,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (!matchedSb) {
           return { success: false, error: "ไม่พบบัญชีเบอร์โทรศัพท์หรืออีเมลนี้ในฐานข้อมูล กรุณาตรวจสอบข้อมูล หรือสมัครสมาชิกก่อนเข้าสู่ระบบ" };
+        }
+        if (isReleasedDb(matchedSb.data_db)) {
+          return { success: false, error: "บัญชีนี้ถูกปิดและล้างข้อมูลแล้ว กรุณาติดต่อผู้ดูแลระบบ" };
         }
         if (matchedSb.is_active !== true || !["owner", "manager"].includes(matchedSb.role)) {
           return { success: false, error: "บัญชีนี้ยังไม่เปิดใช้งานหรือไม่มีสิทธิ์เข้าใช้งาน กรุณาติดต่อผู้ดูแลระบบ" };

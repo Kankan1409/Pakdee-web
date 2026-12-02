@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { timingSafeEqual } from "node:crypto";
+import { devPanelConfigured, devUsers, identifyDev, readDevLogs, writeDevLog } from "@/lib/dev-audit";
 import { promises as fsp } from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
-import { getDbConfig, listDatabases, MAIN_DB_KEY, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
+import { getDbConfig, isReleasedDb, listDatabases, MAIN_DB_KEY, normalizeDbKey, RELEASED_DB_PREFIX, serviceKeyFor } from "@/lib/db-registry";
 import { resolvePublicOrigin } from "@/lib/public-origin";
-import { resolveSlip2goKey, setSystemSetting, SLIP2GO_SETTING_KEY } from "@/lib/system-settings";
+import { clearLineSuspensionCache } from "@/lib/line/account-suspension";
+import { getSystemSetting, resolveSlip2goKey, setSystemSetting, SLIP2GO_SETTING_KEY } from "@/lib/system-settings";
 
 export const runtime = "nodejs";
 
@@ -14,21 +15,13 @@ export const runtime = "nodejs";
  * - บัญชี: เปลี่ยนรหัสผ่าน, เปิด/ปิดบัญชี (user_profiles ในฐานหลัก)
  * - LINE OA (Token / Secret) ของทุกสาขา
  * - Slip2Go ใช้คีย์กลางคีย์เดียวทุกสาขา: ตั้งจากหน้านี้ (system_settings ในฐานหลัก) → ไม่มี = SLIP2GO_SECRET_KEY ใน .env
- * - ใช้ได้เฉพาะคนที่มีรหัส DEV_PANEL_CODE ใน .env (ไม่มีรหัสใน .env = ปิดหน้า dev)
+ * - ใช้ได้เฉพาะ dev ที่มีรหัสใน .env: DEV_PANEL_USERS (คนละรหัส → log รู้ว่าใครทำ) หรือ DEV_PANEL_CODE (รหัสกลาง)
  * - คืนค่าเฉพาะ 4 ตัวท้ายของกุญแจ ไม่ส่งกุญแจเต็มกลับไปที่เบราว์เซอร์
  * - หน้าตั้งค่าของลูกค้าแก้ค่าเหล่านี้ไม่ได้แล้ว (src/lib/supabase-relational.ts ไม่ส่งค่า LINE)
  */
 
 const noStore = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
-function devCodeOk(code: unknown): boolean {
-  const expected = (process.env.DEV_PANEL_CODE || "").trim();
-  const given = String(code || "").trim();
-  if (expected.length < 6 || !given) return false;
-  const a = Buffer.from(expected);
-  const b = Buffer.from(given);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 function serviceClient(dbKey: string) {
   const url = getDbConfig(dbKey).url;
@@ -47,17 +40,62 @@ async function readSettings(db: ReturnType<typeof serviceClient>) {
   return { rows: (res.data || []) as any[], error: res.error };
 }
 
+/** รหัส project = ส่วนหน้าของ URL (https://<ref>.supabase.co) — ไม่ใช่ความลับ (อยู่ในเบราว์เซอร์ทุกคนอยู่แล้ว) */
+const projectRef = (url: string) => (url.match(/^https:\/\/([a-z0-9]+)\.supabase\.co/i)?.[1] || "").toLowerCase();
+const dbNameSettingKey = (dbKey: string) => `db_name:${dbKey}`;
+/** เมลบัญชี Supabase ที่สร้าง project นี้ (dev พิมพ์ตั้งเอง — Supabase ไม่มีช่องให้อ่านเมลเจ้าของ) */
+const dbAccountSettingKey = (dbKey: string) => `db_account:${dbKey}`;
+
+/**
+ * ชื่อ project จริงใน Supabase: ใส่ SUPABASE_ACCESS_TOKEN (Personal access token จาก supabase.com/dashboard/account/tokens)
+ * ใน .env → ดึงชื่อให้อัตโนมัติ · ไม่มี = ใช้ชื่อที่ dev พิมพ์ตั้งไว้เองในหน้านี้ (system_settings)
+ */
+let projectNameCache: { at: number; map: Map<string, string> } | null = null;
+async function supabaseProjectNames(): Promise<Map<string, string> | null> {
+  const token = (process.env.SUPABASE_ACCESS_TOKEN || "").trim();
+  if (!token) return null;
+  if (projectNameCache && Date.now() - projectNameCache.at < 5 * 60_000) return projectNameCache.map;
+  try {
+    const res = await fetch("https://api.supabase.com/v1/projects", {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const list = (await res.json()) as any[];
+    const map = new Map<string, string>();
+    for (const p of Array.isArray(list) ? list : []) {
+      const ref = String(p?.id || p?.ref || "").toLowerCase();
+      if (ref) map.set(ref, String(p?.name || ""));
+    }
+    projectNameCache = { at: Date.now(), map };
+    return map;
+  } catch {
+    return null;
+  }
+}
+
 async function listAll(req: NextRequest) {
   const mainDb = serviceClient(MAIN_DB_KEY);
   const { data: accounts } = mainDb
     ? await mainDb.from("user_profiles").select("id, full_name, phone, email, role, is_active, data_db, created_at").order("id")
     : { data: [] as any[] };
 
+  const projectNames = await supabaseProjectNames();
   const databases: any[] = [];
   for (const cfg of listDatabases()) {
+    const ref = projectRef(cfg.url);
+    const fromApi = ref ? projectNames?.get(ref) || "" : "";
+    const manual = fromApi ? "" : await getSystemSetting(dbNameSettingKey(cfg.key));
+    const projectInfo = {
+      ref,
+      dashboardUrl: ref ? `https://supabase.com/dashboard/project/${ref}` : "",
+      projectName: fromApi || manual,
+      projectNameSource: fromApi ? "supabase" : manual ? "manual" : "none",
+      supabaseAccount: await getSystemSetting(dbAccountSettingKey(cfg.key)),
+    };
     const db = serviceClient(cfg.key);
     if (!db) {
-      databases.push({ key: cfg.key, error: "ไม่มี service key ของฐานนี้ใน .env", branches: [] });
+      databases.push({ key: cfg.key, ...projectInfo, error: "ไม่มี service key ของฐานนี้ใน .env", branches: [] });
       continue;
     }
     const { data: props, error: propErr } = await db.from("properties").select("id, name, owner_id").order("id");
@@ -77,6 +115,7 @@ async function listAll(req: NextRequest) {
     databases.push({
       key: cfg.key,
       host: cfg.url.replace(/^https:\/\/([a-z0-9]{4})[a-z0-9]*\./, "$1…."),
+      ...projectInfo,
       error: propErr?.message || settings.error?.message || "",
       branches,
     });
@@ -203,12 +242,21 @@ async function setPassword(body: any) {
   return NextResponse.json({ ok: true }, { headers: noStore });
 }
 
-/** เปิด / ปิดบัญชี (ปิดแล้วล็อกอินไม่ได้ ข้อมูลหอไม่ถูกลบ) */
+/** เปิด / ปิดบัญชี (ปิดแล้วล็อกอินไม่ได้ + LINE OA ของบัญชีหยุดทำงาน · ข้อมูลหอไม่ถูกลบ) */
 async function setActive(body: any) {
   const accountId = String(body.accountId || "").trim();
   if (!accountId) return NextResponse.json({ ok: false, error: "ไม่ระบุบัญชี" }, { status: 400, headers: noStore });
   const mainDb = serviceClient(MAIN_DB_KEY);
   if (!mainDb) return NextResponse.json({ ok: false, error: "ไม่มี service key ของฐานหลัก" }, { status: 500, headers: noStore });
+  if (body.active) {
+    const { data: acc } = await mainDb.from("user_profiles").select("data_db").eq("id", accountId).maybeSingle();
+    if (isReleasedDb(acc?.data_db)) {
+      return NextResponse.json(
+        { ok: false, error: "เปิดบัญชีนี้ไม่ได้ — ฐานข้อมูลของบัญชีถูกคืน/ล้างไปแล้ว (บัญชีไม่มีฐาน)" },
+        { status: 400, headers: noStore }
+      );
+    }
+  }
   const { data, error } = await mainDb
     .from("user_profiles")
     .update({ is_active: Boolean(body.active), updated_at: new Date().toISOString() })
@@ -216,6 +264,8 @@ async function setActive(body: any) {
     .select("id");
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500, headers: noStore });
   if (!data?.length) return NextResponse.json({ ok: false, error: "ไม่พบบัญชีนี้" }, { status: 404, headers: noStore });
+  // LINE OA ของบัญชีนี้หยุด/กลับมาทำงานทันที (src/lib/line/account-suspension.ts)
+  clearLineSuspensionCache();
   return NextResponse.json({ ok: true }, { headers: noStore });
 }
 
@@ -225,8 +275,180 @@ async function setActive(body: any) {
 const REQUIRED_TABLES = [
   "user_profiles", "properties", "branch_settings", "tenants", "rooms", "contracts", "daily_bookings",
   "invoices", "invoice_items", "payment_slips", "meter_readings", "repairs", "expenses", "activity_logs",
-  "contract_sign_requests", "line_reminder_logs", "contract_addenda",
+  "contract_sign_requests", "line_reminder_logs", "contract_addenda", "audit_logs",
 ];
+
+// ---------------------------------------------------------------------------
+// รีเซ็ตฐาน (ล้างข้อมูลหอทั้งหมด) — ทำได้เฉพาะฐานที่บัญชีเจ้าของถูกปิดแล้ว · ห้ามฐานหลัก (เก็บบัญชีทุกคน)
+// สำรองทุกตารางเป็นไฟล์ JSON ใน backups/ ก่อนลบเสมอ (สำรองไม่ได้ = ไม่ลบ)
+// เสร็จแล้วบัญชีเจ้าของเดิม data_db = "released:<ฐาน>" → ฐานว่างให้ลูกค้าใหม่ / บัญชีเดิมล็อกอินไม่ได้
+// ---------------------------------------------------------------------------
+
+/** ลำดับลบ: ลูกก่อนแม่ (payment_slips → invoices เป็น RESTRICT) · [ตาราง, คอลัมน์ PK] */
+const RESET_TABLES: [string, string][] = [
+  ["payment_slips", "id"],
+  ["invoice_items", "id"],
+  ["invoices", "id"],
+  ["contract_addenda", "id"],
+  ["contract_sign_requests", "token"],
+  ["line_reminder_logs", "id"],
+  ["meter_readings", "id"],
+  ["repairs", "id"],
+  ["expenses", "id"],
+  ["daily_bookings", "id"],
+  ["contracts", "id"],
+  ["activity_logs", "id"],
+  ["rooms", "id"],
+  ["tenants", "id"],
+  ["branch_settings", "id"],
+  ["audit_logs", "id"],
+  ["properties", "id"],
+];
+
+/** อ่านข้อมูลหอทุกตารางของฐาน (ตารางที่ไม่มีในฐานนี้ = ข้าม) — อ่านไม่ได้ = throw */
+async function dumpDatabase(db: NonNullable<ReturnType<typeof serviceClient>>): Promise<Record<string, any[]>> {
+  const out: Record<string, any[]> = {};
+  for (const [table] of RESET_TABLES) {
+    const rows: any[] = [];
+    let missing = false;
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from(table).select("*").range(from, from + 999);
+      if (error) {
+        if (/does not exist|Could not find the table/i.test(error.message)) {
+          missing = true;
+          break;
+        }
+        throw new Error(`อ่านตาราง ${table} ไม่สำเร็จ: ${error.message}`);
+      }
+      rows.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    if (!missing) out[table] = rows;
+  }
+  return out;
+}
+
+/** Export สำรองข้อมูลหอของฐาน → ส่งไฟล์ (JSON หรือ Excel ตาม body.format) ให้เบราว์เซอร์ดาวน์โหลด (ไม่แก้อะไรในฐาน) */
+async function exportDatabase(body: any) {
+  const dbKey = normalizeDbKey(body.db);
+  if (String(body.db || "").trim() !== dbKey) {
+    return NextResponse.json({ ok: false, error: "ไม่พบฐานนี้" }, { status: 400, headers: noStore });
+  }
+  const db = serviceClient(dbKey);
+  const mainDb = serviceClient(MAIN_DB_KEY);
+  if (!db || !mainDb) return NextResponse.json({ ok: false, error: "ไม่มี service key ของฐาน" }, { status: 500, headers: noStore });
+  const tables = await dumpDatabase(db);
+  // บัญชีที่ใช้ฐานนี้ (เลือกเฉพาะคอลัมน์ ไม่ส่งรหัสผ่าน) — main = data_db ว่าง
+  const ownersQuery = mainDb.from("user_profiles").select("id, full_name, phone, email, role, is_active, data_db, created_at");
+  const { data: owners } = dbKey === MAIN_DB_KEY ? await ownersQuery.is("data_db", null) : await ownersQuery.eq("data_db", dbKey);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+
+  // Excel: 1 ตาราง = 1 แผ่นงาน (อ่านง่ายสำหรับคน) · JSON = ครบทุกช่อง ใช้กู้คืนโดย dev
+  if (body.format === "xlsx") {
+    const { buildBackupWorkbook } = await import("@/lib/export-excel");
+    const buf = await buildBackupWorkbook({ dbKey, owners: owners || [], tables });
+    return new NextResponse(new Uint8Array(buf), {
+      headers: {
+        ...noStore,
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="pakdee-backup-${dbKey}-${stamp}.xlsx"`,
+      },
+    });
+  }
+
+  return new NextResponse(
+    JSON.stringify({ db: dbKey, exportedAt: new Date().toISOString(), owners: owners || [], tables }, null, 1),
+    {
+      headers: {
+        ...noStore,
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": `attachment; filename="pakdee-backup-${dbKey}-${stamp}.json"`,
+      },
+    }
+  );
+}
+
+async function resetDatabase(body: any) {
+  const dbKey = String(body.db || "").trim();
+  if (!dbKey || dbKey === MAIN_DB_KEY) {
+    return NextResponse.json({ ok: false, error: "รีเซ็ตฐานหลัก (main) ไม่ได้ — ฐานหลักเก็บบัญชีของลูกค้าทุกคน" }, { status: 400, headers: noStore });
+  }
+  if (!listDatabases().some((d) => d.key === dbKey)) {
+    return NextResponse.json({ ok: false, error: "ไม่พบฐานนี้" }, { status: 400, headers: noStore });
+  }
+  if (String(body.confirm || "").trim() !== dbKey) {
+    return NextResponse.json({ ok: false, error: `พิมพ์ชื่อฐาน "${dbKey}" ให้ตรงเพื่อยืนยัน` }, { status: 400, headers: noStore });
+  }
+  // ใส่รหัสผู้ดูแลระบบซ้ำอีกครั้ง (กันกดพลาดตอนหน้าเปิดค้างไว้)
+  if (!body.__dev || identifyDev(body.confirmCode) !== body.__dev) {
+    await new Promise((r) => setTimeout(r, 800));
+    return NextResponse.json({ ok: false, error: "รหัสผู้ดูแลระบบสำหรับยืนยันไม่ถูกต้อง" }, { status: 400, headers: noStore });
+  }
+  const mainDb = serviceClient(MAIN_DB_KEY);
+  const db = serviceClient(dbKey);
+  if (!mainDb || !db) return NextResponse.json({ ok: false, error: "ไม่มี service key ของฐาน" }, { status: 500, headers: noStore });
+
+  // บัญชีที่ใช้ฐานนี้ต้องถูกปิดทั้งหมด
+  const { data: owners, error: ownErr } = await mainDb.from("user_profiles").select("id, full_name, is_active, data_db").eq("data_db", dbKey);
+  if (ownErr) return NextResponse.json({ ok: false, error: ownErr.message }, { status: 500, headers: noStore });
+  const stillActive = (owners || []).filter((a: any) => a.is_active === true);
+  if (stillActive.length) {
+    return NextResponse.json(
+      { ok: false, error: `ต้องปิดบัญชีก่อน: ${stillActive.map((a: any) => `${a.full_name} (${a.id})`).join(", ")}` },
+      { status: 400, headers: noStore }
+    );
+  }
+
+  // 1) สำรองทุกตาราง
+  let backup: Record<string, any[]>;
+  try {
+    backup = await dumpDatabase(db);
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: `${e?.message} — ยังไม่ได้ลบอะไร` }, { status: 500, headers: noStore });
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const backupRel = path.join("backups", `db-reset-${dbKey}-${stamp}.json`);
+  try {
+    await fsp.mkdir(path.join(process.cwd(), "backups"), { recursive: true });
+    await fsp.writeFile(
+      path.join(process.cwd(), backupRel),
+      JSON.stringify({ db: dbKey, resetAt: new Date().toISOString(), owners: owners || [], tables: backup }, null, 1),
+      "utf8"
+    );
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: `เขียนไฟล์สำรองไม่ได้ — ยังไม่ได้ลบอะไร: ${e?.message}` }, { status: 500, headers: noStore });
+  }
+
+  // 2) ลบข้อมูล (ลูกก่อนแม่)
+  const counts: Record<string, number> = {};
+  for (const [table, pk] of RESET_TABLES) {
+    if (!(table in backup)) continue;
+    const { error } = await db.from(table).delete().not(pk, "is", null);
+    if (error) {
+      return NextResponse.json(
+        { ok: false, error: `ลบตาราง ${table} ไม่สำเร็จ: ${error.message} — ไฟล์สำรอง: ${backupRel}`, backupFile: backupRel },
+        { status: 500, headers: noStore }
+      );
+    }
+    counts[table] = backup[table].length;
+  }
+
+  // 3) ปลดบัญชีเดิมออกจากฐาน → ฐานว่างให้ลูกค้าใหม่
+  if ((owners || []).length) {
+    const { error } = await mainDb
+      .from("user_profiles")
+      .update({ data_db: `${RELEASED_DB_PREFIX}${dbKey}`, updated_at: new Date().toISOString() })
+      .eq("data_db", dbKey);
+    if (error) {
+      return NextResponse.json(
+        { ok: false, error: `ล้างข้อมูลแล้ว แต่ปลดบัญชีออกจากฐานไม่สำเร็จ: ${error.message}`, backupFile: backupRel },
+        { status: 500, headers: noStore }
+      );
+    }
+  }
+  clearLineSuspensionCache();
+  return NextResponse.json({ ok: true, backupFile: backupRel, counts }, { headers: noStore });
+}
 
 async function readSetupSql() {
   const sql = await fsp.readFile(path.join(process.cwd(), "docs", "setup_new_database.sql"), "utf8");
@@ -345,20 +567,130 @@ async function addDatabase(body: any) {
   return NextResponse.json({ ok: true, key: input.key, backup: path.basename(backup), tables: check.tables }, { headers: noStore });
 }
 
+// ---------------------------------------------------------------------------
+// log ว่า dev คนไหนทำอะไร (src/lib/dev-audit.ts) — เก็บแค่ข้อมูลที่ไม่ลับ
+// ---------------------------------------------------------------------------
+const LOGGED_ACTIONS = new Set([
+  "save", "setPassword", "setActive", "testDb", "addDb", "resetDb", "exportDb", "setDbName", "setSlip2go",
+]);
+
+function describeAction(body: any): { target?: string; detail: Record<string, unknown> } {
+  const change = (v: unknown) => (v === undefined || v === null ? undefined : String(v).trim() ? "ตั้งใหม่" : "ลบ");
+  switch (body.action) {
+    case "save":
+      return {
+        target: `ฐาน ${body.db || MAIN_DB_KEY} · สาขา ${body.propertyId || "-"}`,
+        detail: { token: change(body.lineChannelAccessToken), secret: change(body.lineChannelSecret) },
+      };
+    case "setPassword":
+      return { target: `บัญชี ${body.accountId || "-"}`, detail: {} };
+    case "setActive":
+      return { target: `บัญชี ${body.accountId || "-"}`, detail: { active: Boolean(body.active) } };
+    case "testDb":
+    case "addDb":
+      return {
+        target: `ฐาน ${String(body.key || "").trim() || "-"}`,
+        detail: { project: String(body.url || "").match(/^https:\/\/([a-z0-9]+)\./i)?.[1] || "" },
+      };
+    case "resetDb":
+      return { target: `ฐาน ${body.db || "-"}`, detail: {} };
+    case "exportDb":
+      return { target: `ฐาน ${body.db || "-"}`, detail: { format: body.format === "xlsx" ? "Excel" : "JSON" } };
+    case "setDbName":
+      return {
+        target: `ฐาน ${body.db || "-"}`,
+        detail: { field: body.field === "account" ? "บัญชี Supabase" : "ชื่อ project", value: String(body.name ?? "").trim() },
+      };
+    case "setSlip2go":
+      return { target: "คีย์ Slip2Go กลาง", detail: { key: change(body.key) } };
+    default:
+      return { detail: {} };
+  }
+}
+
+function clientIp(req: NextRequest) {
+  return (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || req.headers.get("x-real-ip") || "";
+}
+
 export async function POST(req: NextRequest) {
-  if (!(process.env.DEV_PANEL_CODE || "").trim()) {
+  if (!devPanelConfigured()) {
     return NextResponse.json(
-      { ok: false, error: "ยังไม่ได้เปิดหน้าผู้ดูแลระบบ: ใส่ DEV_PANEL_CODE (อย่างน้อย 6 ตัว) ใน .env แล้วรีสตาร์ทเว็บ" },
+      { ok: false, error: "ยังไม่ได้เปิดหน้าผู้ดูแลระบบ: ใส่ DEV_PANEL_USERS (หรือ DEV_PANEL_CODE) ใน .env แล้วรีสตาร์ทเว็บ" },
       { status: 503, headers: noStore }
     );
   }
   const body = await req.json().catch(() => ({}));
-  if (!devCodeOk(body.code)) {
+  const ip = clientIp(req);
+  const dev = identifyDev(body.code);
+  if (!dev) {
     // หน่วงเวลาเล็กน้อยกันเดารหัสรัว ๆ
     await new Promise((r) => setTimeout(r, 800));
+    if (body.login) await writeDevLog({ dev: null, action: "login_failed", success: false, ip });
     return NextResponse.json({ ok: false, error: "รหัสผู้ดูแลระบบไม่ถูกต้อง" }, { status: 401, headers: noStore });
   }
+  body.__dev = dev;
+
+  const res = await handleAction(req, body);
+
+  // บันทึก log: เข้าสู่ระบบ + ทุกการกระทำที่แก้ไข/ดึงข้อมูลออก
+  if (body.action === "list" && body.login) {
+    await writeDevLog({ dev, action: "login", success: res.ok, ip });
+  } else if (LOGGED_ACTIONS.has(body.action)) {
+    let result: any = {};
+    if ((res.headers.get("content-type") || "").includes("application/json")) {
+      result = await res.clone().json().catch(() => ({}));
+    }
+    const { target, detail } = describeAction(body);
+    if (body.action === "resetDb" && result.backupFile) detail.backupFile = result.backupFile;
+    if (body.action === "addDb" && result.backup) detail.envBackup = result.backup;
+    if (body.action === "testDb") detail.passed = Boolean(result.result?.ok);
+    await writeDevLog({
+      dev,
+      action: body.action,
+      target,
+      detail,
+      success: res.ok && result.ok !== false,
+      error: result.ok === false ? result.error : undefined,
+      ip,
+    });
+  }
+  return res;
+}
+
+/** log ฝั่งลูกค้า (audit_logs) ของทุกฐาน รวมกัน ล่าสุดก่อน — ฐานที่ยังไม่ได้รัน SQL บอกใน missingDbs */
+async function customerLogs(limitPerDb: number) {
+  const logs: any[] = [];
+  const missingDbs: string[] = [];
+  const errors: string[] = [];
+  for (const cfg of listDatabases()) {
+    const db = serviceClient(cfg.key);
+    if (!db) continue;
+    const { data, error } = await db
+      .from("audit_logs")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(Math.min(Math.max(limitPerDb, 1), 1000));
+    if (error) {
+      if (/audit_logs/.test(error.message)) missingDbs.push(cfg.key);
+      else errors.push(`${cfg.key}: ${error.message}`);
+      continue;
+    }
+    const { data: props } = await db.from("properties").select("id, name");
+    const nameOf = new Map((props || []).map((p: any) => [String(p.id), p.name]));
+    for (const l of data || []) logs.push({ ...l, db: cfg.key, branch_name: nameOf.get(String(l.property_id)) || "" });
+  }
+  logs.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  return NextResponse.json({ ok: true, logs, missingDbs, errors }, { headers: noStore });
+}
+
+async function handleAction(req: NextRequest, body: any): Promise<NextResponse> {
   try {
+    if (body.action === "whoami") return NextResponse.json({ ok: true, dev: body.__dev }, { headers: noStore });
+    if (body.action === "logs") {
+      const r = await readDevLogs(Number(body.limit) || 500);
+      return NextResponse.json({ ok: true, ...r, devs: devUsers().map((u) => u.name) }, { headers: noStore });
+    }
+    if (body.action === "customerLogs") return await customerLogs(Number(body.limit) || 300);
     if (body.action === "list") return await listAll(req);
     if (body.action === "save") return await saveBranch(body);
     if (body.action === "setPassword") return await setPassword(body);
@@ -369,6 +701,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, result, suggestedKey: nextDbKey() }, { headers: noStore });
     }
     if (body.action === "addDb") return await addDatabase(body);
+    if (body.action === "resetDb") return await resetDatabase(body);
+    if (body.action === "exportDb") return await exportDatabase(body);
+    if (body.action === "setDbName") {
+      const dbKey = String(body.db || "").trim();
+      if (!listDatabases().some((d) => d.key === dbKey)) {
+        return NextResponse.json({ ok: false, error: "ไม่พบฐานนี้" }, { status: 400, headers: noStore });
+      }
+      const field = body.field === "account" ? "account" : "name";
+      const value = String(body.name ?? "").trim().slice(0, 100);
+      if (field === "account" && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+        return NextResponse.json({ ok: false, error: "รูปแบบอีเมลไม่ถูกต้อง" }, { status: 400, headers: noStore });
+      }
+      const err = await setSystemSetting(field === "account" ? dbAccountSettingKey(dbKey) : dbNameSettingKey(dbKey), value);
+      if (err) return NextResponse.json({ ok: false, error: err }, { status: 500, headers: noStore });
+      return NextResponse.json({ ok: true }, { headers: noStore });
+    }
     if (body.action === "setSlip2go") {
       const err = await setSystemSetting(SLIP2GO_SETTING_KEY, String(body.key ?? ""));
       if (err) return NextResponse.json({ ok: false, error: err }, { status: 500, headers: noStore });
