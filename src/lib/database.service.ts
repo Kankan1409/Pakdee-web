@@ -35,7 +35,10 @@ import {
   syncRoomsToSupabase,
   toUuid,
   deletePropertiesCascade,
+  isColumnMissing,
+  getRemoteShortIds,
 } from "@/lib/supabase-relational";
+import { branchOwnerKey, getSessionUser, isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
 
 /**
  * PAKDEE LOCAL-FIRST DATABASE ENGINE
@@ -120,25 +123,14 @@ async function flushPendingServerSync(normKey?: string): Promise<void> {
   await Promise.all(Array.from(pendingServerSyncs.values()));
 }
 
-// Safe Supabase-Synchronized Storage Helper
-function getCurrentSessionUser(): { id: string; phone?: string; email?: string } | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = localStorage.getItem("pakdee_auth_session_v1");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.id) return parsed;
-  } catch {}
-  return null;
-}
+// สิทธิ์เข้าถึงสาขาตามบัญชี: ดู src/lib/branch-ownership.ts
+const getCurrentSessionUser = getSessionUser;
 
-function isCustomRegisteredUser(user: { id: string; phone?: string; email?: string } | null): boolean {
-  if (!user || !user.id) return false;
-  return user.id !== "usr-owner-01" && user.id !== "usr-mgr-01" && user.id !== "U0001" && user.id !== "U0002";
-}
-
-function nextShortId(prefix: string, existingIds: (string | undefined)[]): string {
+function nextShortId(prefix: string, localIds: (string | undefined)[]): string {
   const p = prefix.toUpperCase().slice(0, 1);
+  // รวมรหัสที่มีใน Supabase ของทุกบัญชี (เครื่องนี้โหลดเฉพาะข้อมูลของบัญชีตัวเอง
+  // ถ้าดูแค่รหัสในเครื่อง จะออกรหัสซ้ำกับของบัญชีอื่นแล้ว upsert ทับแถวนั้น)
+  const existingIds = [...localIds, ...getRemoteShortIds(p)];
   let maxNum = 0;
   for (const id of existingIds) {
     if (!id) continue;
@@ -320,6 +312,36 @@ function cacheRelationalEntries(entries: Record<string, any>): void {
 
 let activeCoreInitPromise: Promise<boolean> | null = null;
 
+/**
+ * บันทึกการแก้ใบแจ้งซ่อม "แถวเดียว" ลงฐานข้อมูลทันที (รอผล) — เดิมรอซิงก์ทั้งตารางแบบหน่วงเวลา
+ * แล้วบางครั้งไม่ถึงฐานข้อมูล: กดรับงาน/ปิดงานแล้วรีเฟรชกลับเป็น "รอดำเนินการ"
+ */
+async function saveRepairPatchToDb(id: string, patch: Partial<RepairItem>): Promise<void> {
+  const row: Record<string, any> = {};
+  if (patch.status !== undefined) row.status = patch.status;
+  if (patch.status === "completed") row.completed_at = new Date().toISOString();
+  if (patch.status && patch.status !== "completed") row.completed_at = null;
+  if (patch.title !== undefined) row.title = patch.title;
+  if (patch.category !== undefined) row.category = patch.category;
+  if (patch.technicianName !== undefined) row.technician_name = patch.technicianName || "";
+  if (patch.cost !== undefined) row.cost = Number(patch.cost || 0);
+  if (patch.tenantName !== undefined) row.tenant_name = patch.tenantName || "";
+  const extra: Record<string, any> = {};
+  if (patch.priority !== undefined) extra.priority = patch.priority;
+  if (patch.technicianPhone !== undefined) extra.technician_phone = patch.technicianPhone || "";
+  if (patch.appointmentAt !== undefined) extra.appointment_at = patch.appointmentAt || "";
+  if (patch.workNotes !== undefined) extra.work_notes = patch.workNotes || "";
+  if (patch.tenantPhone !== undefined) extra.tenant_phone = patch.tenantPhone || "";
+  const dbId = toUuid(id);
+  let { data, error } = await supabase.from("repairs").update({ ...row, ...extra }).eq("id", dbId).select("id");
+  if (error && /column/i.test(error.message) && Object.keys(row).length) {
+    // ยังไม่ได้รัน docs/supabase_repair_work_order.sql → บันทึกเฉพาะคอลัมน์หลัก
+    ({ data, error } = await supabase.from("repairs").update(row).eq("id", dbId).select("id"));
+  }
+  if (error) throw new Error(error.message);
+  if (!data || data.length === 0) throw new Error(`ไม่พบใบแจ้งซ่อม ${id} ในฐานข้อมูล (ลองรีเฟรชหน้า)`);
+}
+
 export const DatabaseService = {
   /**
    * Initialize ONLY core context (properties, branch_settings, tenants, rooms) for fast API routes
@@ -389,6 +411,25 @@ export const DatabaseService = {
                 } catch {}
               }
             });
+
+            // ลบตั้งค่าสาขาที่ค้างในเครื่องแต่ไม่ใช่ของบัญชีนี้ (เช่น บัญชีก่อนหน้าที่เคยล็อกอินในเบราว์เซอร์เดียวกัน)
+            if (typeof window !== "undefined") {
+              const keepIds = new Set(
+                (Array.isArray(relationalData["properties"]) ? relationalData["properties"] : []).map((p: any) => String(p.id))
+              );
+              const staleOf = (key: string) => {
+                const m = key.match(/^(?:pakdee_(?:dev|test)_)?branch_settings_(.+)$/);
+                return m && !keepIds.has(m[1]) ? key : null;
+              };
+              for (const key of Object.keys(memoryDb)) {
+                if (staleOf(key)) delete memoryDb[key];
+              }
+              try {
+                for (const key of Object.keys(localStorage)) {
+                  if (staleOf(key)) localStorage.removeItem(key);
+                }
+              } catch {}
+            }
 
             // Auto-heal activePropertyId if browser localStorage had a pre-migration ID
             const loadedProps: any[] = Array.isArray(relationalData["properties"]) ? relationalData["properties"] : [];
@@ -546,27 +587,16 @@ export const DatabaseService = {
     const allRooms = this.getAllRawRooms();
 
     const sessionUser = getCurrentSessionUser();
-    const isCustomUser = isCustomRegisteredUser(sessionUser);
 
     if (!props || props.length === 0) {
       return [];
     }
 
-    // Filter branches by account owner so newly registered accounts start with their own branches
+    // แต่ละบัญชีเห็นเฉพาะสาขาของตัวเอง (เดิม: สาขาที่ไม่มี owner_id โชว์ให้ทุกบัญชี
+    // และจับคู่ด้วยเบอร์ติดต่อของสาขา → สองบัญชีเห็นสาขาเดียวกัน)
     const userScopedProps = props.filter((p: any) => {
       if (typeof window === "undefined") return true;
-      const isLegacyDemoOwner = p.ownerId === "usr-owner-01" || p.ownerId === "usr-mgr-01";
-      if (!p.ownerId || isLegacyDemoOwner) return true;
-      // A user always sees branches they created themselves. (Previously users whose id is
-      // U0001/U0002 were treated as demo accounts and their own new branches were hidden
-      // until a manual page reload dropped the ownerId from memory.)
-      if (sessionUser && p.ownerId === sessionUser.id) return true;
-      if (isCustomUser && sessionUser) {
-        const cleanUserPhone = String(sessionUser.phone || "").replace(/\D/g, "");
-        const cleanPropPhone = String(p.phone || p.ownerPhone || "").replace(/\D/g, "");
-        return cleanUserPhone.length >= 9 && cleanPropPhone.length >= 9 && cleanUserPhone === cleanPropPhone;
-      }
-      return false;
+      return userOwnsBranch(p, sessionUser);
     });
 
     if (userScopedProps.length === 0) {
@@ -681,7 +711,7 @@ export const DatabaseService = {
       totalRooms: 0,
       buildingName: "อาคาร 1",
       imageUrl: branchData.imageUrl || undefined,
-      ownerId: sessionUser?.id || "U0001",
+      ownerId: sessionUser?.id || undefined,
       ownerPhone: sessionUser?.phone,
     };
 
@@ -719,6 +749,32 @@ export const DatabaseService = {
       newId
     );
     return newBranch;
+  },
+
+  /** สาขาเก่าที่ยังไม่มีเจ้าของ (ไม่มี owner_id/owner_phone) — ให้บัญชีกด "ยืนยันว่าเป็นสาขาของฉัน" */
+  getUnclaimedBranches(): BranchItem[] {
+    if (typeof window === "undefined") return [];
+    return getLocal<BranchItem[]>(KEYS.PROPERTIES, []).filter((p) => isUnclaimedBranch(p));
+  },
+
+  /** ผูกสาขาที่ยังไม่มีเจ้าของเข้ากับบัญชีที่ล็อกอินอยู่ (บันทึก owner_id + owner_phone ลง Supabase) */
+  async claimBranch(propertyId: string): Promise<{ ok: boolean; ownerColumnMissing?: boolean }> {
+    const sessionUser = getCurrentSessionUser();
+    if (!sessionUser?.id) return { ok: false };
+    const rawProps = getLocal<BranchItem[]>(KEYS.PROPERTIES, []);
+    const target = rawProps.find((p) => p.id === propertyId);
+    if (!target || !isUnclaimedBranch(target)) return { ok: false }; // มีเจ้าของแล้ว ห้ามแย่ง
+    const updated = rawProps.map((p) =>
+      p.id === propertyId ? { ...p, ownerId: sessionUser.id, ownerPhone: sessionUser.phone || "" } : p
+    );
+    await this.persistBatch({ [KEYS.PROPERTIES]: updated });
+    await flushRelationalSync();
+    return { ok: true, ownerColumnMissing: this.isOwnerColumnMissing() };
+  },
+
+  /** properties.owner_id ยังไม่มีใน Supabase → การแยกบัญชีจะหายเมื่อเปิดจากเครื่องอื่น/ล้างแคช */
+  isOwnerColumnMissing(): boolean {
+    return isColumnMissing("properties", "owner_id") || isColumnMissing("properties", "owner_phone");
   },
 
   async deleteBranch(propertyId: string): Promise<boolean> {
@@ -849,7 +905,7 @@ export const DatabaseService = {
       floor: roomData.floor,
       type: roomData.type,
       monthlyRate: roomData.monthlyRate,
-      dailyRate: roomData.dailyRate || 650,
+      dailyRate: roomData.dailyRate || 0,
       status: roomData.status || "vacant",
       currentElectricMeter: existingIdx >= 0 ? allRooms[existingIdx].currentElectricMeter : 0,
       currentWaterMeter: existingIdx >= 0 ? allRooms[existingIdx].currentWaterMeter : 0,
@@ -914,7 +970,7 @@ export const DatabaseService = {
         floor: rData.floor,
         type: rData.type,
         monthlyRate: rData.monthlyRate,
-        dailyRate: rData.dailyRate || 650,
+        dailyRate: rData.dailyRate || 0,
         status: rData.status || "vacant",
         currentElectricMeter: existingIdx >= 0 ? currentAll[existingIdx].currentElectricMeter : 0,
         currentWaterMeter: existingIdx >= 0 ? currentAll[existingIdx].currentWaterMeter : 0,
@@ -1090,6 +1146,19 @@ export const DatabaseService = {
 
   async checkoutRoom(roomId: string): Promise<boolean> {
     const allRooms = this.getAllRawRooms();
+    // บันทึกวันย้ายออกไว้ที่ตัวผู้เช่า (หน้า "ผู้เช่า" แสดงวันที่ออก แม้ไม่มีสัญญา)
+    const leaving = allRooms.find((r) => r.id === roomId)?.currentTenant;
+    if (leaving?.id) {
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+      const allTenants = getLocal<Tenant[]>(KEYS.TENANTS, []);
+      setLocal(
+        KEYS.TENANTS,
+        allTenants.map((t) =>
+          // บันทึกครั้งเดียว ห้ามเขียนทับ
+          t.id === leaving.id ? { ...t, moveInDate: t.moveInDate || leaving.moveInDate, moveOutDate: t.moveOutDate || today } : t
+        )
+      );
+    }
     const updated = allRooms.map((r) =>
       r.id === roomId
         ? { ...r, status: "cleaning" as RoomStatus, currentTenant: undefined, leaseEndDate: undefined }
@@ -1282,6 +1351,48 @@ export const DatabaseService = {
     const cleanB = roomB.replace(/\D/g, "");
     if (cleanA && cleanB && cleanA === cleanB) return true;
     return roomA.trim().toLowerCase() === roomB.trim().toLowerCase();
+  },
+
+  /**
+   * ตรวจก่อนผูก LINE กับห้อง (ยึดผู้เช่าที่ยังพักอยู่ในหน้าแผนผังเท่านั้น — ย้ายออกแล้วห้องว่าง ผูกใหม่ได้)
+   * - room_taken: ห้องนี้ผูกกับ LINE คนอื่นอยู่
+   * - line_taken: LINE นี้ผูกกับห้องอื่นที่ยังพักอยู่แล้ว
+   */
+  checkLineBindingConflict(
+    propertyId: string,
+    roomNumber: string,
+    lineUserId: string
+  ): { ok: true } | { ok: false; reason: "room_taken" | "line_taken"; roomNumber: string; propertyId?: string } {
+    const propId = propertyId || this.getActivePropertyId() || "prop-1";
+    const cleanRoom = roomNumber.trim();
+    const norm = (num: string) => {
+      const clean = (num || "").trim();
+      return /^\d+$/.test(clean) ? String(Number(clean)) : clean.toLowerCase();
+    };
+    const allRooms = this.getAllRawRooms();
+    const allTenants = getLocal<Tenant[]>(KEYS.TENANTS, []);
+    const boundLineOf = (r: Room): string | undefined => {
+      const cur = r.currentTenant;
+      if (!cur || r.status === "vacant") return undefined;
+      return cur.lineUserId || allTenants.find((t) => t.id === cur.id)?.lineUserId || undefined;
+    };
+    const target = allRooms.find(
+      (r) =>
+        (r.propertyId || "prop-1") === (propId || "prop-1") &&
+        (r.roomNumber.trim().toLowerCase() === cleanRoom.toLowerCase() || norm(r.roomNumber) === norm(cleanRoom))
+    );
+
+    if (target) {
+      const bound = boundLineOf(target);
+      if (bound && bound !== lineUserId) {
+        return { ok: false, reason: "room_taken", roomNumber: target.roomNumber, propertyId: target.propertyId };
+      }
+    }
+    const other = allRooms.find((r) => r !== target && boundLineOf(r) === lineUserId);
+    if (other) {
+      return { ok: false, reason: "line_taken", roomNumber: other.roomNumber, propertyId: other.propertyId };
+    }
+    return { ok: true };
   },
 
   async bindTenantLineUser(
@@ -1481,17 +1592,25 @@ export const DatabaseService = {
     return all[idx];
   },
 
-  async assignTenantToRoom(tenantId: string, roomId: string, leaseEndDate?: string): Promise<boolean> {
+  async assignTenantToRoom(
+    tenantId: string,
+    roomId: string,
+    leaseEndDate?: string,
+    moveInDate?: string
+  ): Promise<boolean> {
     const tenants = await this.getTenants();
     const tenant = tenants.find((t) => t.id === tenantId);
     if (!tenant) return false;
 
     const allRooms = this.getAllRawRooms();
     const targetRoom = allRooms.find((r) => r.id === roomId);
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+    // วันย้ายเข้า: บันทึกครั้งเดียว (ห้ามเขียนทับประวัติ) — วันเริ่มสัญญา หรือวันนี้
     const enrichedTenant: Tenant = {
       ...tenant,
       roomId,
       roomNumber: targetRoom?.roomNumber || tenant.roomNumber,
+      moveInDate: tenant.moveInDate || moveInDate || today,
     };
 
     const updatedTenants = tenants.map((t) => (t.id === tenantId ? enrichedTenant : t));
@@ -1503,7 +1622,7 @@ export const DatabaseService = {
             ...r,
             status: "occupied" as RoomStatus,
             currentTenant: enrichedTenant,
-            leaseEndDate: leaseEndDate || r.leaseEndDate || "2027-10-31",
+            leaseEndDate: leaseEndDate || r.leaseEndDate || "",
           }
         : r
     );
@@ -1820,7 +1939,7 @@ export const DatabaseService = {
       id: nextShortId("C", all.map((c) => c.id)),
       propertyId: propId,
       tenantId: contractTenantId,
-      contractNumber: `CT-2026-${item.roomNumber}-${Math.floor(100 + Math.random() * 900)}`,
+      contractNumber: `CT-${new Date().getFullYear()}-${item.roomNumber}-${Math.floor(100 + Math.random() * 900)}`,
       createdAt: new Date().toISOString().slice(0, 10),
     };
     setLocal(KEYS.CONTRACTS, [newContract, ...all]);
@@ -2160,6 +2279,38 @@ export const DatabaseService = {
     return newRepair;
   },
 
+  /** แก้ข้อมูลใบแจ้งซ่อม / ใบงานช่าง (ช่าง, นัดซ่อม, รายละเอียด, ความเร่งด่วน, ค่าใช้จ่าย) */
+  async updateRepair(id: string, patch: Partial<Omit<RepairItem, "id">>): Promise<RepairItem | null> {
+    const all = getLocal<RepairItem[]>(KEYS.REPAIRS, []);
+    let updatedItem: RepairItem | null = null;
+    const updated = all.map((r) => {
+      if (r.id !== id) return r;
+      const next: RepairItem = { ...r, ...patch };
+      if (patch.status === "completed" && !r.completedAt) next.completedAt = new Date().toLocaleString("th-TH");
+      updatedItem = next;
+      return next;
+    });
+    if (!updatedItem) return null;
+    setLocal(KEYS.REPAIRS, updated);
+    await saveRepairPatchToDb(id, patch);
+    return updatedItem;
+  },
+
+  /** แนบรูปเข้าใบแจ้งซ่อม (แจ้งซ่อมผ่าน LINE) */
+  async addRepairPhotos(id: string, photoUrls: string[]): Promise<RepairItem | null> {
+    if (!photoUrls.length) return null;
+    const all = getLocal<RepairItem[]>(KEYS.REPAIRS, []);
+    let updatedItem: RepairItem | null = null;
+    const updated = all.map((r) => {
+      if (r.id !== id) return r;
+      updatedItem = { ...r, photos: [...(r.photos || []), ...photoUrls] };
+      return updatedItem;
+    });
+    if (!updatedItem) return null;
+    setLocal(KEYS.REPAIRS, updated);
+    return updatedItem;
+  },
+
   async updateRepairStatus(id: string, status: RepairItem["status"]): Promise<boolean> {
     const all = getLocal<RepairItem[]>(KEYS.REPAIRS, []);
     const updated = all.map((r) =>
@@ -2172,6 +2323,7 @@ export const DatabaseService = {
         : r
     );
     setLocal(KEYS.REPAIRS, updated);
+    await saveRepairPatchToDb(id, { status });
     return true;
   },
 
@@ -2266,7 +2418,7 @@ export const DatabaseService = {
     const newLog: ActivityLogItem = {
       id: nextShortId("L", all.map((l) => l.id)),
       propertyId: propId,
-      userName: "คุณพักดี มีสุข (เจ้าของหอพัก)",
+      userName: getSessionUser()?.name || "ผู้ใช้งาน",
       action,
       entity,
       description,
@@ -2278,7 +2430,36 @@ export const DatabaseService = {
   // -------------------------------------------------------------
   // 11. BRANCH SETTINGS 10 TABS (BRANCH-SPECIFIC)
   // -------------------------------------------------------------
+  /**
+   * LINE OA ใช้ร่วมกันทุกสาขาของเจ้าของเดียวกัน: สาขาที่ยังไม่ได้ตั้ง LINE OA ใช้ของสาขาอื่นของเจ้าของคนเดียวกัน
+   * (คนละเจ้าของ = คนละ OA ไม่ยืมข้ามกัน)
+   */
+  sameOwnerBranchIds(propId: string, property?: Property | null): string[] {
+    const allProps = getLocal<any[]>(KEYS.PROPERTIES, []) || [];
+    const self = property || allProps.find((p) => p.id === propId);
+    const key = branchOwnerKey(self);
+    if (!key) return [];
+    return allProps.filter((p) => p.id !== propId && branchOwnerKey(p) === key).map((p) => p.id);
+  },
+
   async getBranchSettings(
+    property?: Property | null,
+    propertyId?: string
+  ): Promise<BranchSettingsDetail> {
+    const own = await this.getOwnBranchSettings(property, propertyId);
+    if (String(own.lineChannelAccessToken || "").trim() && String(own.lineChannelSecret || "").trim()) return own;
+    const propId = propertyId || property?.id || this.getActivePropertyId();
+    for (const sibId of this.sameOwnerBranchIds(propId, property)) {
+      const sib = getLocal<BranchSettingsDetail | null>(this.getBranchSettingsKey(sibId), null);
+      const token = String(sib?.lineChannelAccessToken || "").trim();
+      const secret = String(sib?.lineChannelSecret || "").trim();
+      if (token && secret) return { ...own, lineChannelAccessToken: token, lineChannelSecret: secret };
+    }
+    return own;
+  },
+
+  /** ตั้งค่าของสาขานี้เอง (ไม่ยืม LINE OA จากสาขาอื่น) */
+  async getOwnBranchSettings(
     property?: Property | null,
     propertyId?: string
   ): Promise<BranchSettingsDetail> {
@@ -2331,13 +2512,30 @@ export const DatabaseService = {
 
   async updateBranchSettings(
     updates: Partial<BranchSettingsDetail>,
-    propertyId?: string
+    propertyId?: string,
+    skipLineShare = false
   ): Promise<BranchSettingsDetail> {
     const propId = propertyId || this.getActivePropertyId();
     const branchSettingsKey = this.getBranchSettingsKey(propId);
-    const current = await this.getBranchSettings(null, propId);
+    const current = await this.getOwnBranchSettings(null, propId);
     const updated = { ...current, ...updates };
     setLocal(branchSettingsKey, updated);
+
+    // เปลี่ยน LINE OA ของสาขาหนึ่ง → ใช้กับทุกสาขาของเจ้าของเดียวกัน
+    const lineChanged =
+      (updates.lineChannelAccessToken !== undefined &&
+        String(updates.lineChannelAccessToken || "").trim() !== String(current.lineChannelAccessToken || "").trim()) ||
+      (updates.lineChannelSecret !== undefined &&
+        String(updates.lineChannelSecret || "").trim() !== String(current.lineChannelSecret || "").trim());
+    if (lineChanged && !skipLineShare) {
+      for (const sibId of this.sameOwnerBranchIds(propId)) {
+        await this.updateBranchSettings(
+          { lineChannelAccessToken: updated.lineChannelAccessToken, lineChannelSecret: updated.lineChannelSecret },
+          sibId,
+          true
+        );
+      }
+    }
 
     // Synchronize to the corresponding branch in KEYS.PROPERTIES
     const propUpdates: Partial<Property> = {};

@@ -73,6 +73,51 @@ export default function SignContractPage() {
     if (view?.status === "pending") setupCanvas();
   }, [view?.status, setupCanvas]);
 
+  // บันทึกสัญญา (ฝั่งผู้เช่า): เบราว์เซอร์ในแอป LINE สั่งพิมพ์/บันทึก PDF ไม่ได้
+  // → เปิดหน้านี้ในเบราว์เซอร์ของมือถือ (openExternalBrowser=1) แล้วเปิดหน้าบันทึก PDF ให้อัตโนมัติ
+  const [isLineInApp, setIsLineInApp] = useState(false);
+  useEffect(() => setIsLineInApp(/\bLine\//i.test(navigator.userAgent)), []);
+  const saveContract = useCallback(() => {
+    if (/\bLine\//i.test(navigator.userAgent)) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("openExternalBrowser", "1");
+      url.searchParams.set("print", "1");
+      window.location.href = url.toString();
+      return;
+    }
+    window.print();
+  }, []);
+  const autoPrinted = useRef(false);
+  useEffect(() => {
+    if (view?.status !== "signed" || autoPrinted.current) return;
+    if (new URLSearchParams(window.location.search).get("print") !== "1") return;
+    if (/\bLine\//i.test(navigator.userAgent)) return;
+    autoPrinted.current = true;
+    const timer = setTimeout(() => window.print(), 800);
+    return () => clearTimeout(timer);
+  }, [view?.status]);
+
+  // ล็อกหน้าจอไม่ให้เลื่อนตามนิ้วตอนเซ็น (มือถือ / เบราว์เซอร์ใน LINE ไม่สนใจ touch-action อย่างเดียว)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || view?.status !== "pending") return;
+    const block = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    // ระหว่างลากเส้น นิ้วหลุดออกนอกกรอบก็ยังไม่เลื่อนหน้า
+    const blockWhileDrawing = (e: TouchEvent) => {
+      if (drawing.current && e.cancelable) e.preventDefault();
+    };
+    canvas.addEventListener("touchstart", block, { passive: false });
+    canvas.addEventListener("touchmove", block, { passive: false });
+    document.addEventListener("touchmove", blockWhileDrawing, { passive: false });
+    return () => {
+      canvas.removeEventListener("touchstart", block);
+      canvas.removeEventListener("touchmove", block);
+      document.removeEventListener("touchmove", blockWhileDrawing);
+    };
+  }, [view?.status]);
+
   const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -171,15 +216,20 @@ export default function SignContractPage() {
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl p-4 text-sm print:hidden">
           <div className="font-bold">✅ ลงนามสัญญาเรียบร้อยแล้ว</div>
           <div className="text-xs mt-1">
-            เวลา {view.signedAt ? new Date(view.signedAt).toLocaleString("th-TH") : "-"} · บันทึกเป็น PDF ได้จากปุ่มด้านล่าง
+            เวลา {view.signedAt ? new Date(view.signedAt).toLocaleString("th-TH") : "-"} · บันทึกสัญญาเก็บไว้ได้จากปุ่มด้านล่าง
           </div>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={saveContract}
             className="mt-3 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
           >
-            พิมพ์ / บันทึกเป็น PDF
+            📄 บันทึกสัญญา (PDF)
           </button>
+          <div className="text-[11px] mt-2 text-emerald-700">
+            {isLineInApp
+              ? "กดแล้วสัญญาจะเปิดในเบราว์เซอร์ของมือถือ → เลือก \"บันทึกเป็น PDF\" (Save as PDF) แล้วกดบันทึก"
+              : "ในหน้าพิมพ์ เลือกเครื่องพิมพ์เป็น \"บันทึกเป็น PDF\" (Save as PDF) แล้วกดบันทึก"}
+          </div>
         </div>
       )}
       {(view.status === "cancelled" || view.status === "expired") && (
@@ -229,7 +279,8 @@ export default function SignContractPage() {
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
-              onPointerLeave={onUp}
+              onPointerCancel={onUp}
+              style={{ touchAction: "none", overscrollBehavior: "contain", WebkitUserSelect: "none", userSelect: "none" }}
               className="w-full h-44 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 touch-none"
             />
           </div>

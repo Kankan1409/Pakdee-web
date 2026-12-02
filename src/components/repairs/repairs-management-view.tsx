@@ -18,12 +18,16 @@ import {
   Sparkles,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { RepairWorkOrderModal, formatRepairDate, repairReporter } from "@/components/repairs/repair-work-order-modal";
 
 interface RepairsManagementViewProps {
   repairs: RepairItem[];
   rooms: Room[];
   onAddRepair: (repair: Omit<RepairItem, "id" | "reportedAt">) => void;
   onUpdateStatus: (id: string, status: RepairItem["status"]) => void;
+  /** บันทึกใบงานช่าง (ช่าง, นัดซ่อม, รายละเอียด, สถานะ) */
+  onUpdateRepair?: (id: string, patch: Partial<Omit<RepairItem, "id">>) => Promise<void> | void;
+  branchName?: string;
 }
 
 export function RepairsManagementView({
@@ -31,14 +35,17 @@ export function RepairsManagementView({
   rooms,
   onAddRepair,
   onUpdateStatus,
+  onUpdateRepair,
+  branchName = "หอพัก",
 }: RepairsManagementViewProps) {
+  const [workOrder, setWorkOrder] = useState<RepairItem | null>(null);
   const [activeTab, setActiveTab] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
 
   // New repair form state
-  const [roomNumber, setRoomNumber] = useState<string>(rooms[0]?.roomNumber || "101");
+  const [roomNumber, setRoomNumber] = useState<string>(rooms[0]?.roomNumber || "");
   const [category, setCategory] = useState<RepairItem["category"]>("air");
   const [title, setTitle] = useState<string>("");
   const [description, setDescription] = useState<string>("");
@@ -54,6 +61,7 @@ export function RepairsManagementView({
 
   // Filtered
   const filtered = repairs.filter((r) => {
+    if (activeTab === "open" && r.status === "completed") return false;
     if (activeTab === "pending" && r.status !== "pending") return false;
     if (activeTab === "in_progress" && r.status !== "in_progress") return false;
     if (activeTab === "completed" && r.status !== "completed") return false;
@@ -67,7 +75,12 @@ export function RepairsManagementView({
       );
     }
     return true;
-  });
+  })
+    // เรื่องใหม่ (รอดำเนินการ) ขึ้นก่อน แล้วกำลังซ่อม แล้วเสร็จ · ในกลุ่มเดียวกันใหม่สุดก่อน
+    .sort((a, b) => {
+      const order = { pending: 0, in_progress: 1, completed: 2 } as const;
+      return order[a.status] - order[b.status] || String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
+    });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -211,6 +224,29 @@ export function RepairsManagementView({
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
+          {/* กรองตามสถานะงาน: ยังไม่เสร็จ / เสร็จแล้ว ฯลฯ */}
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--subtle)] border border-[var(--border)] shrink-0">
+            {[
+              { id: "all", label: "ทั้งหมด", count: repairs.length },
+              { id: "open", label: "ยังไม่เสร็จ", count: pendingCount + inProgressCount },
+              { id: "pending", label: "รอรับเรื่อง", count: pendingCount },
+              { id: "in_progress", label: "กำลังซ่อม", count: inProgressCount },
+              { id: "completed", label: "เสร็จแล้ว", count: completedCount },
+            ].map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setActiveTab(s.id)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                  activeTab === s.id
+                    ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm border border-[var(--border)]"
+                    : "text-[var(--muted)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                {s.label} ({s.count})
+              </button>
+            ))}
+          </div>
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
@@ -226,97 +262,165 @@ export function RepairsManagementView({
         </div>
       </div>
 
-      {/* Repairs List */}
-      <div className="space-y-3">
-        {filtered.length === 0 ? (
-          <div className="p-12 text-center bg-[var(--card)] rounded-2xl border border-[var(--border)]">
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-[var(--muted)] flex items-center justify-center mx-auto mb-3">
-              <CheckCircle2 className="w-6 h-6 text-emerald-500" />
-            </div>
-            <h3 className="text-sm font-semibold text-[var(--foreground)]">ไม่มีรายการแจ้งซ่อมที่ค้างอยู่</h3>
-            <p className="text-xs text-[var(--muted)] mt-1">ทุกอย่างเรียบร้อยดี ระบบพร้อมรับแจ้งซ่อมใหม่ได้ตลอดเวลา</p>
+      {/* Repairs Table */}
+      {filtered.length === 0 ? (
+        <div className="p-12 text-center bg-[var(--card)] rounded-2xl border border-[var(--border)]">
+          <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-[var(--muted)] flex items-center justify-center mx-auto mb-3">
+            <CheckCircle2 className="w-6 h-6 text-emerald-500" />
           </div>
-        ) : (
-          filtered.map((item) => (
-            <div
-              key={item.id}
-              className="p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] hover:border-slate-300 dark:hover:border-slate-700 transition shadow-sm space-y-3"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-3">
-                  <div className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold text-sm tracking-wide">
-                    ห้อง {item.roomNumber}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-semibold text-[var(--foreground)] flex items-center gap-2">
-                      {item.title}
-                      {item.priority === "urgent" && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 flex items-center gap-1">
-                          <Flame className="w-3 h-3" /> ด่วน
-                        </span>
+          <h3 className="text-sm font-semibold text-[var(--foreground)]">ไม่มีรายการแจ้งซ่อมในหมวดนี้</h3>
+          <p className="text-xs text-[var(--muted)] mt-1">ระบบพร้อมรับแจ้งซ่อมใหม่ได้ตลอดเวลา</p>
+        </div>
+      ) : (
+        <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] shadow-sm overflow-x-auto">
+          <table className="w-full text-xs min-w-[900px] table-fixed">
+            <colgroup>
+              <col className="w-[88px]" />
+              <col />
+              <col className="w-[150px]" />
+              <col className="w-[64px]" />
+              <col className="w-[140px]" />
+              <col className="w-[150px]" />
+              <col className="w-[130px]" />
+              <col className="w-[110px]" />
+            </colgroup>
+            <thead className="bg-[var(--subtle)] text-[11px] text-[var(--muted)] border-b border-[var(--border)]">
+              <tr>
+                <th className="px-4 py-3 text-left font-semibold">ห้อง</th>
+                <th className="px-4 py-3 text-left font-semibold">งานซ่อม</th>
+                <th className="px-4 py-3 text-left font-semibold">ผู้แจ้ง</th>
+                <th className="px-2 py-3 text-center font-semibold">รูป</th>
+                <th className="px-4 py-3 text-left font-semibold">แจ้งเมื่อ</th>
+                <th className="px-4 py-3 text-left font-semibold">ช่าง / นัดซ่อม</th>
+                <th className="px-4 py-3 text-left font-semibold">สถานะ</th>
+                <th className="px-4 py-3 text-right font-semibold"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)] text-[var(--foreground)]">
+              {filtered.map((item) => {
+                const reporter = repairReporter(item, rooms);
+                const statusStyle =
+                  item.status === "pending"
+                    ? { dot: "bg-rose-500", text: "text-rose-600 dark:text-rose-400", label: "รอรับเรื่อง" }
+                    : item.status === "in_progress"
+                      ? { dot: "bg-amber-500", text: "text-amber-600 dark:text-amber-400", label: "กำลังซ่อม" }
+                      : { dot: "bg-emerald-500", text: "text-emerald-600 dark:text-emerald-400", label: "เสร็จแล้ว" };
+                return (
+                  <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    {/* ห้อง + เลขที่ */}
+                    <td className="px-4 py-3 align-middle">
+                      <div className="inline-block px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold">{item.roomNumber}</div>
+                      <div className="text-[10px] text-[var(--muted)] font-mono mt-1">{item.id}</div>
+                    </td>
+                    {/* งานซ่อม: อาการ + หมวด + รายละเอียด */}
+                    <td className="px-4 py-3 align-middle">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {item.priority !== "normal" && (
+                          <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 inline-flex items-center gap-0.5">
+                            <Flame className="w-3 h-3" /> {item.priority === "emergency" ? "ฉุกเฉิน" : "ด่วน"}
+                          </span>
+                        )}
+                        <span className="font-semibold truncate">{item.title}</span>
+                      </div>
+                      <div className="text-[11px] text-[var(--muted)] truncate mt-0.5" title={item.workNotes || ""}>
+                        {getCategoryLabel(item.category)}
+                        {item.workNotes ? ` · ${item.workNotes}` : ""}
+                      </div>
+                    </td>
+                    {/* ผู้แจ้ง */}
+                    <td className="px-4 py-3 align-middle">
+                      <div className="font-medium truncate">
+                        {reporter.name}
+                        {reporter.viaLine && <span className="ml-1 text-[9px] font-bold text-emerald-600">LINE</span>}
+                      </div>
+                      <div className="text-[11px] text-[var(--muted)]">{reporter.phone}</div>
+                    </td>
+                    {/* รูป */}
+                    <td className="px-2 py-3 align-middle text-center">
+                      {item.photos && item.photos.length > 0 ? (
+                        <a
+                          href={item.photos[0]}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="relative inline-block w-10 h-10 rounded-lg overflow-hidden border border-[var(--border)] hover:ring-2 hover:ring-emerald-500 align-middle"
+                          title="กดเพื่อดูรูปเต็ม"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={item.photos[0]} alt="รูปแจ้งซ่อม" className="w-full h-full object-cover" />
+                          {item.photos.length > 1 && (
+                            <span className="absolute bottom-0 right-0 px-1 text-[9px] font-bold bg-black/70 text-white rounded-tl">
+                              +{item.photos.length - 1}
+                            </span>
+                          )}
+                        </a>
+                      ) : (
+                        <span className="text-[var(--muted)]">—</span>
                       )}
-                    </h3>
-                    <div className="text-xs text-[var(--muted)] flex items-center gap-2 mt-0.5">
-                      <span>{getCategoryLabel(item.category)}</span>
-                      <span>•</span>
-                      <span>แจ้งเมื่อ {item.reportedAt}</span>
-                    </div>
-                  </div>
-                </div>
+                    </td>
+                    {/* แจ้งเมื่อ */}
+                    <td className="px-4 py-3 align-middle text-[var(--muted)] whitespace-nowrap">{formatRepairDate(item.reportedAt)}</td>
+                    {/* ช่าง / นัดซ่อม */}
+                    <td className="px-4 py-3 align-middle">
+                      {item.technicianName ? (
+                        <>
+                          <div className="font-medium truncate">{item.technicianName}</div>
+                          <div className="text-[11px] text-[var(--muted)] truncate">
+                            {item.appointmentAt ? `นัด ${formatRepairDate(item.appointmentAt)}` : item.technicianPhone || ""}
+                          </div>
+                        </>
+                      ) : (
+                        <span className="text-[var(--muted)]">—</span>
+                      )}
+                    </td>
+                    {/* สถานะ */}
+                    <td className="px-4 py-3 align-middle">
+                      <div className={`flex items-center gap-1.5 font-semibold ${statusStyle.text}`}>
+                        <span className={`w-2 h-2 rounded-full ${statusStyle.dot}`} />
+                        {statusStyle.label}
+                      </div>
+                      {item.status === "completed" && item.completedAt && (
+                        <div className="text-[10px] text-[var(--muted)] mt-0.5 whitespace-nowrap">{formatRepairDate(item.completedAt)}</div>
+                      )}
+                    </td>
+                    {/* จัดการ */}
+                    <td className="px-4 py-3 align-middle text-right">
+                      {onUpdateRepair ? (
+                        <button
+                          onClick={() => setWorkOrder(item)}
+                          className={`w-full px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition ${
+                            item.status === "pending"
+                              ? "bg-rose-600 hover:bg-rose-700 text-white"
+                              : "border border-[var(--border)] hover:bg-[var(--subtle)] text-[var(--foreground)]"
+                          }`}
+                        >
+                          {item.status === "pending" ? "รับเรื่อง" : "ดูใบงาน"}
+                        </button>
+                      ) : item.status !== "completed" ? (
+                        <button
+                          onClick={() => onUpdateStatus(item.id, item.status === "pending" ? "in_progress" : "completed")}
+                          className="w-full px-3 py-1.5 rounded-lg border border-[var(--border)] font-semibold cursor-pointer"
+                        >
+                          {item.status === "pending" ? "รับงาน" : "ปิดงาน"}
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-                {/* Status Badges & Action Buttons */}
-                <div className="flex items-center gap-2 mt-2 sm:mt-0">
-                  {item.status === "pending" && (
-                    <button
-                      onClick={() => onUpdateStatus(item.id, "in_progress")}
-                      className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 font-medium text-xs border border-amber-500/30 transition cursor-pointer"
-                    >
-                      รับงานช่าง ➔ กำลังซ่อม
-                    </button>
-                  )}
-                  {item.status === "in_progress" && (
-                    <button
-                      onClick={() => onUpdateStatus(item.id, "completed")}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 font-medium text-xs border border-emerald-500/30 transition cursor-pointer"
-                    >
-                      ✓ ปิดงานซ่อมแล้ว
-                    </button>
-                  )}
-                  {item.status === "completed" && (
-                    <span className="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium text-xs border border-emerald-500/20">
-                      ✓ เสร็จสมบูรณ์
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <p className="text-xs text-[var(--foreground)] bg-[var(--subtle)] p-3 rounded-xl border border-[var(--border)] leading-relaxed">
-                {item.description}
-              </p>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-xs text-[var(--muted)]">
-                <div className="flex items-center gap-4">
-                  {item.technicianName && (
-                    <span className="flex items-center gap-1 text-[var(--foreground)]">
-                      <User className="w-3.5 h-3.5 text-blue-500" /> ช่าง: {item.technicianName}
-                    </span>
-                  )}
-                  {item.cost > 0 && (
-                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                      ค่าใช้จ่าย: {formatCurrency(item.cost)}
-                    </span>
-                  )}
-                </div>
-                {item.completedAt && (
-                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                    เสร็จสิ้นเมื่อ: {item.completedAt}
-                  </span>
-                )}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
+      {workOrder && onUpdateRepair && (
+        <RepairWorkOrderModal
+          repair={workOrder}
+          rooms={rooms}
+          branchName={branchName}
+          onClose={() => setWorkOrder(null)}
+          onSave={(patch) => onUpdateRepair(workOrder.id, patch)}
+        />
+      )}
 
       {/* New Repair Modal */}
       {isModalOpen && (

@@ -49,8 +49,8 @@ export function AccountingExportView({
   onDeleteExpense,
 }: AccountingExportViewProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "expenses" | "receipts" | "invoices" | "utilities">("overview");
-  const [selectedMonth, setSelectedMonth] = useState<string>("11");
-  const [selectedYear, setSelectedYear] = useState<string>("2569");
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => String(new Date().getMonth() + 1).padStart(2, "0"));
+  const [selectedYear, setSelectedYear] = useState<string>(() => String(new Date().getFullYear() + 543));
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedExpenseCategory, setSelectedExpenseCategory] = useState<string>("all");
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
@@ -60,6 +60,23 @@ export function AccountingExportView({
   const totalRevenue = paidInvoices.reduce((acc, i) => acc + i.totalAmount, 0);
   const totalExpense = expenses.reduce((acc, e) => acc + e.amount, 0);
   const netProfit = totalRevenue - totalExpense;
+
+  // แยกรายรับตามประเภทรายการในบิลรายเดือน (บิลรายวัน INV-D- รวมเป็นหมวดเดียว)
+  const isDepositItem = (name: string) => /ประกัน|มัดจำ/.test(name);
+  const isUtilityItem = (name: string) => /ค่าไฟ|ค่าน้ำ/.test(name);
+  const isCommonItem = (name: string) => /ส่วนกลาง|ขยะ/.test(name);
+  const isRentItem = (name: string) => /ค่าเช่าห้อง/.test(name);
+  const monthlyPaidItems = paidInvoices
+    .filter((i) => !i.invoiceNumber.startsWith("INV-D-"))
+    .flatMap((i) => i.items || []);
+  const sumItems = (pick: (name: string) => boolean) =>
+    monthlyPaidItems.filter((it) => pick(it.name || "")).reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  const depositRevenue = sumItems(isDepositItem);
+  const rentRevenue = sumItems((n) => isRentItem(n) && !isDepositItem(n));
+  const commonRevenue = sumItems((n) => isCommonItem(n) && !isDepositItem(n));
+  const otherMonthlyRevenue = sumItems(
+    (n) => !isDepositItem(n) && !isRentItem(n) && !isUtilityItem(n) && !isCommonItem(n)
+  );
 
   // Utility calculations (Monthly + Daily combined)
   let monthlyElecUnits = 0;
@@ -210,6 +227,8 @@ export function AccountingExportView({
         return <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 flex items-center gap-1 w-fit"><Wrench className="w-3 h-3" /> ซ่อมแซม</span>;
       case "internet":
         return <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 flex items-center gap-1 w-fit"><Wifi className="w-3 h-3" /> เน็ต</span>;
+      case "deposit_refund":
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 flex items-center gap-1 w-fit"><Layers className="w-3 h-3" /> คืนมัดจำ</span>;
       case "supplies":
         return <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 flex items-center gap-1 w-fit"><Package className="w-3 h-3" /> ของใช้</span>;
       default:
@@ -420,7 +439,7 @@ export function AccountingExportView({
                   <div className="text-[10px] text-[var(--muted)]">จากผู้เช่าประจำ</div>
                 </div>
                 <span className="font-bold text-[var(--foreground)]">
-                  {formatCurrency(paidInvoices.filter(i => !i.invoiceNumber.startsWith("INV-D-")).reduce((s, i) => s + (i.items[0]?.amount || 0), 0))}
+                  {formatCurrency(rentRevenue)}
                 </span>
               </div>
 
@@ -450,9 +469,27 @@ export function AccountingExportView({
                   <div className="text-[10px] text-[var(--muted)]">ค่าบริการส่วนกลางรายเดือน</div>
                 </div>
                 <span className="font-bold text-[var(--foreground)]">
-                  {formatCurrency(paidInvoices.reduce((s, i) => s + (i.items.find(x => x.name.includes("ส่วนกลาง"))?.amount || 0), 0))}
+                  {formatCurrency(commonRevenue)}
                 </span>
               </div>
+
+              <div className="flex justify-between items-center p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50">
+                <div>
+                  <div className="font-semibold text-[var(--foreground)]">ค่ามัดจำ / เงินประกัน</div>
+                  <div className="text-[10px] text-[var(--muted)]">เงินประกันแรกเข้า (คืนผู้เช่าได้เมื่อย้ายออก)</div>
+                </div>
+                <span className="font-bold text-amber-700 dark:text-amber-400">{formatCurrency(depositRevenue)}</span>
+              </div>
+
+              {otherMonthlyRevenue > 0 && (
+                <div className="flex justify-between items-center p-3 rounded-xl bg-[var(--subtle)]">
+                  <div>
+                    <div className="font-semibold text-[var(--foreground)]">ค่าบริการอื่น ๆ</div>
+                    <div className="text-[10px] text-[var(--muted)]">ทีวี ตู้เย็น อุปกรณ์ ค่าปรับ ฯลฯ</div>
+                  </div>
+                  <span className="font-bold text-[var(--foreground)]">{formatCurrency(otherMonthlyRevenue)}</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -525,7 +562,20 @@ export function AccountingExportView({
                   </div>
                 </div>
                 <span className="font-bold text-rose-600 dark:text-rose-400">
-                  {formatCurrency(expenses.filter(e => !["electric", "water", "salary", "repairs"].includes(e.category)).reduce((s, e) => s + e.amount, 0))}
+                  {formatCurrency(expenses.filter(e => !["electric", "water", "salary", "repairs", "deposit_refund"].includes(e.category)).reduce((s, e) => s + e.amount, 0))}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-center p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50">
+                <div className="flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-amber-500" />
+                  <div>
+                    <div className="font-semibold text-[var(--foreground)]">คืนเงินมัดจำ / เงินประกัน</div>
+                    <div className="text-[10px] text-[var(--muted)]">คืนผู้เช่าตอนย้ายออก (หลังหักค่าใช้จ่าย)</div>
+                  </div>
+                </div>
+                <span className="font-bold text-rose-600 dark:text-rose-400">
+                  {formatCurrency(expenses.filter(e => e.category === "deposit_refund").reduce((s, e) => s + e.amount, 0))}
                 </span>
               </div>
             </div>
@@ -550,7 +600,7 @@ export function AccountingExportView({
             </div>
 
             <div className="flex items-center gap-2 overflow-x-auto">
-              {["all", "electric", "water", "salary", "repairs", "internet", "supplies", "other"].map((cat) => (
+              {["all", "electric", "water", "salary", "repairs", "internet", "supplies", "deposit_refund", "other"].map((cat) => (
                 <button
                   key={cat}
                   type="button"
@@ -561,7 +611,7 @@ export function AccountingExportView({
                       : "bg-[var(--subtle)] text-[var(--muted)] hover:text-[var(--foreground)]"
                   }`}
                 >
-                  {cat === "all" ? "ทั้งหมด" : cat === "electric" ? "⚡ ค่าไฟ" : cat === "water" ? "💧 ค่าน้ำ" : cat === "salary" ? "🧹 ค่าจ้าง" : cat === "repairs" ? "🔧 ซ่อม" : cat === "internet" ? "📶 เน็ต" : cat === "supplies" ? "🗑️ ส่วนกลาง" : "📄 อื่นๆ"}
+                  {cat === "all" ? "ทั้งหมด" : cat === "electric" ? "⚡ ค่าไฟ" : cat === "water" ? "💧 ค่าน้ำ" : cat === "salary" ? "🧹 ค่าจ้าง" : cat === "repairs" ? "🔧 ซ่อม" : cat === "internet" ? "📶 เน็ต" : cat === "supplies" ? "🗑️ ส่วนกลาง" : cat === "deposit_refund" ? "↩️ คืนมัดจำ" : "📄 อื่นๆ"}
                 </button>
               ))}
             </div>

@@ -81,7 +81,14 @@ export function InvoicesBillingView({
         i.roomNumber.toLowerCase().includes(q) ||
         i.tenantName.toLowerCase().includes(q);
       return matchMonth && matchSearch;
-    });
+    })
+      // บิลใหม่สุดอยู่บนเสมอ (ข้อมูลที่โหลดจากฐานข้อมูลไม่เรียงลำดับ บิลที่เพิ่งออกเลยไปจมอยู่ล่าง ๆ)
+      .sort((a, b) => {
+        const ma = normalizeYearMonth(a.billingDate) || (a.billingDate || "").slice(0, 7);
+        const mb = normalizeYearMonth(b.billingDate) || (b.billingDate || "").slice(0, 7);
+        if (ma !== mb) return mb.localeCompare(ma);
+        return String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
+      });
   }, [invoices, monthFilter, searchQuery]);
 
   const invBilled = displayedInvoices.reduce((acc, i) => acc + i.totalAmount, 0);

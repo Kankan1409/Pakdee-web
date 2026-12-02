@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { branchLineToken, LINE_OA_NOT_CONFIGURED } from "@/lib/line/branch-line-config";
 import { DatabaseService } from "@/lib/database.service";
 import { pushLineMessage } from "@/lib/line/line-client";
-import { buildInvoiceFlexMessage } from "@/lib/line/flex-templates";
+import { buildInvoiceMessages } from "@/lib/line/flex-templates";
 import { generatePromptPayQRCodeUrl } from "@/lib/promptpay";
 import { Invoice } from "@/types/dormitory";
 
@@ -18,7 +19,11 @@ export async function POST(req: NextRequest) {
     const property = await DatabaseService.getProperty(activePropId);
     const settings = await DatabaseService.getBranchSettings(property, activePropId);
 
-    const channelAccessToken = settings?.lineChannelAccessToken || process.env.LINE_CHANNEL_ACCESS_TOKEN || "";
+    const channelAccessToken = branchLineToken(settings);
+    if (!channelAccessToken) {
+      // เดิมไม่มี token ก็ "ส่งสำเร็จ (จำลอง)" — ผู้ใช้เข้าใจว่าส่งแล้ว ทั้งที่ไม่มีใครได้รับ
+      return NextResponse.json({ success: false, error: LINE_OA_NOT_CONFIGURED }, { status: 400 });
+    }
     const promptpayNumber = settings?.promptpayNumber || property?.promptpayNumber || "";
 
     const allInvoices = await DatabaseService.getInvoices(activePropId);
@@ -43,11 +48,11 @@ export async function POST(req: NextRequest) {
         console.warn("[SEND-INVOICE] Failed to generate QR URL:", e);
       }
 
-      const flexMessage = buildInvoiceFlexMessage(invoice, property, settings, qrCodeUrl);
+      const invoiceMessages = buildInvoiceMessages(invoice, property, settings, qrCodeUrl);
 
       // ส่งข้อความผ่าน LINE Messaging API หากผู้เช่าผูก LINE แล้ว
       if (recipientUserId && recipientUserId.startsWith("U")) {
-        const result = await pushLineMessage(channelAccessToken, recipientUserId, [flexMessage]);
+        const result = await pushLineMessage(channelAccessToken, recipientUserId, invoiceMessages);
 
         if (!result.success) {
           console.error(`[SEND-INVOICE] Push failed for room ${invoice.roomNumber}:`, result.error);
@@ -105,10 +110,10 @@ export async function POST(req: NextRequest) {
         qrCodeUrl = generatePromptPayQRCodeUrl(promptpayNumber, inv.totalAmount);
       } catch (e) {}
 
-      const flexMessage = buildInvoiceFlexMessage(inv, property, settings, qrCodeUrl);
+      const invoiceMessages = buildInvoiceMessages(inv, property, settings, qrCodeUrl);
 
       if (recipientUserId && recipientUserId.startsWith("U")) {
-        const res = await pushLineMessage(channelAccessToken, recipientUserId, [flexMessage]);
+        const res = await pushLineMessage(channelAccessToken, recipientUserId, invoiceMessages);
         if (res.success) {
           await DatabaseService.updateInvoiceLineStatus(inv.id, "sent");
           deliveredRooms.push(inv.roomNumber);

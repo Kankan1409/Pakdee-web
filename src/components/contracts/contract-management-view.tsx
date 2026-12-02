@@ -20,7 +20,7 @@ import {
   Check,
   FileCheck,
 } from "lucide-react";
-import { formatCurrency, formatDateThai } from "@/lib/utils";
+import { formatCurrency, formatDateThai, localDateISO } from "@/lib/utils";
 import { isDateAfter, isValidThaiPhone, formatThaiPhone } from "@/lib/validators";
 import { numberToThaiBahtText, STANDARD_14_CLAUSES } from "@/components/contracts/contract-print-view";
 import { requestContractSign } from "@/lib/payment-slips-client";
@@ -178,14 +178,14 @@ export function ContractManagementView({
   const [hasSignatureDrawn, setHasSignatureDrawn] = useState<boolean>(false);
 
   // New Contract Form
-  const [roomNumber, setRoomNumber] = useState<string>(rooms[0]?.roomNumber || "101");
+  const [roomNumber, setRoomNumber] = useState<string>(rooms[0]?.roomNumber || "");
   const [tenantName, setTenantName] = useState<string>(rooms[0]?.currentTenant?.fullName || "");
   const [tenantPhone, setTenantPhone] = useState<string>(rooms[0]?.currentTenant?.phone || "");
-  const [startDate, setStartDate] = useState<string>("2026-11-01");
-  const [endDate, setEndDate] = useState<string>("2027-10-31");
-  const [monthlyRent, setMonthlyRent] = useState<number>(rooms[0]?.monthlyRate || 4000);
-  const [depositAmount, setDepositAmount] = useState<number>(8000);
-  const [advanceRent, setAdvanceRent] = useState<number>(4000);
+  const [startDate, setStartDate] = useState<string>(() => localDateISO());
+  const [endDate, setEndDate] = useState<string>(() => localDateISO(1));
+  const [monthlyRent, setMonthlyRent] = useState<number>(rooms[0]?.monthlyRate || 0);
+  const [depositAmount, setDepositAmount] = useState<number>((rooms[0]?.monthlyRate || 0) * 2);
+  const [advanceRent, setAdvanceRent] = useState<number>(rooms[0]?.monthlyRate || 0);
   const [status, setStatus] = useState<ContractItem["status"]>("active");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -207,7 +207,10 @@ export function ContractManagementView({
   };
 
   const activeCount = contracts.filter((c) => c.status === "active").length;
-  const pendingCount = contracts.filter((c) => c.status === "pending_signature").length;
+  // รอลงนาม = ยังขาดลายเซ็นผู้เช่า หรือ ผู้ให้เช่า (ต้องเซ็นครบทั้งสองฝ่ายในสัญญาฉบับนั้น)
+  const needsSignature = (c: ContractItem) =>
+    c.status === "pending_signature" || (c.status === "active" && (!c.signatureUrl || !c.landlordSignatureUrl));
+  const pendingCount = contracts.filter(needsSignature).length;
   const draftCount = contracts.filter((c) => c.status === "draft").length;
   const expiredCount = contracts.filter((c) => c.status === "expired").length;
 
@@ -215,7 +218,7 @@ export function ContractManagementView({
     // ฉบับที่ถูกแทนที่แล้ว ดูได้จากปุ่ม "ประวัติ" ไม่แสดงในตารางหลัก
     if (c.status === "superseded") return false;
     if (activeTab === "active" && c.status !== "active") return false;
-    if (activeTab === "pending" && c.status !== "pending_signature") return false;
+    if (activeTab === "pending" && !needsSignature(c)) return false;
     if (activeTab === "draft" && c.status !== "draft") return false;
     if (activeTab === "expired" && c.status !== "expired") return false;
     if (searchQuery) {
@@ -228,7 +231,16 @@ export function ContractManagementView({
       );
     }
     return true;
-  });
+  })
+    // สัญญาเดียวกัน (ฉบับเดิม + ฉบับแก้ไข R1, R2, ...) แสดงแถวเดียว = ฉบับล่าสุด — ฉบับอื่นดูในปุ่ม "ประวัติ"
+    .filter((c, _i, list) => {
+      const revNo = (x: ContractItem) =>
+        Number(x.revision ?? x.contractNumber.match(/-R(\d+)$/i)?.[1] ?? 0) || 0;
+      const latest = list
+        .filter((x) => familyOf(x) === familyOf(c))
+        .sort((a, b) => revNo(b) - revNo(a) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true }))[0];
+      return latest === c;
+    });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -440,7 +452,7 @@ export function ContractManagementView({
             <Clock className="w-3.5 h-3.5" /> รอลงนาม
           </div>
           <div className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">{pendingCount}</div>
-          <div className="text-[11px] text-[var(--muted)] mt-1">รอผู้เช่าเซ็นสัญญา</div>
+          <div className="text-[11px] text-[var(--muted)] mt-1">รอผู้เช่า / ผู้ให้เช่าเซ็นให้ครบ</div>
         </div>
 
         <div
@@ -501,12 +513,26 @@ export function ContractManagementView({
                   </td>
                   <td className="p-3.5 text-right">
                     <div className="flex items-center justify-end gap-1.5">
+                      {c.signatureUrl && !c.landlordSignatureUrl && (
+                        <button
+                          onClick={() => {
+                            setSigningRole("landlord");
+                            setSigningContract(c);
+                            setHasSignatureDrawn(false);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-semibold text-[11px] border border-amber-200 dark:border-amber-800 transition cursor-pointer"
+                          title="ผู้เช่าเซ็นแล้ว รอผู้ให้เช่าเซ็น — กดเพื่อเซ็น"
+                        >
+                          <PenTool className="w-3 h-3" />
+                          <span>ผู้ให้เช่าเซ็น</span>
+                        </button>
+                      )}
                       {c.signatureUrl ? (
                         <span
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold text-[11px] border border-emerald-500/20"
-                          title="ลงนามสัญญาเรียบร้อยแล้ว"
+                          title={c.landlordSignatureUrl ? "ลงนามครบทั้งสองฝ่ายแล้ว" : "ผู้เช่าเซ็นแล้ว"}
                         >
-                          <Check className="w-3 h-3" /> เซ็นแล้ว
+                          <Check className="w-3 h-3" /> {c.landlordSignatureUrl ? "เซ็นครบแล้ว" : "ผู้เช่าเซ็นแล้ว"}
                         </span>
                       ) : (
                         <button
@@ -1325,9 +1351,9 @@ export function ContractManagementView({
                           hasDeposit: depositVal > 0,
                           depositAmount: depositVal,
                           hasTv: Boolean(previewContract.hasTv),
-                          tvRentalFee: Number(previewContract.tvRentalFee) || 300,
+                          tvRentalFee: Number(previewContract.tvRentalFee) || 0,
                           hasFridge: Boolean(previewContract.hasFridge),
-                          fridgeRentalFee: Number(previewContract.fridgeRentalFee) || 300,
+                          fridgeRentalFee: Number(previewContract.fridgeRentalFee) || 0,
                           additionalFees: previewContract.additionalFees || [],
                           noticeDays,
                           depositRefundDays: refundDays,
@@ -1483,6 +1509,26 @@ export function ContractManagementView({
                   </div>
                 )}
               </div>
+
+              {signingRole === "landlord" && landlordSignatureUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    // ใช้ลายเซ็นเจ้าของที่บันทึกไว้ในตั้งค่า (ลายเซ็น & ตราประทับ)
+                    onUpdateLandlordSignature?.(signingContract.id, landlordSignatureUrl);
+                    if (previewContract && previewContract.id === signingContract.id) {
+                      setPreviewContract({ ...previewContract, landlordSignatureUrl });
+                    }
+                    setSigningContract(null);
+                    setSigningRole("tenant");
+                  }}
+                  className="w-full flex items-center justify-center gap-3 px-3 py-2.5 rounded-xl border-2 border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 text-xs font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={landlordSignatureUrl} alt="ลายเซ็นที่บันทึกไว้" className="h-8 max-w-[120px] object-contain" />
+                  <span>ใช้ลายเซ็นที่บันทึกไว้</span>
+                </button>
+              )}
 
               <div className="flex items-center justify-between pt-2">
                 <button

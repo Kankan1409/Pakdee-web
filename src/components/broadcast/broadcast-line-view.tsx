@@ -44,7 +44,7 @@ export function BroadcastLineView({
   const [selectedRooms, setSelectedRooms] = useState<string[]>([]);
   const [title, setTitle] = useState<string>("⚡ ประกาศดับกระแสไฟฟ้าชั่วคราวเพื่อบำรุงรักษา");
   const [message, setMessage] = useState<string>(
-    "เรียนผู้พักอาศัยทุกท่าน ทางการไฟฟ้าฯ จะดำเนินการตัดกระแสไฟฟ้าเพื่อปรับปรุงระบบหม้อแปลงในวันพฤหัสบดีที่ 30 ต.ค. เวลา 09:00 - 12:00 น. ขออภัยในความไม่สะดวก"
+    "เรียนผู้พักอาศัยทุกท่าน ทางการไฟฟ้าฯ จะดำเนินการตัดกระแสไฟฟ้าเพื่อปรับปรุงระบบหม้อแปลงในวันที่ [ระบุวันที่] เวลา [ระบุเวลา] ขออภัยในความไม่สะดวก"
   );
   const [isSending, setIsSending] = useState<boolean>(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
@@ -65,17 +65,17 @@ export function BroadcastLineView({
     if (tmpl === "power") {
       setTitle("⚡ ประกาศดับกระแสไฟฟ้าชั่วคราวเพื่อบำรุงรักษา");
       setMessage(
-        "เรียนผู้พักอาศัยทุกท่าน ทางการไฟฟ้าฯ จะดำเนินการตัดกระแสไฟฟ้าเพื่อปรับปรุงระบบหม้อแปลงในวันพฤหัสบดีที่ 30 ต.ค. เวลา 09:00 - 12:00 น. ขออภัยในความไม่สะดวก"
+        "เรียนผู้พักอาศัยทุกท่าน ทางการไฟฟ้าฯ จะดำเนินการตัดกระแสไฟฟ้าเพื่อปรับปรุงระบบหม้อแปลงในวันที่ [ระบุวันที่] เวลา [ระบุเวลา] ขออภัยในความไม่สะดวก"
       );
     } else if (tmpl === "water") {
       setTitle("💧 ประกาศปิดวาล์วน้ำเพื่อล้างถังพักน้ำดาดฟ้า");
       setMessage(
-        "เรียนผู้พักอาศัยทุกท่าน ทางหอพักจะดำเนินการล้างถังพักน้ำเพื่อสุขอนามัย ในวันศุกร์ที่ 31 ต.ค. เวลา 13:00 - 16:00 น. ขอให้ทุกท่านสำรองน้ำใช้ล่วงหน้าครับ"
+        "เรียนผู้พักอาศัยทุกท่าน ทางหอพักจะดำเนินการล้างถังพักน้ำเพื่อสุขอนามัย ในวันที่ [ระบุวันที่] เวลา [ระบุเวลา] ขอให้ทุกท่านสำรองน้ำใช้ล่วงหน้าครับ"
       );
     } else if (tmpl === "maintenance") {
       setTitle("🔧 แจ้งกำหนดการฉีดพ่นยากำจัดปลวกและแมลง");
       setMessage(
-        "เรียนผู้พักอาศัยทุกท่าน วันเสาร์นี้ เวลา 10:00 - 15:00 น. จะมีเจ้าหน้าที่เข้ามาฉีดพ่นยากำจัดแมลงบริเวณทางเดินส่วนกลาง ขอความกรุณาปิดประตูห้องให้สนิท"
+        "เรียนผู้พักอาศัยทุกท่าน วันที่ [ระบุวันที่] เวลา [ระบุเวลา] จะมีเจ้าหน้าที่เข้ามาฉีดพ่นยากำจัดแมลงบริเวณทางเดินส่วนกลาง ขอความกรุณาปิดประตูห้องให้สนิท"
       );
     } else {
       setTitle("📢 ประกาศทั่วไปจากฝ่ายจัดการหอพัก");
@@ -85,14 +85,20 @@ export function BroadcastLineView({
     }
   };
 
-  const getRecipientCount = () => {
+  const getRecipientRooms = () => {
     const currentRooms = rooms.filter((r) => r.currentTenant && ["occupied", "overdue", "daily"].includes(r.status));
-    if (targetType === "all") return currentRooms.length;
+    if (targetType === "all") return currentRooms;
     if (targetType === "floor") {
-      return currentRooms.filter((r) => r.floor.toString() === selectedFloor).length;
+      return currentRooms.filter((r) => r.floor.toString() === selectedFloor);
     }
-    return currentRooms.filter((r) => selectedRooms.includes(r.roomNumber) || selectedRooms.includes(r.id)).length;
+    return currentRooms.filter((r) => selectedRooms.includes(r.roomNumber) || selectedRooms.includes(r.id));
   };
+  const getRecipientCount = () => getRecipientRooms().length;
+  // ห้องที่ผู้เช่ายังไม่ได้ผูก LINE → ส่งประกาศไม่ถึง (แสดงให้เห็นว่าห้องไหนขาด)
+  const unlinkedRooms = getRecipientRooms().filter((r) => {
+    const uid = (r.currentTenant?.lineUserId || r.currentTenant?.lineId || "").trim();
+    return !uid.startsWith("U");
+  });
 
   const handleSend = async () => {
     if (!title.trim() || !message.trim()) return;
@@ -283,7 +289,13 @@ export function BroadcastLineView({
           {/* Action Button */}
           <div className="flex items-center justify-between pt-3 border-t border-[var(--border)]">
             <div className="text-xs text-[var(--muted)]">
-              ผู้เช่าปัจจุบันในกลุ่ม: <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{getRecipientCount()} ห้อง</strong> (ส่งเฉพาะผู้ที่ผูก LINE)
+              ผู้เช่าปัจจุบันในกลุ่ม: <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{getRecipientCount()} ห้อง</strong>
+              {" "}· ผูก LINE แล้ว <strong className="font-bold">{getRecipientCount() - unlinkedRooms.length} ห้อง</strong> (ส่งถึงเฉพาะห้องที่ผูก LINE)
+              {unlinkedRooms.length > 0 && (
+                <span className="block text-amber-600 dark:text-amber-400 mt-0.5">
+                  ⚠️ ยังไม่ผูก LINE: {unlinkedRooms.map((r) => `ห้อง ${r.roomNumber}`).join(", ")} — ให้ผู้เช่าพิมพ์เลขห้องในแชท LINE OA ก่อน
+                </span>
+              )}
             </div>
 
             <button

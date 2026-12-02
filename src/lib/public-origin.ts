@@ -50,10 +50,10 @@ async function detectQuickTunnel(): Promise<string> {
 }
 
 /** Like getPublicOrigin, and also asks cloudflared when nothing else is known (always the current tunnel). */
-export async function resolvePublicOrigin(req: Request): Promise<string> {
+export async function resolvePublicOrigin(req?: Request): Promise<string> {
   const env = (process.env.PUBLIC_APP_URL || "").replace(/\/+$/, "");
   if (env) return env;
-  const current = originOf(req);
+  const current = req ? originOf(req) : "";
   if (isPublic(current)) return current;
   const tunnel = await detectQuickTunnel();
   if (tunnel) {

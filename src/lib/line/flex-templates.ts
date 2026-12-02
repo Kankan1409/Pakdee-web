@@ -1,3 +1,4 @@
+import { amountInThaiWords } from "@/lib/thai-baht-text";
 /**
  * PAKDEE SYSTEM - LINE FLEX MESSAGE TEMPLATES
  * เทมเพลตข้อความแบบตอบกลับอัตโนมัติและการ์ดใบแจ้งหนี้แบบ Bento สวยงามตามมาตรฐาน LINE Flex Message
@@ -21,6 +22,26 @@ function clampAltText(text: string): string {
 /**
  * 1. สร้าง Flex Message การ์ดใบแจ้งหนี้แบบ 1:1 ถอดแบบจาก Template ใบแจ้งหนี้หน้าเว็บ (Invoice Modal)
  */
+/**
+ * บิลแจ้งหนี้สำหรับ LINE = [การ์ดบิล, รูป QR พร้อมเพย์] ส่งพร้อมกันใน 1 ครั้ง
+ * (QR แยกเป็นรูปต่างหาก ผู้เช่ากดค้างบันทึกรูปไปสแกนในแอปธนาคารได้)
+ */
+export function buildInvoiceMessages(
+  invoice: Invoice,
+  property?: Property | null,
+  branchSettings?: BranchSettingsDetail | null,
+  qrCodeUrl?: string
+): any[] {
+  const messages: any[] = [buildInvoiceFlexMessage(invoice, property, branchSettings, qrCodeUrl)];
+  if (qrCodeUrl && qrCodeUrl.startsWith("https://")) {
+    // เว้นขอบขาวรอบ QR (qzone) ให้ QR ดูเล็กลงในแชท และสแกนง่ายขึ้น
+    const withSize = (px: number) =>
+      `${qrCodeUrl.replace(/size=\d+x\d+/, `size=${px}x${px}`)}&qzone=8&bgcolor=ffffff`;
+    messages.push({ type: "image", originalContentUrl: withSize(600), previewImageUrl: withSize(300) });
+  }
+  return messages;
+}
+
 export function buildInvoiceFlexMessage(
   invoice: Invoice,
   property?: Property | null,
@@ -34,6 +55,17 @@ export function buildInvoiceFlexMessage(
   const branchPhone = safeFlexText(branchSettings?.phone || property?.phone, "");
   const promptpayNumber = safeFlexText(branchSettings?.promptpayNumber || property?.promptpayNumber, "");
   const promptpayName = safeFlexText(branchSettings?.promptpayName || property?.promptpayName, branchName);
+  // บัญชีธนาคารรับเงิน (จากหน้า ตั้งค่าสาขา → บัญชีธนาคารรับเงิน & PromptPay QR)
+  const bankName = safeFlexText(branchSettings?.bankName, "");
+  const bankAccountNumber = safeFlexText(branchSettings?.bankAccountNumber, "").replace(/^[-\s]+$/, "");
+  const accountName = safeFlexText(branchSettings?.promptpayName || branchSettings?.bankAccountName || property?.promptpayName, branchName);
+  const paymentLines = [
+    ...(bankName ? [{ label: "ธนาคาร", value: bankName }] : []),
+    ...(bankAccountNumber ? [{ label: "เลขที่บัญชี", value: bankAccountNumber }] : []),
+    { label: "ชื่อบัญชี", value: accountName },
+    ...(promptpayNumber ? [{ label: "พร้อมเพย์", value: promptpayNumber }] : []),
+  ];
+  void promptpayName;
   const safeRoom = safeFlexText(invoice.roomNumber, "-");
   const dueDateStr = safeFlexText(invoice.dueDate, "-");
   const billingDateStr = safeFlexText(invoice.billingDate, "-");
@@ -403,38 +435,7 @@ export function buildInvoiceFlexMessage(
             paddingAll: "12px",
             margin: "md",
             contents: [
-              ...(qrCodeUrl && qrCodeUrl.startsWith("https://")
-                ? [
-                    {
-                      type: "box",
-                      layout: "vertical",
-                      alignItems: "center",
-                      contents: [
-                        {
-                          type: "image",
-                          url: qrCodeUrl,
-                          size: "lg",
-                          aspectRatio: "1:1",
-                        },
-                        {
-                          type: "text",
-                          wrap: true,
-                          text: `พร้อมเพย์: ${promptpayNumber}`,
-                          size: "xs",
-                          weight: "bold",
-                          color: "#334155",
-                          align: "center",
-                          margin: "xs",
-                        },
-                      ],
-                    },
-                    {
-                      type: "separator",
-                      margin: "sm",
-                      color: "#E2E8F0",
-                    },
-                  ]
-                : []),
+              // QR พร้อมเพย์ส่งเป็น "รูปแยก" ต่อจากบิลนี้ (buildInvoiceMessages) — ในบิลมีแค่ข้อมูลบัญชี
               {
                 type: "text",
                 wrap: true,
@@ -444,22 +445,28 @@ export function buildInvoiceFlexMessage(
                 color: "#334155",
                 margin: "xs",
               },
-              {
-                type: "text",
-                wrap: true,
-                text: "พร้อมเพย์ (PromptPay)",
-                size: "xs",
-                color: "#0F172A",
+              ...paymentLines.map((line) => ({
+                type: "box",
+                layout: "horizontal",
                 margin: "xs",
-              },
-              {
-                type: "text",
-                wrap: true,
-                text: `ชื่อบัญชี: ${promptpayName}`,
-                size: "xs",
-                color: "#0F172A",
-                margin: "xs",
-              },
+                contents: [
+                  { type: "text", text: line.label, size: "xs", color: "#64748B", flex: 3 },
+                  { type: "text", text: line.value, size: "xs", color: "#0F172A", weight: "bold", flex: 5, wrap: true },
+                ],
+              })),
+              ...(qrCodeUrl && qrCodeUrl.startsWith("https://")
+                ? [
+                    {
+                      type: "text",
+                      wrap: true,
+                      text: "📷 สแกน QR พร้อมเพย์ได้จากรูปที่ส่งมาพร้อมบิลนี้",
+                      size: "xs",
+                      color: "#059669",
+                      weight: "bold",
+                      margin: "sm",
+                    },
+                  ]
+                : []),
               {
                 type: "text",
                 wrap: true,
@@ -514,109 +521,242 @@ export function buildReceiptFlexMessage(
   invoice: Invoice,
   receiptNumber: string,
   paidAmount: number,
-  branchName = "หอพัก"
+  branchName = "หอพัก",
+  branchInfo?: { address?: string; phone?: string }
 ) {
+  // ใบเสร็จรับเงินแบบเดียวกับหน้า "ระบบออกใบเสร็จรับเงิน" (receipt-preview-modal.tsx)
+  const BORDER = "#1E293B";
+  const MUTED = "#475569";
+  const money = (n: number) =>
+    Number(n || 0).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
   const safeRoom = safeFlexText(invoice.roomNumber, "-");
   const safeTenantName = safeFlexText(invoice.tenantName, "ผู้เช่า");
   const safeReceiptNumber = safeFlexText(receiptNumber, safeFlexText(invoice.invoiceNumber, "REC"));
   const safeBranchName = safeFlexText(branchName, "หอพัก");
   const safePaidAmount = Number.isFinite(Number(paidAmount)) ? Number(paidAmount) : Number(invoice.totalAmount || 0);
-  const safePaidDate = safeFlexText(
-    new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok" }),
-    new Date().toISOString().slice(0, 10)
-  );
+
+  const paidDate = (() => {
+    const d = invoice.paidAt ? new Date(invoice.paidAt) : new Date();
+    const valid = !Number.isNaN(d.getTime()) ? d : new Date();
+    const date = valid.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" });
+    const time = valid.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
+    return { date, full: `${date} (${time} น.)` };
+  })();
+
+  // ติ๊กช่องวิธีชำระ เหมือนใบเสร็จบนเว็บ
+  const method = invoice.paymentMethod;
+  const kind =
+    method === "cash"
+      ? "cash"
+      : method === "transfer" || method === "promptpay"
+        ? "transfer"
+        : method
+          ? "other"
+          : invoice.slipUrl || invoice.slipTransRef || invoice.slipVerifiedBy === "ai"
+            ? "transfer"
+            : "";
+  const box = (checked: boolean, label: string) => ({
+    type: "text",
+    text: `${checked ? "☑" : "☐"} ${label}`,
+    size: "xxs",
+    color: checked ? "#0F172A" : MUTED,
+    weight: checked ? "bold" : "regular",
+    flex: 0,
+  });
+
+  const cell = (text: string, flex: number, align: "start" | "center" | "end" = "start", bold = false) => ({
+    type: "text",
+    text: safeFlexText(text, "-"),
+    size: "xxs",
+    flex,
+    align,
+    wrap: true,
+    color: "#0F172A",
+    ...(bold ? { weight: "bold" } : {}),
+  });
+
+  const items = (invoice.items || []).slice(0, 25);
+  const itemRows = items.map((item, idx) => ({
+    type: "box",
+    layout: "horizontal",
+    spacing: "xs",
+    paddingTop: "4px",
+    paddingBottom: "4px",
+    contents: [
+      cell(String(idx + 1), 1, "center"),
+      cell(item.name, 6),
+      cell(item.units !== undefined ? String(item.units) : "-", 2, "center"),
+      cell(item.rate !== undefined && item.rate > 0 ? item.rate.toFixed(2) : "-", 2, "end"),
+      cell(money(item.amount), 3, "end"),
+    ],
+  }));
+
+  const infoRow = (label: string, value: string) => ({
+    type: "box",
+    layout: "horizontal",
+    contents: [
+      { type: "text", text: label, size: "xxs", color: MUTED, flex: 3 },
+      { type: "text", text: safeFlexText(value, "-"), size: "xxs", color: "#0F172A", weight: "bold", flex: 5, wrap: true },
+    ],
+  });
+
+  const branchLines: any[] = [];
+  if (branchInfo?.address?.trim()) {
+    branchLines.push({ type: "text", text: branchInfo.address.trim(), size: "xxs", color: MUTED, wrap: true });
+  }
+  if (branchInfo?.phone?.trim()) {
+    branchLines.push({ type: "text", text: `โทรศัพท์ ${branchInfo.phone.trim()}`, size: "xxs", color: MUTED });
+  }
 
   return {
     type: "flex",
-    altText: clampAltText(`✅ ใบเสร็จรับเงิน ${safeReceiptNumber} (ห้อง ${safeRoom}) - ชำระเงินเรียบร้อยแล้ว`),
+    altText: clampAltText(`🧾 ใบเสร็จรับเงิน ${safeReceiptNumber} ห้อง ${safeRoom} ยอด ${money(safePaidAmount)} บาท`),
     contents: {
       type: "bubble",
-      size: "kilo",
-      header: {
-        type: "box",
-        layout: "vertical",
-        backgroundColor: "#10B981",
-        paddingAll: "16px",
-        contents: [
-          {
-            type: "text",
-            text: "✅ บันทึกการรับชำระเงินเรียบร้อยแล้ว",
-            color: "#FFFFFF",
-            size: "xs",
-            weight: "bold",
-            wrap: true,
-          },
-          {
-            type: "text",
-            text: `ใบเสร็จรับเงิน ${safeReceiptNumber}`,
-            color: "#ECFDF5",
-            size: "sm",
-            weight: "bold",
-            margin: "xs",
-            wrap: true,
-          },
-        ],
-      },
+      size: "giga",
       body: {
         type: "box",
         layout: "vertical",
         paddingAll: "16px",
+        spacing: "md",
+        backgroundColor: "#FFFFFF",
         contents: [
+          // หัวกระดาษ: ชื่อหอ ที่อยู่ เบอร์ + ต้นฉบับ
           {
             type: "box",
             layout: "horizontal",
             contents: [
-              { type: "text", text: "ห้องพัก:", size: "xs", color: "#64748B", flex: 3 },
-              { type: "text", text: `ห้อง ${safeRoom}`, size: "xs", weight: "bold", color: "#0F172A", flex: 7, wrap: true },
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 3,
+                contents: [{ type: "text", text: safeBranchName, size: "md", weight: "bold", color: "#0F172A", wrap: true }, ...branchLines],
+              },
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 2,
+                contents: [
+                  {
+                    type: "box",
+                    layout: "vertical",
+                    borderWidth: "1px",
+                    borderColor: BORDER,
+                    paddingAll: "3px",
+                    contents: [{ type: "text", text: "ต้นฉบับ / ORIGINAL", size: "xxs", weight: "bold", align: "center", color: "#0F172A" }],
+                  },
+                ],
+              },
             ],
           },
+          { type: "separator", color: BORDER },
           {
             type: "box",
-            layout: "horizontal",
-            margin: "xs",
+            layout: "vertical",
             contents: [
-              { type: "text", text: "ผู้เช่า:", size: "xs", color: "#64748B", flex: 3 },
-              { type: "text", text: safeTenantName, size: "xs", color: "#0F172A", flex: 7, wrap: true },
+              { type: "text", text: "ใบเสร็จรับเงิน", size: "lg", weight: "bold", align: "center", color: "#0F172A" },
+              { type: "text", text: "RECEIPT", size: "xxs", align: "center", color: MUTED, weight: "bold" },
             ],
           },
+          { type: "separator", color: BORDER },
+          // ผู้จ่าย + เลขที่ใบเสร็จ
           {
             type: "box",
-            layout: "horizontal",
-            margin: "xs",
+            layout: "vertical",
+            borderWidth: "1px",
+            borderColor: BORDER,
+            paddingAll: "8px",
+            spacing: "xs",
             contents: [
-              { type: "text", text: "ยอดที่ชำระ:", size: "xs", color: "#64748B", flex: 3 },
-              { type: "text", text: `฿${safePaidAmount.toLocaleString("th-TH")}`, size: "sm", weight: "bold", color: "#10B981", flex: 7, wrap: true },
+              infoRow("ได้รับเงินจาก", safeTenantName),
+              infoRow("ห้องพัก", safeRoom),
+              infoRow("โทรศัพท์", safeFlexText(invoice.tenantPhone, "-")),
+              { type: "separator", margin: "sm", color: "#CBD5E1" },
+              infoRow("เลขที่", safeReceiptNumber),
+              infoRow("วันที่", paidDate.full),
+              infoRow("อ้างอิงใบแจ้งหนี้", safeFlexText(invoice.invoiceNumber, "-")),
             ],
           },
+          // ตารางรายการ
           {
             type: "box",
-            layout: "horizontal",
-            margin: "xs",
+            layout: "vertical",
+            borderWidth: "1px",
+            borderColor: BORDER,
+            paddingAll: "6px",
             contents: [
-              { type: "text", text: "วันที่ชำระ:", size: "xs", color: "#64748B", flex: 3 },
-              { type: "text", text: safePaidDate, size: "xs", color: "#0F172A", flex: 7, wrap: true },
+              {
+                type: "box",
+                layout: "horizontal",
+                spacing: "xs",
+                backgroundColor: "#F1F5F9",
+                paddingAll: "4px",
+                contents: [
+                  cell("ลำดับ", 1, "center", true),
+                  cell("รายการ", 6, "center", true),
+                  cell("จำนวน", 2, "center", true),
+                  cell("หน่วยละ", 2, "end", true),
+                  cell("จำนวนเงิน", 3, "end", true),
+                ],
+              },
+              ...itemRows,
+              { type: "separator", margin: "sm", color: BORDER },
+              {
+                type: "box",
+                layout: "horizontal",
+                margin: "sm",
+                contents: [
+                  { type: "text", text: "รวมเงินทั้งสิ้น", size: "xs", weight: "bold", color: "#0F172A", flex: 5 },
+                  { type: "text", text: money(safePaidAmount), size: "sm", weight: "bold", align: "end", color: "#0F172A", flex: 4 },
+                ],
+              },
+              {
+                type: "text",
+                text: `(${amountInThaiWords(safePaidAmount)})`,
+                size: "xxs",
+                align: "center",
+                color: "#0F172A",
+                weight: "bold",
+                wrap: true,
+                margin: "xs",
+              },
             ],
           },
+          // ชำระโดย
           {
             type: "box",
-            layout: "horizontal",
-            margin: "xs",
+            layout: "vertical",
+            borderWidth: "1px",
+            borderColor: BORDER,
+            paddingAll: "8px",
+            spacing: "xs",
             contents: [
-              { type: "text", text: "สถานะ:", size: "xs", color: "#64748B", flex: 3 },
-              { type: "text", text: "✓ ชำระครบถ้วน (Paid)", size: "xs", weight: "bold", color: "#059669", flex: 7, wrap: true },
+              { type: "text", text: "ชำระโดย", size: "xs", weight: "bold", color: "#0F172A" },
+              {
+                type: "box",
+                layout: "horizontal",
+                spacing: "lg",
+                contents: [
+                  box(kind === "cash", "เงินสด"),
+                  box(kind === "transfer", "โอนเงิน / พร้อมเพย์"),
+                  box(kind === "other", "อื่น ๆ"),
+                ],
+              },
+              {
+                type: "text",
+                text: `ธนาคาร ${invoice.slipBank || "-"}   เลขที่อ้างอิง ${invoice.slipTransRef || "-"}   วันที่ ${paidDate.date}`,
+                size: "xxs",
+                color: MUTED,
+                wrap: true,
+              },
             ],
-          },
-          {
-            type: "separator",
-            margin: "md",
           },
           {
             type: "text",
-            text: `ขอบคุณที่ชำระเงินตรงเวลาครับ — ${safeBranchName}`,
+            text: "หมายเหตุ: ใบเสร็จรับเงินนี้ออกโดยระบบหลังยืนยันการรับชำระเงินแล้ว",
             size: "xxs",
             color: "#64748B",
-            margin: "md",
-            align: "center",
             wrap: true,
           },
         ],
@@ -807,6 +947,57 @@ export function buildWelcomeFlexMessage(branchName = "หอพัก") {
   };
 }
 
+/** Postback ปุ่มเลือกอาคารในข้อความต้อนรับเพื่อนใหม่ */
+export const CHOOSE_BUILDING_POSTBACK = "action=choose_building&propId=";
+
+/**
+ * 4b. ทักทายเพื่อนใหม่: การ์ดให้เลือกอาคารที่พัก (1 ปุ่มต่อ 1 สาขาที่ใช้ LINE OA นี้)
+ */
+export function buildChooseBuildingFlexMessage(buildings: { id: string; name: string }[]) {
+  return {
+    type: "flex",
+    altText: "กรุณาเลือกอาคารที่คุณพักอยู่",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#059669",
+        paddingAll: "16px",
+        contents: [
+          { type: "text", text: "🏢 เลือกอาคารที่คุณพักอยู่", color: "#FFFFFF", size: "md", weight: "bold" },
+          {
+            type: "text",
+            text: "แตะชื่ออาคาร แล้วพิมพ์เลขห้องของคุณ",
+            color: "#D1FAE5",
+            size: "xs",
+            margin: "xs",
+            wrap: true,
+          },
+        ],
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "12px",
+        spacing: "sm",
+        contents: buildings.map((b) => ({
+          type: "button",
+          style: "secondary",
+          height: "sm",
+          action: {
+            type: "postback",
+            label: b.name.slice(0, 40),
+            data: `${CHOOSE_BUILDING_POSTBACK}${b.id}`,
+            displayText: b.name.slice(0, 300),
+          },
+        })),
+      },
+    },
+  };
+}
+
 /**
  * 5. สร้าง Flex Message สำหรับประกาศข่าวสาร Broadcast ประจำหอพัก
  */
@@ -972,45 +1163,11 @@ export function buildBroadcastFlexMessage(
 }
 
 /**
- * 6. Quick Reply Buttons ลอยด้านล่างห้องแชท ให้ผู้เช่ากดเลือกได้สะดวก
+ * 6. Quick Reply Buttons — ปิดแล้ว (2026-12-01): ใช้ Rich Menu ของ LINE OA แทน
+ * คืน undefined → ข้อความไม่มีปุ่มลอยด้านล่างแชท (JSON ตัด quickReply ที่เป็น undefined ทิ้งเอง)
  */
-export function getDefaultQuickReply() {
-  return {
-    items: [
-      {
-        type: "action",
-        action: {
-          type: "message",
-          label: "📄 ขอบิล / QR จ่าย",
-          text: "ขอบิล",
-        },
-      },
-      {
-        type: "action",
-        action: {
-          type: "message",
-          label: "🔧 แจ้งซ่อมด่วน",
-          text: "แจ้งซ่อม",
-        },
-      },
-      {
-        type: "action",
-        action: {
-          type: "message",
-          label: "🏢 ติดต่อสำนักงาน",
-          text: "ติดต่อ",
-        },
-      },
-      {
-        type: "action",
-        action: {
-          type: "message",
-          label: "📜 กฎระเบียบหอ",
-          text: "กฎระเบียบ",
-        },
-      },
-    ],
-  };
+export function getDefaultQuickReply(): any {
+  return undefined;
 }
 
 /**
@@ -1024,7 +1181,12 @@ export function attachQuickReplyToLast<T extends Record<string, any>>(
   if (valid.length === 0) return [];
   return valid.map((msg, idx) => {
     if (idx === valid.length - 1) {
-      return { ...msg, quickReply: msg.quickReply ?? quickReply };
+      const finalQuickReply = msg.quickReply ?? quickReply;
+      if (!finalQuickReply) {
+        const { quickReply: _none, ...rest } = msg;
+        return rest as T;
+      }
+      return { ...msg, quickReply: finalQuickReply };
     }
     if ("quickReply" in msg) {
       const { quickReply: _ignored, ...rest } = msg;

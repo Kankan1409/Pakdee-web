@@ -1,4 +1,5 @@
 import { DatabaseService } from "@/lib/database.service";
+import { branchLineToken, LINE_OA_NOT_CONFIGURED } from "@/lib/line/branch-line-config";
 import {
   attachQuickReplyToLast,
   buildReceiptFlexMessage,
@@ -6,6 +7,8 @@ import {
 } from "@/lib/line/flex-templates";
 import { LineDeliveryResult, replyOrPushLineMessages } from "@/lib/line/line-client";
 import { toUuid } from "@/lib/supabase-relational";
+import { buildReceiptLineMessage } from "@/lib/line/receipt-image";
+import { resolvePublicOrigin } from "@/lib/public-origin";
 import { BranchSettingsDetail, Invoice, Property, Room, Tenant } from "@/types/dormitory";
 
 export function formatReceiptNumber(invoiceNumber?: string): string {
@@ -42,7 +45,9 @@ export function buildReceiptMessages(
   invoice: Invoice,
   paidAmount: number,
   branchName: string,
-  introText?: string
+  introText?: string,
+  branchInfo?: { address?: string; phone?: string },
+  image?: { propId: string; channelAccessToken: string; publicOrigin?: string }
 ): any[] {
   const receiptNumber = formatReceiptNumber(invoice.invoiceNumber);
   const text =
@@ -54,12 +59,15 @@ export function buildReceiptMessages(
         type: "text",
         text,
       },
-      buildReceiptFlexMessage(
-        { ...invoice, paidAmount, status: "paid" },
-        receiptNumber,
-        paidAmount,
-        branchName
-      ),
+      image
+        ? buildReceiptLineMessage({ invoice, receiptNumber, paidAmount, branchName, branchInfo, ...image })
+        : buildReceiptFlexMessage(
+            { ...invoice, paidAmount, status: "paid" },
+            receiptNumber,
+            paidAmount,
+            branchName,
+            branchInfo
+          ),
     ],
     getDefaultQuickReply()
   );
@@ -74,6 +82,7 @@ export async function pushReceiptToTenantLine(options: {
   recipientUserId?: string;
   property?: Property | null;
   settings?: BranchSettingsDetail | null;
+  publicOrigin?: string;
 }): Promise<{
   notified: boolean;
   recipient?: string;
@@ -89,7 +98,7 @@ export async function pushReceiptToTenantLine(options: {
   const settings =
     options.settings ?? (await DatabaseService.getBranchSettings(property, options.propertyId));
   const channelAccessToken =
-    settings?.lineChannelAccessToken || process.env.LINE_CHANNEL_ACCESS_TOKEN || "";
+    branchLineToken(settings);
   const branchName = settings?.branchName || property?.name || "หอพัก";
 
   let invoice = options.invoice || null;
@@ -103,6 +112,10 @@ export async function pushReceiptToTenantLine(options: {
   }
   if (!invoice) {
     return { notified: false, reason: "invoice_not_found", error: "Invoice not found" };
+  }
+
+  if (!channelAccessToken) {
+    return { notified: false, reason: "line_not_configured", error: LINE_OA_NOT_CONFIGURED };
   }
 
   let recipientUserId = options.recipientUserId?.trim();
@@ -122,7 +135,16 @@ export async function pushReceiptToTenantLine(options: {
   }
 
   const amount = options.paidAmount ?? invoice.paidAmount ?? invoice.totalAmount;
-  const messages = buildReceiptMessages(invoice, amount, branchName, options.introText);
+  // ส่งใบเสร็จเป็น "รูปภาพ" (ต้องมีลิงก์ https สาธารณะ เช่น tunnel) — ไม่มีก็ส่งการ์ด Flex แทน
+  const publicOrigin = options.publicOrigin ?? (await resolvePublicOrigin().catch(() => ""));
+  const messages = buildReceiptMessages(
+    invoice,
+    amount,
+    branchName,
+    options.introText,
+    { address: settings?.address || property?.address, phone: settings?.phone || property?.phone },
+    { propId: options.propertyId, channelAccessToken, publicOrigin }
+  );
   const delivery = await replyOrPushLineMessages(
     channelAccessToken,
     undefined,

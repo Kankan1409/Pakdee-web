@@ -7,6 +7,7 @@ import { LineRemindersPanel } from "@/components/settings/line-reminders-panel";
 import { isValidPromptPayTarget } from "@/lib/promptpay";
 import { isValidHttpsUrl, isValidBankAccount } from "@/lib/validators";
 import { globalPopup } from "@/lib/popup-context";
+import { SignaturePadModal } from "@/components/settings/signature-pad-modal";
 import {
   Settings,
   Building,
@@ -118,6 +119,8 @@ export function BranchSettingsView({
   ];
 
   const signatureInputRef = useRef<HTMLInputElement>(null);
+  // เซ็นลายเซ็นเจ้าของบนหน้าจอ เก็บไว้ใช้บนสัญญา/ใบเสร็จ
+  const [signPadOpen, setSignPadOpen] = useState(false);
   const stampInputRef = useRef<HTMLInputElement>(null);
 
   const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -281,8 +284,41 @@ export function BranchSettingsView({
     globalPopup.info("คืนค่าเริ่มต้นสำเร็จ", "รีเซ็ตประเภทห้องพักเป็นค่ามาตรฐาน 4 ประเภทเรียบร้อยแล้ว");
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  /**
+   * LINE OA หนึ่งตัวใช้ได้กับบัญชีเดียว (สาขาหลายสาขาของบัญชีเดียวกันใช้ร่วมกันได้)
+   * ถ้าสองบัญชีใส่ OA เดียวกัน ข้อความจากผู้เช่าจะถูกส่งเข้าหอของทั้งสองบัญชี
+   */
+  const lineChannelChanged =
+    (formData.lineChannelSecret || "").trim() !== (settings.lineChannelSecret || "").trim() ||
+    (formData.lineChannelAccessToken || "").trim() !== (settings.lineChannelAccessToken || "").trim();
+
+  const isLineChannelUsedByOtherAccount = async (): Promise<boolean> => {
+    const channelSecret = (formData.lineChannelSecret || "").trim();
+    const channelAccessToken = (formData.lineChannelAccessToken || "").trim();
+    if (!propertyId || (!channelSecret && !channelAccessToken)) return false;
+    try {
+      const res = await fetch("/api/line/check-channel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ propertyId, channelSecret, channelAccessToken }),
+      });
+      const data = await res.json();
+      return Boolean(data?.conflict);
+    } catch {
+      return false; // ตรวจไม่ได้ (เช่น ออฟไลน์) → ไม่บล็อกการบันทึก
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lineChannelChanged && (await isLineChannelUsedByOtherAccount())) {
+      globalPopup.error(
+        "LINE OA นี้ถูกใช้กับบัญชีอื่นแล้ว",
+        "Channel Secret / Access Token นี้ผูกกับหอพักของบัญชีอื่นอยู่ กรุณาใช้ LINE OA ของคุณเอง (หนึ่ง OA ใช้ได้กับบัญชีเดียว ไม่งั้นข้อความจากผู้เช่าจะเข้าหอผิดบัญชี)"
+      );
+      setActiveTab("line");
+      return;
+    }
     if (formData.electricRate !== undefined && formData.electricRate < 0) {
       globalPopup.error("อัตราค่าไฟฟ้าไม่ถูกต้อง", "อัตราค่าไฟฟ้าต้องไม่ติดลบ (อย่างน้อย 0 บาท/หน่วย)");
       setActiveTab("rates");
@@ -989,6 +1025,13 @@ export function BranchSettingsView({
                       </button>
                       <button
                         type="button"
+                        onClick={() => setSignPadOpen(true)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-semibold transition cursor-pointer"
+                      >
+                        ✍️ เซ็นใหม่
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleChange("signatureUrl", "")}
                         className="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 text-xs font-semibold transition cursor-pointer"
                       >
@@ -1008,7 +1051,26 @@ export function BranchSettingsView({
                     <div className="text-[10px] text-[var(--muted)]">รองรับ PNG, JPG, WebP</div>
                   </div>
                 )}
+                {!formData.signatureUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setSignPadOpen(true)}
+                    className="w-full px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    ✍️ หรือเซ็นบนหน้าจอเลย
+                  </button>
+                )}
               </div>
+              <SignaturePadModal
+                open={signPadOpen}
+                title="ลายเซ็นผู้มีอำนาจ / เจ้าของหอพัก"
+                onClose={() => setSignPadOpen(false)}
+                onSave={(dataUrl) => {
+                  handleChange("signatureUrl", dataUrl);
+                  setSignPadOpen(false);
+                  globalPopup.info("ได้ลายเซ็นแล้ว", 'กด "บันทึกการตั้งค่า" ด้านล่างเพื่อเก็บลายเซ็นนี้ไว้ใช้บนสัญญาและใบเสร็จ');
+                }}
+              />
 
               {/* Stamp Upload Card */}
               <div className="p-5 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--card)] text-center space-y-3 transition hover:border-emerald-500/50">

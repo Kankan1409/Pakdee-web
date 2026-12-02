@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { FloatingAlert } from "@/components/ui/floating-alert";
+import { requestContractAddenda } from "@/lib/payment-slips-client";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { OverviewMetrics } from "@/components/dashboard/overview-metrics";
@@ -392,8 +393,8 @@ export default function HomePage() {
               checkOutDate: tomorrowStr,
               checkOutTime: "12:00",
               nights: 1,
-              dailyRate: dr.dailyRate || 650,
-              totalRoomPrice: dr.dailyRate || 650,
+              dailyRate: dr.dailyRate || 0,
+              totalRoomPrice: dr.dailyRate || 0,
               keyDeposit: 500,
               status: "checked_in",
             };
@@ -606,7 +607,8 @@ export default function HomePage() {
     if (clean === "/login") {
       return { tab: "login", isBranches: false };
     }
-    if (!clean || clean === "" || clean === "/branches") {
+    // /branches หรือ /branches/<รหัสบัญชี>
+    if (!clean || clean === "" || clean === "/branches" || clean.startsWith("/branches/")) {
       return { tab: "branches", isBranches: true };
     }
     if (clean === "/rooms" || clean === "/room-grid") {
@@ -639,6 +641,11 @@ export default function HomePage() {
     return { tab: "branches", isBranches: true };
   }, []);
 
+  // หน้าเลือกสาขาแสดงรหัสบัญชีใน URL: /branches/<รหัสบัญชี> (เช่น /branches/U0002)
+  // เป็นแค่ป้ายบอกว่ากำลังใช้บัญชีไหน — ข้อมูลที่เห็นยังกรองตามบัญชีที่ล็อกอินเสมอ
+  // ถ้าพิมพ์รหัสบัญชีอื่นใน URL จะถูกเปลี่ยนกลับเป็นของตัวเอง
+  const branchesPath = currentUser?.id ? `/branches/${encodeURIComponent(currentUser.id)}` : "/branches";
+
   // Navigation & Browser History Synchronization (Clean URLs & Dynamic Page Titles)
   const syncNavigation = useCallback(
     (tab: string, branchesOpen: boolean, push: boolean = true) => {
@@ -649,7 +656,7 @@ export default function HomePage() {
         const config = branchesOpen
           ? ROUTE_CONFIG["branches"]
           : ROUTE_CONFIG[tab] || ROUTE_CONFIG["room-grid"];
-        const targetPath = config ? config.path : "/rooms";
+        const targetPath = branchesOpen ? branchesPath : config ? config.path : "/rooms";
         const pageTitle = config
           ? branchesOpen
             ? `${config.title} | พักดี (PAKDEE)`
@@ -670,7 +677,7 @@ export default function HomePage() {
         }
       }
     },
-    [property.name]
+    [property.name, branchesPath]
   );
 
   const handleTabChange = useCallback(
@@ -701,7 +708,7 @@ export default function HomePage() {
     const config = initial.isBranches
       ? ROUTE_CONFIG["branches"]
       : ROUTE_CONFIG[initial.tab] || ROUTE_CONFIG["room-grid"];
-    const targetPath = config ? config.path : "/branches";
+    const targetPath = initial.isBranches ? branchesPath : config ? config.path : branchesPath;
 
     document.title = initial.isBranches
       ? "เลือกสาขาหอพัก | พักดี (PAKDEE)"
@@ -745,6 +752,15 @@ export default function HomePage() {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [parseRouteFromUrl, property.name]);
+
+  // ล็อกอินเสร็จ/สลับบัญชี → แก้ URL หน้าเลือกสาขาให้เป็นรหัสบัญชีที่ใช้อยู่
+  useEffect(() => {
+    if (typeof window === "undefined" || !isBranchSelectorOpen) return;
+    const clean = window.location.pathname.replace(/\/$/, "");
+    if (clean !== branchesPath && (clean === "" || clean === "/branches" || clean.startsWith("/branches/"))) {
+      window.history.replaceState({ tab: "branches", isBranchSelectorOpen: true }, "", branchesPath);
+    }
+  }, [branchesPath, isBranchSelectorOpen]);
 
   // Handler: Add room (supports both single room & batch loop from AddRoomModal)
   const handleAddRoom = async (roomData: {
@@ -797,7 +813,7 @@ export default function HomePage() {
           type: roomData.type,
           rentalType: "monthly",
           monthlyRate: roomData.monthlyRate,
-          dailyRate: roomData.dailyRate || 650,
+          dailyRate: roomData.dailyRate || 0,
           status: roomData.status || "vacant",
           currentElectricMeter: 0,
           currentWaterMeter: 0,
@@ -1142,7 +1158,7 @@ export default function HomePage() {
         // รายวัน: ให้เปิดหน้าต่างเช็คเอาท์รายวัน (รูปที่ 2) โดยตรง ไม่ไปหน้าย้ายออกรายเดือน!
         const booking = dailyBookings.find((b) => b.roomNumber === targetRoom.roomNumber && (b.status === "confirmed" || b.status === "checked_in"));
         const bookingId = booking?.id || `b-${targetRoom.roomNumber}`;
-        const keyDeposit = booking?.keyDeposit || 500;
+        const keyDeposit = booking?.keyDeposit || 0;
         setSelectedRoom(null);
         handleDailyCheckOut(bookingId, targetRoom.roomNumber, keyDeposit);
         return;
@@ -1158,7 +1174,7 @@ export default function HomePage() {
           setCheckoutWaterPrev(targetRoom.currentWaterMeter);
           setCheckoutWaterCurr(targetRoom.currentWaterMeter);
           const act = contracts.find((c) => c.roomNumber === targetRoom.roomNumber && c.status === "active");
-          const dep = act?.depositAmount || (targetRoom as any).depositAmount || targetRoom.currentTenant?.depositAmount || (targetRoom.monthlyRate * 2) || 8000;
+          const dep = act?.depositAmount || (targetRoom as any).depositAmount || targetRoom.currentTenant?.depositAmount || (targetRoom.monthlyRate * 2);
           setCheckoutDepositAmount(dep);
           setSelectedRoom(null);
           handleTabChange("checkout");
@@ -1373,6 +1389,14 @@ export default function HomePage() {
 
     let carriedCount = 0;
     const billedRoomNumbers: string[] = [];
+    // บันทึกแนบท้ายสัญญาที่มีผลแล้ว (เซ็นแล้ว) — โหลดไม่ได้ (ยังไม่รัน SQL / ออฟไลน์) ก็ออกบิลต่อได้ตามปกติ
+    let signedAddenda: { contract_number: string; addendum_no: number; effective_date: string; items: { title: string; amount: number; type: string }[] }[] = [];
+    try {
+      const addData = await requestContractAddenda(property.id, "list");
+      signedAddenda = (addData.addenda || []).filter((a: any) => a.status === "signed");
+    } catch {
+      signedAddenda = [];
+    }
 
     // คำนวณเฉพาะห้องที่บันทึกมิเตอร์ใหม่ (ดู splitRoomsByNewMeter) — ห้องอื่นไม่แตะ
     const [monthReadings, existingInvoices] = await Promise.all([
@@ -1447,6 +1471,22 @@ export default function HomePage() {
       if (hasFridge) {
         items.push({ name: "ค่าบริการเช่าตู้เย็น (Refrigerator)", amount: fridgeFee });
         totalAmount += fridgeFee;
+      }
+
+      // บันทึกแนบท้ายสัญญาที่ผู้เช่าเซ็นแล้ว: รายการรายเดือนคิดตั้งแต่เดือนที่มีผล, รายการครั้งเดียวคิดเฉพาะเดือนที่มีผล
+      if (tenantContract) {
+        for (const ad of signedAddenda) {
+          if (ad.contract_number !== tenantContract.contractNumber) continue;
+          const effMonth = String(ad.effective_date || "").slice(0, 7);
+          if (!effMonth || effMonth > currentMonth) continue;
+          for (const it of ad.items || []) {
+            const amt = Math.max(0, Number(it.amount) || 0);
+            if (!it.title || amt <= 0) continue;
+            if (it.type === "one_time" && effMonth !== currentMonth) continue;
+            items.push({ name: `${it.title} (แนบท้ายสัญญาฉบับที่ ${ad.addendum_no})`, amount: amt });
+            totalAmount += amt;
+          }
+        }
       }
 
       // ยกยอดค้างชำระ: บิลรายเดือนของเดือนก่อนๆ (ผู้เช่าคนเดียวกัน) ที่ยังไม่จ่าย / ขอค้างชำระ
@@ -1589,6 +1629,7 @@ export default function HomePage() {
           // ให้บิลใหม่ขึ้นฐานข้อมูลก่อน เพราะเซิร์ฟเวอร์อ่านบิลจาก Supabase
           await DatabaseService.refreshFromServer();
           let lineSent = 0;
+          let lineError = "";
           for (const inv of newBills) {
             const res = await fetch("/api/line/send-invoice", {
               method: "POST",
@@ -1597,8 +1638,16 @@ export default function HomePage() {
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.success && data.hasLinkedLine) lineSent++;
+            if (!res.ok && data.error) {
+              lineError = data.error; // เช่น สาขายังไม่ได้ตั้ง LINE OA — ไม่ต้องลองห้องที่เหลือ
+              break;
+            }
           }
-          showToast(`📱 ส่งบิลใหม่เข้า LINE ${lineSent}/${newBills.length} ห้อง (ห้องที่เหลือยังไม่ผูก LINE หรือส่งไม่สำเร็จ)`, "info");
+          if (lineError) {
+            showToast("ยังไม่ได้ส่งบิลเข้า LINE: " + lineError, "error");
+          } else {
+            showToast(`📱 ส่งบิลใหม่เข้า LINE ${lineSent}/${newBills.length} ห้อง (ห้องที่เหลือยังไม่ผูก LINE หรือส่งไม่สำเร็จ)`, "info");
+          }
           setInvoices(await DatabaseService.getInvoices(property.id));
         } catch (e: any) {
           showToast("ส่งบิลใหม่เข้า LINE ไม่สำเร็จ: " + (e?.message || e), "error");
@@ -1881,6 +1930,7 @@ export default function HomePage() {
       }
 
       // 5. ส่ง Digital Receipt เข้า LINE ผู้เช่าอัตโนมัติ (ถ้าผู้เช่าผูกบัญชี LINE ไว้แล้ว)
+      //    (รวมเงินสด) เป็นใบเสร็จแบบเดียวกับหน้า "ระบบออกใบเสร็จรับเงิน" — ส่งซ้ำได้จากหน้านั้น
       fetch("/api/line/notify-slip", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1888,11 +1938,12 @@ export default function HomePage() {
           invoiceId,
           action: "approve",
           propertyId: property.id,
+          paymentMethod,
         }),
       }).catch((err) => console.warn("[NOTIFY-SLIP] Notify approve failed:", err));
 
       showToast(
-        `✓ รับชำระเงิน${paymentMethod === "cash" ? "สด" : ""} ห้อง ${targetInv.roomNumber} (฿${totalAmount.toLocaleString()}) เรียบร้อยแล้ว`,
+        `✓ รับชำระเงิน${paymentMethod === "cash" ? "สด" : ""} ห้อง ${targetInv.roomNumber} (฿${totalAmount.toLocaleString()}) เรียบร้อยแล้ว — ส่งใบเสร็จเข้า LINE ผู้เช่าให้อัตโนมัติ`,
         "success"
       );
     } catch (err: any) {
@@ -2007,7 +2058,7 @@ export default function HomePage() {
     }
     const diffTime = checkOut.getTime() - checkIn.getTime();
     const totalNights = Math.max(1, Math.round(diffTime / (1000 * 60 * 60 * 24)));
-    const nightlyRateVal = Number(newBookingForm.nightlyRate) || 650;
+    const nightlyRateVal = Number(newBookingForm.nightlyRate) || 0;
     const keyDepositVal = Number(newBookingForm.depositAmount) || 0;
     const roomDepositVal = Number(newBookingForm.roomDeposit) || 0;
     const totalAmount = totalNights * nightlyRateVal;
@@ -2153,9 +2204,9 @@ export default function HomePage() {
       checkOutDate: new Date().toISOString().slice(0, 10),
       checkOutTime: "12:00",
       nights: 1,
-      dailyRate: targetRoom?.dailyRate || 650,
-      totalRoomPrice: targetRoom?.dailyRate || 650,
-      keyDeposit: keyDeposit || 500,
+      dailyRate: targetRoom?.dailyRate || 0,
+      totalRoomPrice: targetRoom?.dailyRate || 0,
+      keyDeposit: keyDeposit || 0,
       roomDeposit: 500,
       electricCheckIn: targetRoom?.currentElectricMeter ?? 0,
       waterCheckIn: targetRoom?.currentWaterMeter ?? 0,
@@ -2198,7 +2249,7 @@ export default function HomePage() {
     const dateStr = now.toISOString().slice(0, 10);
     const invoiceNumber = `INV-D-${dateStr.replace(/-/g, "")}-${booking.roomNumber}`;
     const utilityAmount = 0; // Daily stays include water and electricity.
-    const totalAmount = (booking.totalRoomPrice || (booking.dailyRate * (booking.nights || 1)) || 650) + (extraCharges || 0) + utilityAmount;
+    const totalAmount = (booking.totalRoomPrice || (booking.dailyRate * (booking.nights || 1)) || 0) + (extraCharges || 0) + utilityAmount;
 
     const targetRoom = rooms.find((r) => r.roomNumber === booking.roomNumber);
     const elecUnits = passedElecUnits !== undefined ? passedElecUnits : Math.max(0, (electricCurr ?? 0) - (electricPrev ?? 0));
@@ -2207,7 +2258,7 @@ export default function HomePage() {
     const items: InvoiceItem[] = [
       {
         name: `ค่าห้องพักรายวัน (${booking.nights || 1} คืน: ${booking.checkInDate} ถึง ${booking.checkOutDate})`,
-        amount: booking.totalRoomPrice || (booking.dailyRate * (booking.nights || 1)) || 650,
+        amount: booking.totalRoomPrice || (booking.dailyRate * (booking.nights || 1)) || 0,
       },
     ];
 
@@ -2368,10 +2419,25 @@ export default function HomePage() {
     showToast(`บันทึกการแจ้งซ่อมห้อง ${item.roomNumber} เรียบร้อยแล้ว`, "success");
   };
 
+  // ใบรับแจ้งซ่อม / ใบงานช่าง: บันทึกช่าง นัดซ่อม รายละเอียด
+  const handleUpdateRepair = async (id: string, patch: Partial<Omit<RepairItem, "id">>) => {
+    try {
+      const updated = await DatabaseService.updateRepair(id, patch);
+      if (updated) setRepairs((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      showToast("บันทึกใบงานซ่อมเรียบร้อยแล้ว", "success");
+    } catch (err: any) {
+      showToast("บันทึกใบงานซ่อมลงฐานข้อมูลไม่สำเร็จ: " + (err?.message || err), "error");
+    }
+  };
+
   const handleUpdateRepairStatus = async (id: string, status: RepairItem["status"]) => {
-    await DatabaseService.updateRepairStatus(id, status);
-    setRepairs((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
-    showToast("อัปเดตสถานะการซ่อมเรียบร้อยแล้ว", "success");
+    try {
+      await DatabaseService.updateRepairStatus(id, status);
+      setRepairs((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+      showToast("อัปเดตสถานะการซ่อมเรียบร้อยแล้ว", "success");
+    } catch (err: any) {
+      showToast("อัปเดตสถานะไม่สำเร็จ (ยังไม่ถึงฐานข้อมูล): " + (err?.message || err), "error");
+    }
   };
 
   // Handler: Branch Settings
@@ -2518,11 +2584,11 @@ export default function HomePage() {
             : r
         )
       );
-      await DatabaseService.assignTenantToRoom(finalTenant.id, tenantData.roomId, leaseEndDate);
+      await DatabaseService.assignTenantToRoom(finalTenant.id, tenantData.roomId, leaseEndDate, tenantData.startDate || undefined);
 
       // Create contract record
       const actualDeposit = tenantData.hasDeposit !== false
-        ? (tenantData.depositAmount !== undefined ? tenantData.depositAmount : (targetRoom?.monthlyRate || 4000) * 2)
+        ? (tenantData.depositAmount !== undefined ? tenantData.depositAmount : (targetRoom?.monthlyRate || 0) * 2)
         : 0;
 
       const newContract: ContractItem = {
@@ -2535,9 +2601,9 @@ export default function HomePage() {
         tenantPhone: finalTenant.phone,
         startDate: tenantData.startDate || new Date().toISOString().split("T")[0],
         endDate: leaseEndDate,
-        monthlyRent: targetRoom?.monthlyRate || 4000,
+        monthlyRent: targetRoom?.monthlyRate || 0,
         depositAmount: actualDeposit,
-        advanceRent: targetRoom?.monthlyRate || 4000,
+        advanceRent: targetRoom?.monthlyRate || 0,
         hasTv: tenantData.hasTv,
         tvRentalFee: tenantData.hasTv ? tenantData.tvRentalFee : 0,
         hasFridge: tenantData.hasFridge,
@@ -2566,6 +2632,48 @@ export default function HomePage() {
       };
       setContracts((prev) => [newContract, ...prev]);
       await DatabaseService.addContract(newContract);
+
+      // 3. เงินก้อนแรก ณ วันทำสัญญา → ออกบิลแรกเข้าสถานะ "ชำระแล้ว" ให้นับเป็นรายรับบนแดชบอร์ดทันที
+      const moveInItems: InvoiceItem[] = [
+        { name: "ค่าเช่าห้องพักล่วงหน้า (เดือนแรก)", amount: targetRoom?.monthlyRate || 0 },
+        { name: "เงินประกันมัดจำความเสียหาย", amount: actualDeposit },
+        { name: "ค่าบริการเช่าทีวีเดือนแรก", amount: tenantData.hasTv ? tenantData.tvRentalFee || 0 : 0 },
+        { name: "ค่าบริการเช่าตู้เย็นเดือนแรก", amount: tenantData.hasFridge ? tenantData.fridgeRentalFee || 0 : 0 },
+        ...(tenantData.additionalFees || []).map((f) => ({
+          name: `${f.name || "ค่าบริการเพิ่มเติม"} เดือนแรก`,
+          amount: Number(f.amount) || 0,
+        })),
+        {
+          name: "ค่าอุปกรณ์ & ครุภัณฑ์แรกเข้า",
+          amount: (tenantData.electricalEquipmentFee || 0) + (tenantData.furnitureFee || 0),
+        },
+      ].filter((it) => it.amount > 0);
+      const moveInTotal = moveInItems.reduce((sum, it) => sum + it.amount, 0);
+
+      if (moveInTotal > 0) {
+        const now = new Date();
+        const today = now.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+        const moveInInvoice: Invoice = {
+          id: `inv-movein-${Date.now()}-${targetRoom?.roomNumber || ""}`,
+          propertyId: property.id,
+          invoiceNumber: `INV-M-${today.replace(/-/g, "")}-${targetRoom?.roomNumber || ""}`,
+          roomNumber: targetRoom?.roomNumber || "",
+          tenantId: finalTenant.id,
+          tenantName: finalTenant.fullName,
+          tenantPhone: finalTenant.phone,
+          billingDate: today,
+          dueDate: today,
+          status: "paid",
+          paidAmount: moveInTotal,
+          remainingAmount: 0,
+          paidAt: now.toISOString(),
+          invoiceType: "move_in",
+          items: moveInItems,
+          totalAmount: moveInTotal,
+        };
+        await DatabaseService.createDirectInvoice(moveInInvoice);
+        setInvoices((prev) => [moveInInvoice, ...prev]);
+      }
     }
 
     setTenants((prev) => [finalTenant, ...prev]);
@@ -2605,7 +2713,7 @@ export default function HomePage() {
     );
 
     const totalDeductions = elecCost + waterCost + cleaningFee + damageFee + unpaidBillsAmount;
-    const deposit = data ? data.depositAmount : (checkoutDepositAmount !== "" ? Number(checkoutDepositAmount) : (targetRoom.monthlyRate * 2 || 8000));
+    const deposit = data ? data.depositAmount : (checkoutDepositAmount !== "" ? Number(checkoutDepositAmount) : (targetRoom.monthlyRate * 2));
     const netRefund = deposit - totalDeductions;
 
     setConfirmDialog({
@@ -2702,6 +2810,24 @@ export default function HomePage() {
 
           // บันทึกเลขมิเตอร์ล่าสุด ณ วันย้ายออก
           await DatabaseService.saveMeterReading(targetRoom.id, elecCurr, waterCurr, elecPrev, waterPrev);
+
+          // คืนเงินมัดจำ/เงินประกันให้ผู้เช่า → บันทึกเป็นรายจ่ายหมวด "คืนเงินมัดจำ" ในบัญชีอัตโนมัติ
+          if (netRefund > 0) {
+            try {
+              const refund = await DatabaseService.addExpense({
+                propertyId: property.id,
+                category: "deposit_refund",
+                title: `คืนเงินมัดจำ/เงินประกัน ห้อง ${targetRoom.roomNumber}`,
+                amount: netRefund,
+                date: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }),
+                paidTo: targetRoom.currentTenant?.fullName || "ผู้เช่าย้ายออก",
+                notes: `เงินประกัน ${deposit} - หักค่าใช้จ่าย ${totalDeductions}`,
+              });
+              setExpenses((prev) => [refund, ...prev]);
+            } catch (e) {
+              console.warn("[CHECKOUT] record deposit refund failed:", e);
+            }
+          }
 
           const freshInvs = await DatabaseService.getInvoices(property.id);
           setInvoices(freshInvs);
@@ -3114,6 +3240,7 @@ export default function HomePage() {
           onDeleteBranch={handleDeleteBranch}
           onLogout={handleLogoutPrompt}
           onClose={handleCloseBranchSelector}
+          onBranchesChanged={async () => setBranches(await DatabaseService.getAllProperties())}
         />
         {/* Global Bento Confirmation Modal (Rendered here so it shows on branch screen!) */}
         <ConfirmModal
@@ -3335,7 +3462,7 @@ export default function HomePage() {
                   vehiclePlate: "",
                   checkInDate: new Date().toISOString().slice(0, 10),
                   checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-                  nightlyRate: firstVacant?.dailyRate || 650,
+                  nightlyRate: firstVacant?.dailyRate || 0,
                   depositAmount: 500,
                   roomDeposit: 500,
                 });
@@ -3404,6 +3531,25 @@ export default function HomePage() {
             <ReceiptsListView
               invoices={invoices}
               onOpenReceipt={(inv) => setReceiptInvoice(inv)}
+              onSendReceiptLine={async (inv) => {
+                try {
+                  const res = await fetch("/api/line/notify-slip", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ invoiceId: inv.id, action: "receipt", propertyId: property.id, paymentMethod: inv.paymentMethod }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (data.notified) {
+                    showToast(`ส่งใบเสร็จห้อง ${inv.roomNumber} เข้า LINE ผู้เช่าแล้ว`, "success");
+                    return true;
+                  }
+                  showToast(data.message || data.error || "ส่งใบเสร็จเข้า LINE ไม่สำเร็จ", "warning");
+                  return false;
+                } catch {
+                  showToast("ส่งใบเสร็จเข้า LINE ไม่สำเร็จ (เชื่อมต่อเซิร์ฟเวอร์ไม่ได้)", "error");
+                  return false;
+                }
+              }}
             />
           )}
 
@@ -3517,6 +3663,8 @@ export default function HomePage() {
               rooms={rooms}
               onAddRepair={handleAddRepair}
               onUpdateStatus={handleUpdateRepairStatus}
+              onUpdateRepair={handleUpdateRepair}
+              branchName={property.name}
             />
           )}
 
@@ -3620,7 +3768,7 @@ export default function HomePage() {
             vehiclePlate: "",
             checkInDate: new Date().toISOString().slice(0, 10),
             checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-            nightlyRate: sel?.dailyRate || 650,
+            nightlyRate: sel?.dailyRate || 0,
             depositAmount: 500,
             roomDeposit: 500,
           });
@@ -3638,7 +3786,7 @@ export default function HomePage() {
             if (isDailyRoom) {
               const b = dailyBookings.find((item) => item.roomNumber === r.roomNumber && (item.status === "confirmed" || item.status === "checked_in"));
               setSelectedRoom(null);
-              handleDailyCheckOut(b?.id || `b-${r.roomNumber}`, r.roomNumber, b?.keyDeposit || 500);
+              handleDailyCheckOut(b?.id || `b-${r.roomNumber}`, r.roomNumber, b?.keyDeposit || 0);
               return;
             }
 
@@ -3648,7 +3796,7 @@ export default function HomePage() {
             setCheckoutWaterPrev(r.currentWaterMeter);
             setCheckoutWaterCurr(r.currentWaterMeter);
             const act = contracts.find((c) => c.roomNumber === r.roomNumber && c.status === "active");
-            const dep = act?.depositAmount || (r as any).depositAmount || r.currentTenant?.depositAmount || (r.monthlyRate * 2) || 8000;
+            const dep = act?.depositAmount || (r as any).depositAmount || r.currentTenant?.depositAmount || (r.monthlyRate * 2);
             setCheckoutDepositAmount(dep);
           }
           setSelectedRoom(null);
@@ -3838,7 +3986,7 @@ export default function HomePage() {
                             setNewBookingForm({
                               ...newBookingForm,
                               roomNumber: e.target.value,
-                              nightlyRate: selRoom?.dailyRate || 650,
+                              nightlyRate: selRoom?.dailyRate || 0,
                             });
                           }}
                           className="w-full p-2.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)] font-medium"
@@ -3846,7 +3994,7 @@ export default function HomePage() {
                           <option value="">-- กรุณาเลือกห้องพักว่าง --</option>
                           {availableRooms.map((r) => (
                             <option key={r.id} value={r.roomNumber}>
-                              ห้อง {r.roomNumber} ({r.type}) • รายวัน {formatCurrency(r.dailyRate || 650)}/คืน — [ห้องว่าง ✨]
+                              ห้อง {r.roomNumber} ({r.type}) • รายวัน {formatCurrency(r.dailyRate || 0)}/คืน — [ห้องว่าง ✨]
                             </option>
                           ))}
                         </select>

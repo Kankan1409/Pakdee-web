@@ -69,6 +69,9 @@ export interface Tenant {
   address?: string;
   invoiceLang?: "TH" | "EN";
   notes?: string;
+  /** วันที่ย้ายเข้า / ย้ายออก (YYYY-MM-DD) เก็บที่ตัวผู้เช่า — tenants.move_in_date / move_out_date */
+  moveInDate?: string;
+  moveOutDate?: string;
   idCardImageUrl?: string;
   depositAmount?: number;
   hasTv?: boolean;
@@ -242,6 +245,13 @@ export interface RepairItem {
   reportedAt: string;
   completedAt?: string;
   photos?: string[];
+  /** ผู้แจ้ง (ผู้เช่าห้องนั้น) */
+  tenantName?: string;
+  tenantPhone?: string;
+  /** ใบงานช่าง: เบอร์ช่าง / วันนัดเข้าซ่อม / รายละเอียดสำหรับช่าง (docs/supabase_repair_work_order.sql) */
+  technicianPhone?: string;
+  appointmentAt?: string;
+  workNotes?: string;
 }
 
 // Contract Clause (ข้อสัญญา)
@@ -311,7 +321,7 @@ export interface ContractItem {
 export interface ExpenseItem {
   id: string;
   propertyId?: string;
-  category: "water" | "electric" | "repairs" | "internet" | "salary" | "supplies" | "other";
+  category: "water" | "electric" | "repairs" | "internet" | "salary" | "supplies" | "deposit_refund" | "other";
   title: string;
   amount: number;
   date: string;
