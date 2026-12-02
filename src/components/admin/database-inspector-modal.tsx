@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { supabase } from "@/lib/supabase";
+import { ACTIVE_SUPABASE_URL, supabase } from "@/lib/supabase";
 import {
   X,
   Database,
@@ -184,7 +184,7 @@ export function DatabaseInspectorModal({ isOpen, onClose }: DatabaseInspectorMod
               </div>
               <p className="text-xs text-[var(--muted)]">
                 {dataSource === "supabase"
-                  ? "Project URL: https://qygelgekosmklwrgnaxq.supabase.co"
+                  ? `Project URL: ${ACTIVE_SUPABASE_URL}`
                   : "ฐานข้อมูลเฉพาะพอร์ต 3000 แยกขาดจาก UserTest (3001) เด็ดขาด 100% พร้อมสคริปต์ขึ้น Supabase"}
               </p>
             </div>
@@ -192,7 +192,7 @@ export function DatabaseInspectorModal({ isOpen, onClose }: DatabaseInspectorMod
 
           <div className="flex items-center gap-2">
             <a
-              href="https://supabase.com/dashboard/project/qygelgekosmklwrgnaxq/editor"
+              href={`https://supabase.com/dashboard/project/${ACTIVE_SUPABASE_URL.replace(/^https:\/\/([a-z0-9]+)\..*$/, "$1")}/editor`}
               target="_blank"
               rel="noopener noreferrer"
               className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--subtle)] hover:bg-black/5 dark:hover:bg-white/5 border border-[var(--border)] text-xs font-semibold text-[var(--foreground)] transition cursor-pointer"

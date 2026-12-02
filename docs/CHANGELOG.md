@@ -64,6 +64,26 @@
 
 ## 2026-12-02
 
+### 🟡 แก้: หน้า login กระพริบ/รีเฟรชเองวนไม่หยุด (หลังอัปเกรด Next.js 16.4.6)
+- ตรวจพบ: ตัวรันเว็บ "Compiled" ~7 ครั้ง/วินาที — ทุกครั้งที่หน้าโหลด Next DevTools MCP เขียน log ของเบราว์เซอร์ลง `.next/dev/logs/next-development.log` → คอมไพล์ใหม่ → หน้าเว็บรีเฟรช → เขียน log อีก (วนไม่จบ)
+- แก้: `next.config.ts` → `experimental.mcpServer: false` · ตรวจแล้ว: ไม่มีการคอมไพล์วน และหน้า login แสดงฟอร์มปกติ
+- ไฟล์: `next.config.ts`
+
+### 🟡 ทั้งเว็บเปลี่ยนไปใช้ฐานทดลอง (ฐานหลักปิดไว้) — ตามที่ผู้ใช้เลือก
+- `.env`: ฐานทดลองเป็น `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` (publishable) / `SUPABASE_SERVICE_ROLE_KEY` (secret) · ฐานหลัก 3 บรรทัดปิดด้วย # (เปิดกลับได้ตามหมายเหตุในไฟล์)
+- `src/lib/supabase.ts`: เลิกค่าสำรองที่ฝังในโค้ด (เดิม .env ไม่มีค่า → แอบต่อฐานหลัก) · ไม่มีค่า → แจ้ง error ชัดเจน · ใส่ secret key ในตัวแปร NEXT_PUBLIC → แจ้ง error · ตัด `/rest/v1/` ท้าย URL ให้เอง
+- หน้า "ดูข้อมูล Database": แสดง/ลิงก์ project ตามฐานที่ใช้จริง (เดิมฝังชื่อฐานหลัก)
+- ⚠️ ต้องล้างข้อมูลเว็บในเบราว์เซอร์ก่อนใช้ (localStorage ยังเก็บข้อมูลฐานหลัก — ถ้าไม่ล้าง เว็บอาจเอาข้อมูลเก่าไปบันทึกลงฐานทดลอง) แล้วสมัครบัญชีใหม่ (บัญชีเดิมอยู่ในฐานหลัก)
+- ไฟล์: `.env`, `src/lib/supabase.ts`, `src/components/admin/database-inspector-modal.tsx`
+
+### 🟡 ทดลองแยกฐานข้อมูลต่อลูกค้า — ขั้นที่ 1: ไฟล์สร้างฐานใหม่ให้ครบ
+- ผู้ใช้เลือก "ทดลองก่อน": สร้าง Supabase project ใหม่ 1 ตัว (ฐานว่าง ไม่มีข้อมูลลูกค้าเดิม) ให้บัญชีทดสอบ 1 บัญชีใช้ ฐานหลักไม่โดนแตะ
+- ไฟล์ backup ใน `D:\Bk-data` เป็น pg_dump แบบ custom (ต้องใช้ pg_restore ซึ่งเครื่องนี้ไม่มี) และมีข้อมูลลูกค้าทุกคน → ไม่ใช้เป็นฐานลูกค้าใหม่
+- `docs/setup_new_database.sql`: เทียบโครงสร้างกับฐานหลักจริง (OpenAPI ของ PostgREST) แล้วเติมส่วนที่ขาด: tenants `Line_Acc`/`move_in_date`/`move_out_date`, rooms `rental_type`/`last_bill_paid`/`notes`, expenses `paid_to`/`receipt_url`, repairs รูป+ใบงานช่าง, ตาราง `contract_addenda`, `contract_sign_requests.addendum_id`, bucket `repair-photos` → ตอนนี้ครบ 17 ตารางตรงกับฐานหลัก
+- ✅ ผู้ใช้สร้าง project ทดลองแล้ว + รัน `docs/setup_new_database.sql` แล้ว — ตรวจ: 17 ตาราง, bucket `repair-photos` มี, publishable key อ่านตารางแอปได้, `payment_slips` อ่านด้วย publishable key ไม่ได้ข้อมูล (ถูกต้อง)
+- `.env` แก้ให้: เดิมฐานหลักถูกปิด (#) และแอปชี้ไปฐานใหม่ที่ว่าง + มี secret key อยู่ในตัวแปร `NEXT_PUBLIC_` (หลุดไปเบราว์เซอร์ได้) + URL มี `/rest/v1/` → คืนฐานหลักเป็นตัวที่ใช้ และย้ายฐานใหม่ไป `TEST_SUPABASE_URL` / `TEST_SUPABASE_ANON_KEY` / `TEST_SUPABASE_SERVICE_ROLE_KEY` (สำรองไฟล์เดิมไว้ใน scratchpad)
+- ⏳ ขั้นต่อไป: ให้บัญชีทดสอบ 1 บัญชีใช้ฐานทดลอง (`docs/PLAN_DATABASE_PER_ACCOUNT.md` ข้อ 4.2–4.4) · บรรทัด `NEXT_PUBLIC_EXTRA_DATABASES` / `SUPABASE_EXTRA_SERVICE_KEYS` ใน `.env` เป็นของเก่าที่โค้ดไม่ใช้แล้ว ลบได้
+
 ### 🟡 รวมบลาน `pakdee` เข้า `main` (ยึด pakdee เป็นหลัก)
 - `git merge pakdee -X theirs` บน main → commit `90406dd` (ในเครื่อง) · ไม่มีไฟล์ชนกัน
 - main = pakdee ทั้งหมด + ของ main ที่ pakdee ไม่มี (commit 03f9847: `next.config.ts` allowedDevOrigins 192.168.7.x/trycloudflare และ `scripts/dev-with-bot.mjs`)

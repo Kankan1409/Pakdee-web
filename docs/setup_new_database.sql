@@ -3,7 +3,7 @@
 -- ============================================================================
 -- วิธีใช้: Supabase Dashboard → project ใหม่ → SQL Editor → วางทั้งไฟล์ → Run
 --
--- - สร้างทุกตารางตามโครงสร้างที่โค้ดปัจจุบันใช้ (2026-11-19) ในครั้งเดียว
+-- - สร้างทุกตารางตามโครงสร้างที่โค้ดปัจจุบันใช้ (อัปเดต 2026-12-02 ให้ตรงกับฐานหลัก) ในครั้งเดียว
 --   = ผลเดียวกับการรัน docs/supabase_*.sql ทุกไฟล์ตามลำดับ แต่ไม่มีขั้นแปลงข้อมูลเก่า
 -- - รหัสแบบสั้น (P0001, R0001, T0001, ...) เหมือนฐานเดิม
 -- - ไม่มีข้อมูลตัวอย่าง ตารางว่างทั้งหมด
@@ -388,6 +388,61 @@ ALTER TABLE public.contract_sign_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.line_reminder_logs ENABLE ROW LEVEL SECURITY;
 
 -- ----------------------------------------------------------------------------
+-- ส่วนเพิ่ม 2026-12-02: ให้ตรงกับฐานหลักปัจจุบัน + ฟีเจอร์ใหม่
+-- (เทียบโครงสร้างกับฐานหลักแล้ว — คอลัมน์ที่ฐานหลักมีแต่ไฟล์นี้ยังไม่มี)
+-- ----------------------------------------------------------------------------
+-- ผู้เช่า: ชื่อ LINE ที่แสดง + วันย้ายเข้า/ออก (docs/supabase_tenant_move_dates.sql)
+ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS "Line_Acc" TEXT;
+ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS move_in_date DATE;
+ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS move_out_date DATE;
+
+-- ห้อง
+ALTER TABLE public.rooms ADD COLUMN IF NOT EXISTS rental_type TEXT;
+ALTER TABLE public.rooms ADD COLUMN IF NOT EXISTS last_bill_paid BOOLEAN;
+ALTER TABLE public.rooms ADD COLUMN IF NOT EXISTS notes TEXT;
+
+-- รายจ่าย
+ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS paid_to VARCHAR(255);
+ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS receipt_url TEXT;
+
+-- แจ้งซ่อม: รูป + ใบงานช่าง (docs/supabase_repair_photos.sql, docs/supabase_repair_work_order.sql)
+ALTER TABLE public.repairs ADD COLUMN IF NOT EXISTS photos JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.repairs ADD COLUMN IF NOT EXISTS priority VARCHAR(20) NOT NULL DEFAULT 'normal';
+ALTER TABLE public.repairs ADD COLUMN IF NOT EXISTS tenant_phone VARCHAR(30) NOT NULL DEFAULT '';
+ALTER TABLE public.repairs ADD COLUMN IF NOT EXISTS technician_phone VARCHAR(30) NOT NULL DEFAULT '';
+ALTER TABLE public.repairs ADD COLUMN IF NOT EXISTS appointment_at VARCHAR(30) NOT NULL DEFAULT '';
+ALTER TABLE public.repairs ADD COLUMN IF NOT EXISTS work_notes TEXT NOT NULL DEFAULT '';
+
+-- บันทึกแนบท้ายสัญญา (docs/supabase_contract_addenda.sql) — ใช้ผ่านเซิร์ฟเวอร์เท่านั้น
+CREATE TABLE IF NOT EXISTS public.contract_addenda (
+  id TEXT PRIMARY KEY,
+  property_id TEXT NOT NULL,
+  contract_id TEXT,
+  contract_number TEXT NOT NULL,
+  addendum_no INTEGER NOT NULL,
+  room_number TEXT,
+  tenant_name TEXT,
+  effective_date DATE NOT NULL,
+  items JSONB NOT NULL DEFAULT '[]',
+  note TEXT,
+  html TEXT,
+  content_hash TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  landlord_signature_url TEXT,
+  tenant_signature_url TEXT,
+  signed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_contract_addenda_contract ON public.contract_addenda (property_id, contract_number);
+ALTER TABLE public.contract_addenda ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.contract_sign_requests ADD COLUMN IF NOT EXISTS addendum_id TEXT;
+
+-- ที่เก็บรูปแจ้งซ่อม (Supabase Storage)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('repair-photos', 'repair-photos', true, 5242880, ARRAY['image/jpeg'])
+ON CONFLICT (id) DO NOTHING;
+
+-- ----------------------------------------------------------------------------
 -- Realtime: เครื่องอื่นรีเฟรชเองเมื่อข้อมูลเปลี่ยน
 -- ----------------------------------------------------------------------------
 DO $$
@@ -408,7 +463,7 @@ END $$;
 NOTIFY pgrst, 'reload schema';
 
 -- ----------------------------------------------------------------------------
--- ตรวจผล: ควรได้ 16 ตาราง
+-- ตรวจผล: ควรได้ 17 ตาราง
 -- ----------------------------------------------------------------------------
 SELECT table_name
 FROM information_schema.tables

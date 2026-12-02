@@ -2,7 +2,11 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  /* config options here */
+  // ปิด Next DevTools MCP: บน Windows (Next 16.4.6) ตัวนี้เขียน log ของเบราว์เซอร์ลง .next/dev/logs ทุกครั้งที่โหลดหน้า
+  // → ตัวรันเว็บคอมไพล์ใหม่ → หน้าเว็บรีเฟรชเองวนไม่หยุด (หน้า login กระพริบ)
+  experimental: {
+    mcpServer: false,
+  },
   allowedDevOrigins: [
     "192.168.7.126",
     "192.168.7.126:3000",
