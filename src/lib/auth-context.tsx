@@ -310,15 +310,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       const nextNum = Math.max(0, ...existingNums) + 1;
 
-      // แบ่งฐานข้อมูลให้บัญชีใหม่อัตโนมัติ: ฐานที่มีบัญชีน้อยที่สุด (เท่ากัน = ฐานตามลำดับใน .env, main ก่อน)
-      // สมัครคนที่ 1 → main, คนที่ 2 → db2, คนที่ 3 → main ... (มีฐานเดียว = main เสมอ)
+      // ลูกค้าใหม่ 1 คน = ฐานข้อมูลของตัวเอง 1 ฐาน: ได้ฐานแรก (ตามลำดับใน .env, main ก่อน) ที่ยังไม่มีบัญชีใช้
+      // ไม่มีฐานว่างเหลือ → สมัครไม่ได้ (ผู้ดูแลต้องสร้างฐานใหม่ + เพิ่มใน .env ก่อน)
+      // ตั้งค่าไว้ฐานเดียว (ไม่มี NEXT_PUBLIC_EXTRA_DATABASES) = ทุกบัญชีใช้ main เหมือนเดิม
       const dbKeys = listDatabases().map((d) => d.key);
-      const usage = new Map<string, number>(dbKeys.map((k) => [k, 0]));
-      for (const u of sbUsers || []) {
-        const k = String((u as any).data_db || MAIN_DB_KEY);
-        if (usage.has(k)) usage.set(k, (usage.get(k) || 0) + 1);
+      let assignedDb = MAIN_DB_KEY;
+      if (dbKeys.length > 1) {
+        if (sbCheckErr || !Array.isArray(sbUsers)) {
+          return { success: false, error: "ตรวจสอบฐานข้อมูลว่างไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
+        }
+        const usedDbs = new Set(sbUsers.map((u: any) => String(u.data_db || MAIN_DB_KEY)));
+        const freeDb = dbKeys.find((k) => !usedDbs.has(k));
+        if (!freeDb) {
+          return {
+            success: false,
+            error: "ขณะนี้ยังไม่มีพื้นที่ฐานข้อมูลว่างสำหรับบัญชีใหม่ กรุณาติดต่อผู้ดูแลระบบ PAKDEE เพื่อเปิดใช้งานบัญชี",
+          };
+        }
+        assignedDb = freeDb;
       }
-      const assignedDb = dbKeys.reduce((best, k) => ((usage.get(k) || 0) < (usage.get(best) || 0) ? k : best), dbKeys[0]);
       const newUserId = `U${String(nextNum).padStart(4, "0")}`;
       const newUser: AuthUser = {
         id: newUserId,
