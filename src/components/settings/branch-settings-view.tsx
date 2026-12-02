@@ -853,79 +853,35 @@ export function BranchSettingsView({
             <h3 className="text-sm font-bold text-[var(--foreground)] border-b border-[var(--border)] pb-2">
               การเชื่อมต่อ LINE Official Account
             </h3>
-            <p className="text-xs text-[var(--muted)] leading-relaxed">
-              นำข้อมูลจาก LINE Developers Console (Messaging API) มากรอก เพื่อให้ระบบสามารถส่งบิลแจ้งหนี้ และรับแจ้งซ่อมจากผู้เช่าได้อัตโนมัติ
-            </p>
-
-            <div>
-              <label className="block text-xs font-medium text-[var(--muted)] mb-1">Webhook URL (นำไปใส่ที่ LINE Console)</label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={formData.lineWebhookUrl || ""}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-mono text-emerald-600 dark:text-emerald-400 select-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => globalPopup.info("คัดลอกสำเร็จ", "คัดลอก Webhook URL เรียบร้อยแล้ว")}
-                  className="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold shrink-0"
-                >
-                  คัดลอก
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[var(--muted)] mb-1">Channel Access Token (Long-lived)</label>
-              <textarea
-                rows={3}
-                value={formData.lineChannelAccessToken || ""}
-                onChange={(e) => handleChange("lineChannelAccessToken", e.target.value)}
-                placeholder="ey..."
-                className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[var(--muted)] mb-1">Channel Secret</label>
-              <input
-                type="password"
-                value={formData.lineChannelSecret || ""}
-                onChange={(e) => handleChange("lineChannelSecret", e.target.value)}
-                placeholder="••••••••••••••••••••••••••••••••"
-                className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)]"
-              />
-            </div>
-
-            {/* Slip Verification Provider (Slip2Go) */}
-            <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 space-y-3 mt-4">
+            {/* LINE OA / Slip2Go ตั้งโดยทีมผู้ดูแลระบบ (หน้า /dev) — ลูกค้าเห็นแค่สถานะ ไม่เห็นกุญแจ */}
+            <div
+              className={`p-4 rounded-2xl border space-y-1.5 ${
+                formData.lineChannelAccessToken && formData.lineChannelSecret
+                  ? "bg-emerald-500/10 border-emerald-500/30"
+                  : "bg-amber-500/10 border-amber-500/30"
+              }`}
+            >
               <div className="flex items-center justify-between">
-                <div className="font-bold text-xs text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  <span>ตรวจสลิปผ่าน Slip2Go</span>
+                <div className="font-bold text-xs text-[var(--foreground)] flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>สถานะการเชื่อมต่อ LINE OA</span>
                 </div>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                  formData.slip2goSecretKey ? "bg-emerald-500 text-white" : "bg-amber-500/20 text-amber-600 dark:text-amber-400"
-                }`}>
-                  {formData.slip2goSecretKey ? "กรอกคีย์แล้ว · ยังไม่ใช่ผลทดสอบการเชื่อมต่อ" : "ยังไม่ได้กรอกคีย์ของสาขา"}
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    formData.lineChannelAccessToken && formData.lineChannelSecret
+                      ? "bg-emerald-500 text-white"
+                      : "bg-amber-500/20 text-amber-700 dark:text-amber-400"
+                  }`}
+                >
+                  {formData.lineChannelAccessToken && formData.lineChannelSecret ? "เชื่อมต่อแล้ว" : "ยังไม่ได้เชื่อมต่อ"}
                 </span>
               </div>
-              <p className="text-[11px] text-[var(--muted)]">
-                รับชำระอัตโนมัติเฉพาะเมื่อ <b>Slip2Go</b> ยืนยันว่าผ่านเงื่อนไขยอดเงิน บัญชีผู้รับ และการตรวจซ้ำ หากไม่มีผลยืนยันจะคงบิลไว้รอตรวจสอบ
+              <p className="text-[11px] text-[var(--muted)] leading-relaxed">
+                {formData.lineChannelAccessToken && formData.lineChannelSecret
+                  ? "ระบบส่งบิลแจ้งหนี้ ใบเสร็จ และรับแจ้งซ่อม / สลิปจากผู้เช่าผ่าน LINE OA ของหอได้แล้ว"
+                  : "ยังไม่ได้เชื่อม LINE OA ของหอ — กรุณาติดต่อทีมผู้ดูแลระบบ PAKDEE เพื่อตั้งค่าการเชื่อมต่อให้"}
               </p>
-              <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">
-                  Slip2Go Secret Key (Bearer Token)
-                </label>
-                <input
-                  type="password"
-                  value={formData.slip2goSecretKey || ""}
-                  onChange={(e) => handleChange("slip2goSecretKey", e.target.value)}
-                  placeholder="กรอก Secret Key จาก slip2go.com เช่น s2g_live_..."
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)]"
-                />
-              </div>
+              <p className="text-[10px] text-[var(--muted)]">การตั้งค่า LINE OA และระบบตรวจสลิป ดำเนินการโดยทีมผู้ดูแลระบบ PAKDEE</p>
             </div>
 
             {/* Share LINE OA to Tenants Box */}

@@ -489,8 +489,8 @@ export async function syncBranchSettingsToSupabase(
     bank_account_name: settings.bankAccountName || "",
     promptpay_number: settings.promptpayNumber || "",
     promptpay_name: settings.promptpayName || "",
-    line_channel_access_token: settings.lineChannelAccessToken || "",
-    line_channel_secret: settings.lineChannelSecret || "",
+    // LINE OA token/secret: ตั้งได้จากหน้า dev (/dev → /api/dev/line) เท่านั้น — หน้าเว็บลูกค้าไม่ส่งค่าเหล่านี้
+    // (เดิมส่งทุกครั้งที่บันทึกตั้งค่า → ค่าที่ค้างในเครื่องลูกค้าเขียนทับค่าที่ dev เพิ่งตั้ง)
     signature_url: settings.signatureUrl || "",
     stamp_url: settings.stampUrl || "",
     contract_terms: settings.contractTerms || "",
