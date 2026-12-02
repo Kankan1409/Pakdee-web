@@ -66,7 +66,7 @@
 
 ### 🟡 รวม branch `multi-database` เข้า `main`
 - fast-forward main → `aeccfe2` (ระบบหลายฐาน + สมัครแล้วได้ฐานของตัวเอง + หน้า dev ตั้ง LINE OA + เอกสารวิธีเพิ่มฐาน) · ไม่มีไฟล์ชน · tsc ผ่าน, เทสต์ 49/49
-- ⏳ ยังไม่ได้ push ขึ้น GitHub (รอผู้ใช้ยืนยัน)
+- ✅ push ขึ้น GitHub แล้ว (origin/main = 3fc9f9e)
 
 ### 🟡 หน้า dev (`/dev`): ตั้ง LINE OA ทุกสาขา ทุกฐาน — ย้ายช่องเทคนิคออกจากหน้าลูกค้า
 - ผู้ใช้เลือก "ย้ายช่องเทคนิคไปหน้า dev": ลูกค้าไม่เห็น Webhook URL / Token / Secret / คีย์ Slip2Go อีก
