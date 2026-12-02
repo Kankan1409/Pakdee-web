@@ -64,6 +64,12 @@
 
 ## 2026-12-02
 
+### 🟡 รวมบลาน `pakdee` เข้า `main` (ยึด pakdee เป็นหลัก)
+- `git merge pakdee -X theirs` บน main → commit `90406dd` (ในเครื่อง) · ไม่มีไฟล์ชนกัน
+- main = pakdee ทั้งหมด + ของ main ที่ pakdee ไม่มี (commit 03f9847: `next.config.ts` allowedDevOrigins 192.168.7.x/trycloudflare และ `scripts/dev-with-bot.mjs`)
+- ตรวจแล้ว: tsc ผ่าน, เทสต์ 42/42 ผ่าน
+- ⏳ ยังไม่ได้ push ขึ้น GitHub (รอผู้ใช้ยืนยัน)
+
 ### ⏳ อัปเกรด Next.js 16.4.3 → 16.4.6 (แก้ช่องโหว่ความปลอดภัย)
 - แก้ `package.json`: `next` และ `eslint-config-next` เป็น 16.4.6 แล้ว — รอผู้ใช้รัน `npm install` (ระบบไม่อนุญาตให้ Claude ติดตั้งเอง) · หลังติดตั้ง ข้อความ "Upgrade now / Skip" ตอน `npm run dev` จะหายไป
 
