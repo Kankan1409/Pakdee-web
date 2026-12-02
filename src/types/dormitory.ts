@@ -245,6 +245,13 @@ export interface RepairItem {
   reportedAt: string;
   completedAt?: string;
   photos?: string[];
+  /** ผู้แจ้ง (ผู้เช่าห้องนั้น) */
+  tenantName?: string;
+  tenantPhone?: string;
+  /** ใบงานช่าง: เบอร์ช่าง / วันนัดเข้าซ่อม / รายละเอียดสำหรับช่าง (docs/supabase_repair_work_order.sql) */
+  technicianPhone?: string;
+  appointmentAt?: string;
+  workNotes?: string;
 }
 
 // Contract Clause (ข้อสัญญา)

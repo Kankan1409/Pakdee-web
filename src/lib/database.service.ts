@@ -312,6 +312,36 @@ function cacheRelationalEntries(entries: Record<string, any>): void {
 
 let activeCoreInitPromise: Promise<boolean> | null = null;
 
+/**
+ * บันทึกการแก้ใบแจ้งซ่อม "แถวเดียว" ลงฐานข้อมูลทันที (รอผล) — เดิมรอซิงก์ทั้งตารางแบบหน่วงเวลา
+ * แล้วบางครั้งไม่ถึงฐานข้อมูล: กดรับงาน/ปิดงานแล้วรีเฟรชกลับเป็น "รอดำเนินการ"
+ */
+async function saveRepairPatchToDb(id: string, patch: Partial<RepairItem>): Promise<void> {
+  const row: Record<string, any> = {};
+  if (patch.status !== undefined) row.status = patch.status;
+  if (patch.status === "completed") row.completed_at = new Date().toISOString();
+  if (patch.status && patch.status !== "completed") row.completed_at = null;
+  if (patch.title !== undefined) row.title = patch.title;
+  if (patch.category !== undefined) row.category = patch.category;
+  if (patch.technicianName !== undefined) row.technician_name = patch.technicianName || "";
+  if (patch.cost !== undefined) row.cost = Number(patch.cost || 0);
+  if (patch.tenantName !== undefined) row.tenant_name = patch.tenantName || "";
+  const extra: Record<string, any> = {};
+  if (patch.priority !== undefined) extra.priority = patch.priority;
+  if (patch.technicianPhone !== undefined) extra.technician_phone = patch.technicianPhone || "";
+  if (patch.appointmentAt !== undefined) extra.appointment_at = patch.appointmentAt || "";
+  if (patch.workNotes !== undefined) extra.work_notes = patch.workNotes || "";
+  if (patch.tenantPhone !== undefined) extra.tenant_phone = patch.tenantPhone || "";
+  const dbId = toUuid(id);
+  let { data, error } = await supabase.from("repairs").update({ ...row, ...extra }).eq("id", dbId).select("id");
+  if (error && /column/i.test(error.message) && Object.keys(row).length) {
+    // ยังไม่ได้รัน docs/supabase_repair_work_order.sql → บันทึกเฉพาะคอลัมน์หลัก
+    ({ data, error } = await supabase.from("repairs").update(row).eq("id", dbId).select("id"));
+  }
+  if (error) throw new Error(error.message);
+  if (!data || data.length === 0) throw new Error(`ไม่พบใบแจ้งซ่อม ${id} ในฐานข้อมูล (ลองรีเฟรชหน้า)`);
+}
+
 export const DatabaseService = {
   /**
    * Initialize ONLY core context (properties, branch_settings, tenants, rooms) for fast API routes
@@ -2249,6 +2279,38 @@ export const DatabaseService = {
     return newRepair;
   },
 
+  /** แก้ข้อมูลใบแจ้งซ่อม / ใบงานช่าง (ช่าง, นัดซ่อม, รายละเอียด, ความเร่งด่วน, ค่าใช้จ่าย) */
+  async updateRepair(id: string, patch: Partial<Omit<RepairItem, "id">>): Promise<RepairItem | null> {
+    const all = getLocal<RepairItem[]>(KEYS.REPAIRS, []);
+    let updatedItem: RepairItem | null = null;
+    const updated = all.map((r) => {
+      if (r.id !== id) return r;
+      const next: RepairItem = { ...r, ...patch };
+      if (patch.status === "completed" && !r.completedAt) next.completedAt = new Date().toLocaleString("th-TH");
+      updatedItem = next;
+      return next;
+    });
+    if (!updatedItem) return null;
+    setLocal(KEYS.REPAIRS, updated);
+    await saveRepairPatchToDb(id, patch);
+    return updatedItem;
+  },
+
+  /** แนบรูปเข้าใบแจ้งซ่อม (แจ้งซ่อมผ่าน LINE) */
+  async addRepairPhotos(id: string, photoUrls: string[]): Promise<RepairItem | null> {
+    if (!photoUrls.length) return null;
+    const all = getLocal<RepairItem[]>(KEYS.REPAIRS, []);
+    let updatedItem: RepairItem | null = null;
+    const updated = all.map((r) => {
+      if (r.id !== id) return r;
+      updatedItem = { ...r, photos: [...(r.photos || []), ...photoUrls] };
+      return updatedItem;
+    });
+    if (!updatedItem) return null;
+    setLocal(KEYS.REPAIRS, updated);
+    return updatedItem;
+  },
+
   async updateRepairStatus(id: string, status: RepairItem["status"]): Promise<boolean> {
     const all = getLocal<RepairItem[]>(KEYS.REPAIRS, []);
     const updated = all.map((r) =>
@@ -2261,6 +2323,7 @@ export const DatabaseService = {
         : r
     );
     setLocal(KEYS.REPAIRS, updated);
+    await saveRepairPatchToDb(id, { status });
     return true;
   },
 

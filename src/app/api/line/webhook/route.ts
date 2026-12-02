@@ -14,6 +14,46 @@ import {
   getLineUserProfile,
 } from "@/lib/line/line-client";
 import { verifyLinePayment } from "@/lib/line/verify-payment";
+import { findLinkedTenantsByLineId } from "@/lib/line/tenant-lookup";
+import { Tenant } from "@/types/dormitory";
+
+/** ผู้เช่าที่ผูก LINE นี้ในสาขานี้: ค้นจากฐานข้อมูลโดยตรงก่อน → ไม่เจอค่อยใช้หน่วยความจำ (กันบอทบอกว่ายังไม่ผูกทั้งที่ผูกแล้ว) */
+async function getLinkedTenant(userId: string | undefined, propId: string): Promise<Tenant | null> {
+  if (!userId) return null;
+  // ฐานข้อมูลเป็นหลัก (ผู้เช่าปัจจุบันของห้อง) — หน่วยความจำอาจค้างข้อมูลเก่า/โหลดไม่ทัน
+  const fromMemory = await DatabaseService.getTenantByLineUser(userId, propId);
+  const direct = (await findLinkedTenantsByLineId(userId)).find((t) => t.propertyId === propId);
+  if (!direct) return fromMemory;
+  return {
+    ...(fromMemory || {}),
+    id: direct.id,
+    propertyId: direct.propertyId,
+    fullName: direct.fullName,
+    phone: direct.phone || fromMemory?.phone || "-",
+    idCard: fromMemory?.idCard || "",
+    roomId: direct.roomId,
+    roomNumber: direct.roomNumber,
+    lineUserId: userId,
+  } as Tenant;
+}
+import {
+  clearRepairSession,
+  getRepairSession,
+  guessRepairCategory,
+  REPAIR_CANCEL_WORDS,
+  REPAIR_DONE_WORDS,
+  REPAIR_MAX_PHOTOS,
+  REPAIR_SKIP_WORDS,
+  repairDescribeQuickReply,
+  repairDetailPrompt,
+  repairDetailQuickReply,
+  repairPhotoQuickReply,
+  setRepairSession,
+  storeRepairPhoto,
+  nextRepairId,
+  repairFromSession,
+  saveRepairRow,
+} from "@/lib/line/repair-flow";
 import { formatReceiptNumber } from "@/lib/line/receipt-delivery";
 import {
   attachQuickReplyToLast,
@@ -182,7 +222,11 @@ export async function POST(req: NextRequest) {
       if (chosenCtx) {
         selectedCtx = chosenCtx;
       } else if (firstUserId) {
-        for (const ctx of resolved.contexts) {
+        // ห้องที่ผูก LINE นี้จริงในฐานข้อมูล → เลือกอาคารนั้น
+        const linked = await findLinkedTenantsByLineId(firstUserId);
+        const linkedCtx = resolved.contexts.find((c) => linked.some((l) => l.propertyId === c.propId));
+        if (linkedCtx) selectedCtx = linkedCtx;
+        else for (const ctx of resolved.contexts) {
           const tenantMatch = await DatabaseService.getTenantByLineUser(firstUserId, ctx.propId);
           if (tenantMatch) {
             selectedCtx = ctx;
@@ -251,6 +295,42 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
+      // ---------- แจ้งซ่อมผ่าน LINE (ถามอาการ → ขอรูป → ส่งใบรับเรื่อง) ----------
+      const createRepairFromSession = async (detail: string, symptoms?: string) => {
+        const session = getRepairSession(userId)!;
+        // บันทึกลงฐานข้อมูลก่อน สำเร็จแล้วค่อยเปลี่ยนขั้น (ไม่สำเร็จ = ยังอยู่ขั้นถามอาการ ลองใหม่ได้)
+        const next = {
+          ...session,
+          step: "photo" as const,
+          title: detail.slice(0, 200),
+          symptoms: symptoms ? symptoms.slice(0, 2000) : undefined,
+          repairId: await nextRepairId(),
+          reportedAt: new Date().toISOString(),
+          photos: [...(session.photos || []), ...session.pendingPhotos],
+          pendingPhotos: [],
+        };
+        const repair = repairFromSession({ ...next, at: Date.now() });
+        await saveRepairRow(repair);
+        setRepairSession(userId, next);
+        return repair;
+      };
+      const finishRepair = async () => {
+        const session = getRepairSession(userId);
+        clearRepairSession(userId);
+        if (!session?.repairId) return;
+        const repair = repairFromSession(session);
+        try {
+          await saveRepairRow(repair); // บันทึกซ้ำให้แน่ใจว่ารูปครบ
+        } catch (err: any) {
+          console.error("[LINE-WEBHOOK] repair save on finish failed:", err?.message);
+        }
+        const photoNote = repair.photos?.length ? `📷 แนบรูป ${repair.photos.length} รูป` : "ไม่มีรูปแนบ";
+        await sendReply([
+          buildRepairTicketFlexMessage(repair, branchName),
+          { type: "text", text: `✅ รับเรื่องแจ้งซ่อมเรียบร้อยครับ (${photoNote})\nเจ้าหน้าที่จะติดต่อกลับโดยเร็วที่สุดครับ 🙏` },
+        ]);
+      };
+
       // Event: Message
       if (event.type === "message") {
         const message = event.message;
@@ -260,6 +340,57 @@ export async function POST(req: NextRequest) {
         // -------------------------------------------------------------
         if (message.type === "text") {
           const userText = (message.text || "").trim();
+
+          // 0. กำลังแจ้งซ่อมอยู่ (ถามอาการ / รอรูป)
+          let repairSession = getRepairSession(userId);
+          // กดเมนูอื่น (ขอบิล / ติดต่อ / กฎระเบียบ / แจ้งซ่อมใหม่) ระหว่างแจ้งซ่อม → ออกจากการแจ้งซ่อมแล้วทำคำสั่งนั้น
+          if (repairSession && /^(ขอบิล|เช็คยอด|ดูบิล|ติดต่อ|กฎระเบียบ|กฎ|แจ้งซ่อม)$/.test(userText)) {
+            if (repairSession.repairId && repairSession.step === "photo") await finishRepair();
+            clearRepairSession(userId);
+            repairSession = undefined;
+          }
+          if (repairSession) {
+            if (REPAIR_CANCEL_WORDS.test(userText)) {
+              clearRepairSession(userId);
+              await sendReply([{ type: "text", text: repairSession.repairId ? "ปิดการแจ้งซ่อมแล้วครับ (ใบแจ้งซ่อมที่เปิดไว้ยังอยู่ในระบบ)" : "ยกเลิกการแจ้งซ่อมแล้วครับ" }]);
+              continue;
+            }
+            if (repairSession.step === "describe") {
+              if (/^ส่งรูปก่อน$/.test(userText)) {
+                await sendReply([{ type: "text", text: "ส่งรูปจุดที่เสียมาได้เลยครับ 📷 แล้วพิมพ์บอกอาการตามมานะครับ", quickReply: repairPhotoQuickReply() }]);
+                continue;
+              }
+              setRepairSession(userId, { ...repairSession, step: "detail", title: userText.slice(0, 200) });
+              await sendReply([{ type: "text", text: repairDetailPrompt(userText, repairSession.roomNumber), quickReply: repairDetailQuickReply() }]);
+              continue;
+            }
+            if (repairSession.step === "detail") {
+              const symptoms = REPAIR_SKIP_WORDS.test(userText) ? undefined : userText;
+              let repair;
+              try {
+                repair = await createRepairFromSession(repairSession.title || "แจ้งซ่อม", symptoms);
+              } catch (err: any) {
+                console.error("[LINE-WEBHOOK] create repair failed:", err?.message);
+                await sendReply([{ type: "text", text: "⚠️ ระบบบันทึกการแจ้งซ่อมไม่สำเร็จ กรุณาลองพิมพ์อาการใหม่อีกครั้ง หรือโทรแจ้งสำนักงานครับ", quickReply: repairDetailQuickReply() }]);
+                continue;
+              }
+              await sendReply([
+                {
+                  type: "text",
+                  text: `📝 รับเรื่องแล้วครับ: "${repair.title}" (ห้อง ${repair.roomNumber})${symptoms ? `\nอาการ: ${symptoms}` : ""}\n\nส่งรูปจุดที่เสียให้ช่างดูได้เลยครับ 📷 ถ่ายรูปใหม่ หรือเลือกจากอัลบั้ม (ได้ถึง ${REPAIR_MAX_PHOTOS} รูป)\nถ้าไม่มีรูป กด "เสร็จ" ได้เลยครับ`,
+                  quickReply: repairPhotoQuickReply(),
+                },
+              ]);
+              continue;
+            }
+            // step: photo
+            if (REPAIR_DONE_WORDS.test(userText)) {
+              await finishRepair();
+              continue;
+            }
+            await sendReply([{ type: "text", text: 'ส่งรูปเพิ่มได้เลยครับ หรือกด "เสร็จ" เพื่อส่งเรื่องแจ้งซ่อม', quickReply: repairPhotoQuickReply() }]);
+            continue;
+          }
 
           // 1. ตรวจสอบการผูกห้องพัก (เช่น "A101", "101", "A1", "ห้อง A101", "ผูก A101", "room A101")
           const cleanBindingText = userText.replace(/^ผูก(?:ห้อง|บัญชี)?\s*/i, "").trim();
@@ -399,7 +530,7 @@ export async function POST(req: NextRequest) {
 
           // 2. คำสั่ง: ขอบิล / เช็คยอดค้างชำระ
           if (/ขอบิล|เช็คยอด|ยอดค้าง|บิล|ค่าน้ำค่าไฟ|ชำระเงิน/i.test(userText)) {
-            const tenant = await DatabaseService.getTenantByLineUser(userId, activePropId);
+            const tenant = await getLinkedTenant(userId, activePropId);
             if (!tenant || !tenant.roomNumber) {
               await sendReply([
                 {
@@ -444,31 +575,36 @@ export async function POST(req: NextRequest) {
             continue;
           }
 
-          // 3. คำสั่ง: แจ้งซ่อม (เช่น "แจ้งซ่อม แอร์ไม่เย็น", "แจ้งซ่อม ท่อน้ำรั่ว")
+          // 3. คำสั่ง: แจ้งซ่อม → ถามว่าอะไรเสีย (ถ้าพิมพ์มาด้วย เช่น "แจ้งซ่อม แอร์ไม่เย็น" ข้ามไปถามอาการเลย)
           if (/^(?:แจ้งซ่อม|ซ่อม|แจ้งปัญหา)\s*(.*)/i.test(userText) || /แอร์ไม่เย็น|น้ำรั่ว|ไฟดับ|ท่อตัน/i.test(userText)) {
-            const repairDetail = userText.replace(/^(?:แจ้งซ่อม|ซ่อม|แจ้งปัญหา)\s*/i, "").trim() || "แจ้งซ่อมบำรุงทั่วไป";
-            const tenant = await DatabaseService.getTenantByLineUser(userId, activePropId);
-            const targetRoom = tenant?.roomNumber || "ไม่ระบุห้อง";
-
-            let category: "air" | "plumbing" | "electric" | "furniture" | "other" = "other";
-            if (/แอร์|ความเย็น|น้ำหยด/i.test(repairDetail)) category = "air";
-            else if (/น้ำ|ท่อ|ก๊อก|ชักโครก/i.test(repairDetail)) category = "plumbing";
-            else if (/ไฟ|หลอดไฟ|ปลั๊ก|สวิตช์/i.test(repairDetail)) category = "electric";
-            else if (/เตียง|ตู้|โต๊ะ|เก้าอี้|ประตู|หน้าต่าง/i.test(repairDetail)) category = "furniture";
-
-            const newRepair = await DatabaseService.addRepair({
-              propertyId: activePropId,
-              roomNumber: targetRoom,
-              title: repairDetail,
-              description: `แจ้งผ่าน LINE OA โดย ${tenant?.fullName || "ผู้พักอาศัย"}`,
-              category,
-              priority: "normal",
-              status: "pending",
-              cost: 0,
+            const tenant = await getLinkedTenant(userId, activePropId);
+            if (!tenant?.roomNumber) {
+              await sendReply([{ type: "text", text: "⚠️ บัญชี LINE นี้ยังไม่ได้ผูกกับห้องพักครับ\nกรุณาพิมพ์เลขห้องของคุณก่อน แล้วค่อยแจ้งซ่อมนะครับ" }]);
+              continue;
+            }
+            setRepairSession(userId, {
+              step: "describe",
+              propId: activePropId,
+              roomNumber: tenant.roomNumber,
+              tenantName: tenant.fullName || "ผู้พักอาศัย",
+              tenantPhone: tenant.phone && tenant.phone !== "-" ? tenant.phone : undefined,
+              pendingPhotos: [],
+              photoCount: 0,
             });
-
-            const repairFlex = buildRepairTicketFlexMessage(newRepair, branchName);
-            await sendReply([repairFlex]);
+            const detail = userText.replace(/^(?:แจ้งซ่อม|ซ่อม|แจ้งปัญหา)\s*/i, "").trim();
+            if (detail) {
+              const started = getRepairSession(userId)!;
+              setRepairSession(userId, { ...started, step: "detail", title: detail.slice(0, 200) });
+              await sendReply([{ type: "text", text: repairDetailPrompt(detail, tenant.roomNumber), quickReply: repairDetailQuickReply() }]);
+              continue;
+            }
+            await sendReply([
+              {
+                type: "text",
+                text: `🔧 แจ้งซ่อม ห้อง ${tenant.roomNumber}\n\nอะไรเสียครับ? พิมพ์บอกอาการได้เลย\nเช่น แอร์ไม่เย็น, ก๊อกน้ำรั่ว, หลอดไฟขาด\n(หรือเลือกจากปุ่มด้านล่าง)`,
+                quickReply: repairDescribeQuickReply(),
+              },
+            ]);
             continue;
           }
 
@@ -511,7 +647,48 @@ export async function POST(req: NextRequest) {
         // B. ข้อความประเภทรูปภาพ (Image) — ตรวจสลิปโอนเงินอัตโนมัติ (Anti-Fraud & Anti-Duplicate)
         // -------------------------------------------------------------
         if (message.type === "image") {
-          const tenant = await DatabaseService.getTenantByLineUser(userId, activePropId);
+          // กำลังแจ้งซ่อม → รูปนี้คือรูปจุดที่เสีย (ไม่ใช่สลิป)
+          const repairSession = getRepairSession(userId);
+          if (repairSession) {
+            const total = repairSession.photoCount + 1;
+            if (total > REPAIR_MAX_PHOTOS) {
+              await sendReply([{ type: "text", text: `แนบรูปได้สูงสุด ${REPAIR_MAX_PHOTOS} รูปครับ กด "เสร็จ" เพื่อส่งเรื่องแจ้งซ่อม`, quickReply: repairPhotoQuickReply() }]);
+              continue;
+            }
+            const photoBuffer = await getLineMessageContent(channelAccessToken, message.id);
+            if (!photoBuffer) {
+              await sendReply([{ type: "text", text: "⚠️ ดาวน์โหลดรูปไม่สำเร็จ กรุณาส่งใหม่อีกครั้งครับ", quickReply: repairPhotoQuickReply() }]);
+              continue;
+            }
+            const photoUrl = await storeRepairPhoto(repairSession.propId, repairSession.repairId || "pending", photoBuffer);
+            if (repairSession.step !== "photo" || !repairSession.repairId) {
+              setRepairSession(userId, { ...repairSession, pendingPhotos: [...repairSession.pendingPhotos, photoUrl], photoCount: total });
+              await sendReply([
+                repairSession.step === "detail"
+                  ? { type: "text", text: `📷 ได้รับรูปที่ ${total} แล้วครับ\nพิมพ์เล่าอาการเพิ่มได้เลย หรือกด "ข้าม" ครับ`, quickReply: repairDetailQuickReply() }
+                  : { type: "text", text: `📷 ได้รับรูปที่ ${total} แล้วครับ\nพิมพ์บอกว่าอะไรเสียได้เลยครับ`, quickReply: repairDescribeQuickReply() },
+              ]);
+              continue;
+            }
+            const withPhoto = setRepairSession(userId, {
+              ...repairSession,
+              photoCount: total,
+              photos: [...(repairSession.photos || []), photoUrl],
+            });
+            await saveRepairRow(repairFromSession(withPhoto));
+            await sendReply([
+              {
+                type: "text",
+                text: total >= REPAIR_MAX_PHOTOS
+                  ? `📷 ได้รับรูปที่ ${total} แล้วครับ (ครบ ${REPAIR_MAX_PHOTOS} รูป) กด "เสร็จ" เพื่อส่งเรื่องแจ้งซ่อม`
+                  : `📷 ได้รับรูปที่ ${total} แล้วครับ ส่งเพิ่มได้ หรือกด "เสร็จ" เพื่อส่งเรื่องแจ้งซ่อม`,
+                quickReply: repairPhotoQuickReply(),
+              },
+            ]);
+            continue;
+          }
+
+          const tenant = await getLinkedTenant(userId, activePropId);
           if (!tenant || !tenant.roomNumber) {
             await sendReply([
               {

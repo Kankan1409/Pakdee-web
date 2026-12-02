@@ -2419,10 +2419,25 @@ export default function HomePage() {
     showToast(`บันทึกการแจ้งซ่อมห้อง ${item.roomNumber} เรียบร้อยแล้ว`, "success");
   };
 
+  // ใบรับแจ้งซ่อม / ใบงานช่าง: บันทึกช่าง นัดซ่อม รายละเอียด
+  const handleUpdateRepair = async (id: string, patch: Partial<Omit<RepairItem, "id">>) => {
+    try {
+      const updated = await DatabaseService.updateRepair(id, patch);
+      if (updated) setRepairs((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      showToast("บันทึกใบงานซ่อมเรียบร้อยแล้ว", "success");
+    } catch (err: any) {
+      showToast("บันทึกใบงานซ่อมลงฐานข้อมูลไม่สำเร็จ: " + (err?.message || err), "error");
+    }
+  };
+
   const handleUpdateRepairStatus = async (id: string, status: RepairItem["status"]) => {
-    await DatabaseService.updateRepairStatus(id, status);
-    setRepairs((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
-    showToast("อัปเดตสถานะการซ่อมเรียบร้อยแล้ว", "success");
+    try {
+      await DatabaseService.updateRepairStatus(id, status);
+      setRepairs((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+      showToast("อัปเดตสถานะการซ่อมเรียบร้อยแล้ว", "success");
+    } catch (err: any) {
+      showToast("อัปเดตสถานะไม่สำเร็จ (ยังไม่ถึงฐานข้อมูล): " + (err?.message || err), "error");
+    }
   };
 
   // Handler: Branch Settings
@@ -3648,6 +3663,8 @@ export default function HomePage() {
               rooms={rooms}
               onAddRepair={handleAddRepair}
               onUpdateStatus={handleUpdateRepairStatus}
+              onUpdateRepair={handleUpdateRepair}
+              branchName={property.name}
             />
           )}
 

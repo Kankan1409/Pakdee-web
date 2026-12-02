@@ -905,7 +905,7 @@ export async function syncRepairsToSupabase(repairs: RepairItem[]): Promise<void
     id: toUuid(r.id, `repair-${r.roomNumber}-${r.title}`),
     property_id: toUuid(r.propertyId || "prop-1"),
     room_number: String(r.roomNumber || ""),
-    tenant_name: "",
+    tenant_name: r.tenantName || "",
     category: (r.category || "other").slice(0, 50),
     title: r.title || "แจ้งซ่อม",
     description: r.description || "",
@@ -914,6 +914,14 @@ export async function syncRepairsToSupabase(repairs: RepairItem[]): Promise<void
     cost: Number(r.cost || 0),
     reported_at: toPgTimestamp(r.reportedAt, true)!,
     completed_at: toPgTimestamp(r.completedAt, r.status === "completed"),
+    // รูปแจ้งซ่อม (docs/supabase_repair_photos.sql; stripped by safeUpsert if missing) — ส่งเมื่อมีรูปเท่านั้น
+    ...(r.photos && r.photos.length ? { photos: r.photos } : {}),
+    // ใบงานช่าง (docs/supabase_repair_work_order.sql; stripped by safeUpsert if missing)
+    priority: (r.priority || "normal").slice(0, 20),
+    tenant_phone: r.tenantPhone || "",
+    technician_phone: r.technicianPhone || "",
+    appointment_at: r.appointmentAt || "",
+    work_notes: r.workNotes || "",
   }));
 
   await safeUpsert("repairs", rows, "id");
@@ -1035,7 +1043,8 @@ export async function syncKeyToRelationalTable(
       await syncMeterReadingsToSupabase(value, rooms);
     } else if (normKey === "repairs" && Array.isArray(value)) {
       await syncRepairsToSupabase(value);
-      await pruneOrphanRows("repairs", value.map((r: any) => toUuid(r.id, `repair-${r.roomNumber}-${r.title}`)), scope);
+      // ไม่ลบใบแจ้งซ่อมที่เครื่องนี้ไม่รู้จัก: ผู้เช่าแจ้งซ่อมผ่าน LINE (เซิร์ฟเวอร์บันทึกตรง) หลังหน้าเว็บโหลดไปแล้ว
+      // เดิม prune ทำให้ใบแจ้งซ่อมใหม่จาก LINE ถูกลบทิ้งเมื่อแอดมินแก้ใบอื่น (ระบบไม่มีปุ่มลบใบแจ้งซ่อม)
     } else if (normKey === "expenses" && Array.isArray(value)) {
       await syncExpensesToSupabase(value);
       await pruneOrphanRows("expenses", value.map((e: any) => toUuid(e.id, `exp-${e.title}-${e.date}`)), scope);
@@ -1556,12 +1565,18 @@ export async function loadFromRelationalTables(
           category: (rRow.category || "other") as RepairItem["category"],
           title: rRow.title,
           description: rRow.description || "",
-          priority: existingRep?.priority || "normal",
+          priority: (rRow.priority || existingRep?.priority || "normal") as RepairItem["priority"],
           status: (rRow.status || "pending") as RepairItem["status"],
           cost: Number(rRow.cost || 0),
           technicianName: rRow.technician_name || existingRep?.technicianName,
           reportedAt: existingRep?.reportedAt || rRow.reported_at,
           completedAt: existingRep?.completedAt || rRow.completed_at,
+          photos: Array.isArray(rRow.photos) && rRow.photos.length ? rRow.photos : existingRep?.photos,
+          tenantName: rRow.tenant_name || existingRep?.tenantName,
+          tenantPhone: rRow.tenant_phone || existingRep?.tenantPhone,
+          technicianPhone: rRow.technician_phone || existingRep?.technicianPhone,
+          appointmentAt: rRow.appointment_at || existingRep?.appointmentAt,
+          workNotes: rRow.work_notes || existingRep?.workNotes,
         } satisfies RepairItem;
       });
     }
