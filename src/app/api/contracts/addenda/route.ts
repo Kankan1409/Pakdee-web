@@ -7,6 +7,7 @@ import { pushLineMessage } from "@/lib/line/line-client";
 import { branchLineToken, LINE_OA_NOT_CONFIGURED } from "@/lib/line/branch-line-config";
 import { resolveLineUserId } from "@/lib/line/reminders";
 import type { Invoice } from "@/types/dormitory";
+import { withRequestDb } from "@/lib/db-context-server";
 
 export const runtime = "nodejs";
 const privateHeaders = { "Cache-Control": "private, no-store" };
@@ -80,7 +81,7 @@ function buildAddendumHtml(a: {
  *            → saves the addendum and sends a "read & sign" button to the tenant's LINE (same /sign page)
  *  - cancel: JSON {id} (only while waiting for the tenant)
  */
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   try {
     const propertyId = request.nextUrl.searchParams.get("propertyId") || "";
     const action = request.nextUrl.searchParams.get("action") || "list";
@@ -279,3 +280,6 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+// ทำงานในฐานข้อมูลของบัญชีที่ล็อกอิน (header x-pakdee-db)
+export const POST = withRequestDb(handlePOST);

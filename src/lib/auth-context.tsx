@@ -1,7 +1,9 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
-import { supabase } from "@/lib/supabase";
+// บัญชีผู้ใช้ทุกคนอยู่ในฐานหลักเสมอ (ข้อมูลหอของแต่ละบัญชีอาจอยู่คนละฐาน — ดู user_profiles.data_db)
+import { supabaseMain as supabase } from "@/lib/supabase";
+import { listDatabases, MAIN_DB_KEY } from "@/lib/db-registry";
 import { toUuid } from "@/lib/supabase-relational";
 
 export type UserRole = "owner" | "manager";
@@ -15,6 +17,8 @@ export interface AuthUser {
   avatarText: string;
   phone?: string;
   assignedBranches?: string[]; // สาขาที่ได้รับอนุญาตให้ดูแล
+  /** ฐานข้อมูลหอของบัญชีนี้ (user_profiles.data_db) — ว่าง = ฐานหลัก */
+  dataDb?: string;
   permissions?: {
     canDeleteBranch: boolean;
     canEditBankSettings: boolean;
@@ -224,6 +228,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               : "ผู้จัดการหอพัก (Manager / Branch Admin)",
             avatarText: getAvatarInitials(matchedSb.full_name || "พด"),
             assignedBranches: isOwner ? ["all"] : ["branch-1"],
+            dataDb: matchedSb.data_db ? String(matchedSb.data_db) : undefined,
             permissions: {
               canDeleteBranch: isOwner,
               canEditBankSettings: isOwner,
@@ -275,7 +280,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Check Supabase `user_profiles` table as primary source of truth
       const { data: sbUsers, error: sbCheckErr } = await supabase
         .from("user_profiles")
-        .select("id, full_name, phone, email");
+        .select("id, full_name, phone, email, data_db");
 
       if (!sbCheckErr && Array.isArray(sbUsers)) {
         const sbDuplicate = sbUsers.find((row: any) => {
@@ -304,6 +309,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return m ? parseInt(m[1], 10) : 0;
       });
       const nextNum = Math.max(0, ...existingNums) + 1;
+
+      // แบ่งฐานข้อมูลให้บัญชีใหม่อัตโนมัติ: ฐานที่มีบัญชีน้อยที่สุด (เท่ากัน = ฐานตามลำดับใน .env, main ก่อน)
+      // สมัครคนที่ 1 → main, คนที่ 2 → db2, คนที่ 3 → main ... (มีฐานเดียว = main เสมอ)
+      const dbKeys = listDatabases().map((d) => d.key);
+      const usage = new Map<string, number>(dbKeys.map((k) => [k, 0]));
+      for (const u of sbUsers || []) {
+        const k = String((u as any).data_db || MAIN_DB_KEY);
+        if (usage.has(k)) usage.set(k, (usage.get(k) || 0) + 1);
+      }
+      const assignedDb = dbKeys.reduce((best, k) => ((usage.get(k) || 0) < (usage.get(best) || 0) ? k : best), dbKeys[0]);
       const newUserId = `U${String(nextNum).padStart(4, "0")}`;
       const newUser: AuthUser = {
         id: newUserId,
@@ -311,6 +326,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email: cleanEmail || `${cleanPhone}@pakdee.com`,
         phone: cleanPhone,
         role: "owner",
+        dataDb: assignedDb === MAIN_DB_KEY ? undefined : assignedDb,
         roleTitle: "เจ้าของหอพัก (Owner / Super Admin)",
         avatarText: getAvatarInitials(payload.fullName),
         assignedBranches,
@@ -332,6 +348,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role: "owner",
         is_active: true,
         assigned_branch_ids: assignedBranches,
+        data_db: assignedDb === MAIN_DB_KEY ? null : assignedDb,
       });
 
       if (sbInsertErr) {

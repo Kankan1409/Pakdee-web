@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { buildReceiptFlexMessage } from "@/lib/line/flex-templates";
 import { Invoice } from "@/types/dormitory";
+import { currentDbKey, MAIN_DB_KEY } from "@/lib/db-registry";
 
 /**
  * ใบเสร็จรับเงินแบบ "รูปภาพ" สำหรับส่งเข้า LINE
@@ -11,6 +12,8 @@ import { Invoice } from "@/types/dormitory";
 const ALLOWED_METHODS = ["cash", "transfer", "promptpay", "credit_card"];
 
 export interface ReceiptImageParams {
+  /** ฐานข้อมูลของบิลนี้ (หลายฐานในเว็บเดียว) — LINE ดึงรูปโดยไม่มี header บอกฐาน */
+  db?: string;
   propId: string;
   invoiceId: string;
   amount: number;
@@ -19,7 +22,7 @@ export interface ReceiptImageParams {
 
 function payload(p: ReceiptImageParams): string {
   const method = p.method && ALLOWED_METHODS.includes(p.method) ? p.method : "";
-  return `${p.propId}|${p.invoiceId}|${Number(p.amount || 0).toFixed(2)}|${method}`;
+  return `${p.db || MAIN_DB_KEY}|${p.propId}|${p.invoiceId}|${Number(p.amount || 0).toFixed(2)}|${method}`;
 }
 
 export function signReceiptImage(p: ReceiptImageParams, secret: string): string {
@@ -34,6 +37,7 @@ export function verifyReceiptImageSig(p: ReceiptImageParams, secret: string, sig
 
 export function receiptImageUrl(origin: string, p: ReceiptImageParams, secret: string): string {
   const q = new URLSearchParams({
+    d: p.db || MAIN_DB_KEY,
     p: p.propId,
     i: p.invoiceId,
     a: Number(p.amount || 0).toFixed(2),
@@ -61,7 +65,7 @@ export function buildReceiptLineMessage(options: {
   if (publicOrigin && /^https:\/\//.test(publicOrigin) && invoice.id) {
     const url = receiptImageUrl(
       publicOrigin,
-      { propId, invoiceId: invoice.id, amount: paidAmount, method: invoice.paymentMethod },
+      { db: currentDbKey(), propId, invoiceId: invoice.id, amount: paidAmount, method: invoice.paymentMethod },
       channelAccessToken
     );
     return { type: "image", originalContentUrl: url, previewImageUrl: `${url}&preview=1` };

@@ -64,6 +64,17 @@
 
 ## 2026-12-02
 
+### 🟡 เปิดระบบหลายฐานข้อมูลอีกครั้ง + แบ่งฐานอัตโนมัติตอนสมัคร (branch `multi-database`)
+- รวม `feature/multi-database` (ระบบที่เคยทำ 2026-11-19) เข้ากับโค้ดปัจจุบัน: ฐานหลัก `main` เก็บบัญชีทุกคน (`user_profiles`) · ข้อมูลหอของบัญชีอยู่ฐานตาม `user_profiles.data_db` (ว่าง = main) · ฐานเพิ่มใน `.env` (`NEXT_PUBLIC_EXTRA_DATABASES` / `SUPABASE_EXTRA_SERVICE_KEYS`)
+- ฐานตอนนี้: `main` = ฐานทดลอง lfvo… · `db2` = project ใหม่ (สร้าง 2026-12-02, รัน setup แล้ว 17 ตาราง) · ฐานหลักเดิม qygel… ปิดไว้ ไม่ถูกใช้
+- **ใหม่: สมัครแล้วได้ฐานอัตโนมัติ** (`auth-context.tsx` register): เลือกฐานที่มีบัญชีน้อยที่สุด (เท่ากัน = main ก่อน) → คนที่ 1 main, คนที่ 2 db2, คนที่ 3 main ...
+- ปรับให้เข้ากับฟีเจอร์ที่เพิ่มหลังจากนั้น: `/api/contracts/addenda` ทำงานในฐานของบัญชี (`withRequestDb`) · รูปใบเสร็จ LINE (`/api/line/receipt-image`) มีรหัสฐาน `d=` ในลิงก์ + ลายเซ็น · แจ้งซ่อม/ค้นผู้เช่าทาง LINE ใช้ฐานของคำขอ (`slipDatabase()` = ฐานปัจจุบัน)
+- เลิกค่าฐานหลักที่ฝังในโค้ด (`db-registry.ts`) · ใส่ secret key ในตัวแปร NEXT_PUBLIC → error · ตัด `/rest/v1/` ท้าย URL ให้เอง
+- `.env`: จัดรูปแบบ db2 เป็น JSON ให้ (ผู้ใช้ใส่ค่าดิบ) — สำรองไฟล์เดิมใน scratchpad
+- ตรวจ: tsc ผ่าน, เทสต์ 49/49 (รวม multi-database 7 เคส)
+- ⏳ **ต้องรัน** `docs/supabase_multi_database.sql` ใน**ฐานหลัก (lfvo…)** → เพิ่มคอลัมน์ `user_profiles.data_db` (ยังไม่มี → สมัครไม่ได้)
+- ⏳ ยังไม่ได้ทดสอบกับ 2 ฐานจริงในเบราว์เซอร์ / LINE
+
 ### 🟡 แก้: หน้า login กระพริบ/รีเฟรชเองวนไม่หยุด (หลังอัปเกรด Next.js 16.4.6)
 - ตรวจพบ: ตัวรันเว็บ "Compiled" ~7 ครั้ง/วินาที — ทุกครั้งที่หน้าโหลด Next DevTools MCP เขียน log ของเบราว์เซอร์ลง `.next/dev/logs/next-development.log` → คอมไพล์ใหม่ → หน้าเว็บรีเฟรช → เขียน log อีก (วนไม่จบ)
 - แก้: `next.config.ts` → `experimental.mcpServer: false` · ตรวจแล้ว: ไม่มีการคอมไพล์วน และหน้า login แสดงฟอร์มปกติ
@@ -296,6 +307,19 @@
 - ไฟล์: `src/app/page.tsx` (`handleAddTenantComplete`)
 
 ## 2026-11-19
+
+### 🟡 เว็บเดียวต่อหลายฐานข้อมูล (หลาย Supabase project) — branch `feature/multi-database`
+- **แนวคิด:** ฐานหลัก (`main` = ค่าเดิมใน `.env`) เก็บบัญชีผู้ใช้ทุกคน; ข้อมูลหอของแต่ละบัญชีอยู่ฐานที่ระบุใน `user_profiles.data_db` (ว่าง = main) — ไม่ตั้งฐานเพิ่ม = ทำงานเหมือนเดิมทุกอย่าง
+- **ตั้งค่า (`.env`):** `NEXT_PUBLIC_EXTRA_DATABASES` (JSON: key/url/anonKey) + `SUPABASE_EXTRA_SERVICE_KEYS` (JSON: service key ต่อฐาน, ฝั่งเซิร์ฟเวอร์) — ตัวอย่างใน `.env.example`
+- **ไฟล์ใหม่:** `src/lib/db-registry.ts` (รายชื่อฐาน, ฐานปัจจุบัน), `src/lib/db-context-server.ts` (ฐานของแต่ละคำขอด้วย AsyncLocalStorage — LINE จากหอ A/B พร้อมกันไม่ปนกัน), `docs/supabase_multi_database.sql` (คอลัมน์ `data_db`)
+- **เบราว์เซอร์:** `supabase` (src/lib/supabase.ts) เปลี่ยนเป็นตัวสลับฐานตามบัญชีที่ล็อกอิน + `supabaseMain` สำหรับบัญชีผู้ใช้; ทุกคำขอ `/api/...` แนบ header `x-pakdee-db`; ล็อกอินบัญชีที่อยู่คนละฐาน → ล้างแคชข้อมูลหอใน localStorage ก่อนโหลด (`clearBrowserCacheIfDbChanged`)
+- **`database.service.ts`:** แคช (`memoryDb`) และสถานะโหลด (`init` / `initCoreOnly` / งานซิงก์ค้าง) แยกต่อฐาน
+- **ฝั่งเซิร์ฟเวอร์:** ทุก API route ทำงานในฐานของคำขอ (`withRequestDb`); LINE webhook หาฐานเองจากลายเซ็น OA (ฐานเดียว = ทางเดิมไม่เปลี่ยน); ลิงก์เซ็นสัญญา (ผู้เช่าไม่ได้ล็อกอิน) หาฐานจาก token; ตรวจ OA ซ้ำ (`check-channel`) ตรวจทุกฐาน; แจ้งเตือนอัตโนมัติ (`instrumentation.ts`) วนทุกฐาน; `scripts/dev-with-bot.mjs` ตั้ง webhook ให้ OA ของทุกฐาน
+- **สิทธิ์:** `authorizeSlipRequest` อ่านบัญชีจากฐานหลัก, ข้อมูลสาขา/สลิปจากฐานของคำขอ และปฏิเสธถ้า header ขอฐานที่ไม่ใช่ของบัญชีนั้น; จำคอลัมน์ที่ไม่มีแยกต่อฐาน (`mcKey`)
+- **Test:** `tests/multi-database.test.cjs` (7 เคส: อ่าน config, ค่าผิดรูปแบบ, service key, คำขอพร้อมกันไม่ปนฐาน, header, วนทุกฐาน) + ปรับ `payment-slips.test.cjs` → 49/49, tsc, build ผ่าน
+- **สรุปสำหรับอ่าน:** `docs/PAKDEE_ระบบหลายฐานข้อมูล.pdf` (ภาพรวม, วิธีเปิดใช้ 5 ขั้น, ข้อควรรู้)
+- ⏳ **ยังไม่ได้ทดสอบกับ Supabase 2 project จริงในเบราว์เซอร์** / ยังไม่ commit
+- ⏳ **ต้องทำ:** รัน `docs/supabase_multi_database.sql` ในฐานหลัก; สร้างฐานใหม่ด้วย `docs/setup_new_database.sql`; ใส่ค่าใน `.env`; `UPDATE user_profiles SET data_db='db2' WHERE id=...`; ย้ายข้อมูลเดิมของบัญชีนั้น (ยังไม่มีสคริปต์ — บัญชีจะเริ่มจากฐานว่าง)
 
 ### 🟡 ไฟล์สร้างฐานข้อมูลใหม่ทั้งชุด `docs/setup_new_database.sql`
 - สำหรับ Supabase project ใหม่ที่ยังว่าง: สร้าง 16 ตารางตามโครงสร้างที่โค้ดปัจจุบันใช้ในครั้งเดียว (= ผลของ `docs/supabase_*.sql` ทุกไฟล์ + `docs/migrations/*payment_slips*`) รหัสสั้นแบบเดิม, ไม่มีข้อมูลตัวอย่าง, ค่าเริ่มต้นราคา/ค่าธรรมเนียมเป็น 0, รันซ้ำได้

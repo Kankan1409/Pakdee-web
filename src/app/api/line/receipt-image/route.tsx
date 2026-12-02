@@ -11,6 +11,8 @@ import { formatReceiptNumber } from "@/lib/line/receipt-delivery";
 import { amountInThaiWords } from "@/lib/thai-baht-text";
 import { toUuid } from "@/lib/supabase-relational";
 import { Invoice } from "@/types/dormitory";
+import { runWithDb } from "@/lib/db-context-server";
+import { normalizeDbKey } from "@/lib/db-registry";
 
 export const runtime = "nodejs";
 
@@ -52,14 +54,16 @@ function receiptDate(inv: Invoice) {
 
 export async function GET(req: NextRequest) {
   try {
-    return await renderReceipt(req);
+    // ฐานของบิลมากับลิงก์ (d=) และอยู่ในลายเซ็น — เดาฐานอื่นไม่ได้
+    const db = normalizeDbKey(req.nextUrl.searchParams.get("d"));
+    return await runWithDb(db, () => renderReceipt(req, db));
   } catch (err: any) {
     console.error("[RECEIPT-IMAGE] render failed:", err);
     return new NextResponse(process.env.NODE_ENV === "development" ? String(err?.stack || err) : "Error", { status: 500 });
   }
 }
 
-async function renderReceipt(req: NextRequest) {
+async function renderReceipt(req: NextRequest, db: string) {
   const q = req.nextUrl.searchParams;
   const propId = q.get("p") || "";
   const invoiceId = q.get("i") || "";
@@ -93,7 +97,7 @@ async function renderReceipt(req: NextRequest) {
     const property = await DatabaseService.getProperty(propId);
     const settings = await DatabaseService.getBranchSettings(property, propId);
     const token = branchLineToken(settings);
-    if (!token || !verifyReceiptImageSig({ propId, invoiceId, amount, method }, token, sig)) {
+    if (!token || !verifyReceiptImageSig({ db, propId, invoiceId, amount, method }, token, sig)) {
       return new NextResponse("Not found", { status: 404 });
     }
 
