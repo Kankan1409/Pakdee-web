@@ -5,6 +5,7 @@ import { pushLineMessage } from "@/lib/line/line-client";
 import { getDefaultQuickReply } from "@/lib/line/flex-templates";
 import { pushReceiptToTenantLine, findTenantLineUserId } from "@/lib/line/receipt-delivery";
 import { toUuid } from "@/lib/supabase-relational";
+import { resolvePublicOrigin } from "@/lib/public-origin";
 
 export const runtime = "nodejs";
 
@@ -16,7 +17,7 @@ export const runtime = "nodejs";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { invoiceId, action, reason, propertyId } = body;
+    const { invoiceId, action, reason, propertyId, paymentMethod } = body;
 
     if (!invoiceId || !action) {
       return NextResponse.json(
@@ -37,9 +38,14 @@ export async function POST(req: NextRequest) {
     const branchName = settings?.branchName || property?.name || "หอพัก";
 
     const allInvoices = await DatabaseService.getInvoices(activePropId);
-    const invoice = allInvoices.find(
+    const foundInvoice = allInvoices.find(
       (i) => i.id === invoiceId || toUuid(i.id) === toUuid(invoiceId)
     );
+    // วิธีชำระที่หน้าเว็บส่งมา (กันกรณีฐานข้อมูลยังไม่มีคอลัมน์ payment_method → ใบเสร็จไม่ติ๊กช่อง)
+    const allowedMethods = ["cash", "transfer", "promptpay", "credit_card"];
+    const invoice = foundInvoice && allowedMethods.includes(paymentMethod)
+      ? { ...foundInvoice, paymentMethod }
+      : foundInvoice;
 
     if (!invoice) {
       return NextResponse.json({ success: false, error: "Invoice not found" }, { status: 404 });
@@ -58,11 +64,15 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (action === "approve") {
-      // 1. กรณีแอดมินอนุมัติสลิป: ส่งใบเสร็จรับเงิน Digital Receipt ให้ผู้เช่า
-      const introText = `✅ เจ้าหน้าที่ ${branchName} ได้ตรวจสอบยอดเงินและอนุมัติการชำระเงินบิลห้อง ${invoice.roomNumber} เรียบร้อยแล้วครับ!\n\nขอบคุณที่ชำระค่าบริการตรงเวลาครับ 🙏✨`;
+    if (action === "approve" || action === "receipt") {
+      // 1. อนุมัติสลิป / ส่งใบเสร็จจากหน้า "ระบบออกใบเสร็จรับเงิน" (เช่น รับเงินสด): ส่งใบเสร็จรับเงิน Digital Receipt ให้ผู้เช่า
+      const paidCash = invoice.paymentMethod === "cash";
+      const introText = action === "receipt"
+        ? `🧾 ใบเสร็จรับเงิน ห้อง ${invoice.roomNumber} จาก ${branchName}${paidCash ? " (ชำระด้วยเงินสด)" : ""}\n\nขอบคุณที่ชำระค่าบริการครับ 🙏`
+        : `✅ เจ้าหน้าที่ ${branchName} ได้ตรวจสอบยอดเงินและอนุมัติการชำระเงินบิลห้อง ${invoice.roomNumber} เรียบร้อยแล้วครับ!\n\nขอบคุณที่ชำระค่าบริการตรงเวลาครับ 🙏✨`;
       const pushResult = await pushReceiptToTenantLine({
         propertyId: activePropId,
+        publicOrigin: await resolvePublicOrigin(req).catch(() => ""),
         invoice,
         paidAmount: invoice.paidAmount || invoice.totalAmount,
         introText,
@@ -75,11 +85,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         notified: pushResult.notified,
-        action: "approve",
+        action,
         recipient: recipientUserId,
         method: pushResult.method,
         statusCode: pushResult.statusCode,
         error: pushResult.error,
+        reason: pushResult.reason,
       });
     } else if (action === "reject") {
       // 2. กรณีแอดมินปฏิเสธสลิป: แจ้งเหตุผลให้ผู้เช่าทราบ

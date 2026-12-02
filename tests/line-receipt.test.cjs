@@ -284,7 +284,8 @@ test('LINE webhook delivers receipt Flex via pushMessage fallback when reply fai
   assert.equal(pushedPayloads[0].messages[0].type, 'text');
   assert.equal(pushedPayloads[0].messages[0].quickReply, undefined);
   assert.equal(pushedPayloads[0].messages[1].type, 'flex');
-  assert.ok(Array.isArray(pushedPayloads[0].messages[1].quickReply?.items));
+  // Quick Reply ปิดแล้ว (ใช้ Rich Menu แทน)
+  assert.equal(pushedPayloads[0].messages[1].quickReply, undefined);
   assert.match(pushedPayloads[0].messages[1].altText, /REC-202611-A1/);
   const textNodes = collectFlexTextNodes(pushedPayloads[0].messages[1].contents);
   assert.ok(textNodes.every((t) => typeof t === 'string' && t.trim().length > 0));
@@ -346,7 +347,10 @@ test('attachQuickReplyToLast puts quickReply only on the final message and mock 
     { type: 'flex', altText: 'card', contents: { type: 'bubble' } },
   ]);
   assert.equal(arranged[0].quickReply, undefined);
-  assert.ok(Array.isArray(arranged[1].quickReply?.items) && arranged[1].quickReply.items.length > 0);
+  // Quick Reply ปิดแล้ว (ใช้ Rich Menu แทน) → ไม่มีปุ่มในข้อความสุดท้ายด้วย
+  assert.equal(arranged[1].quickReply, undefined);
+  const custom = flexTemplates.attachQuickReplyToLast([{ type: 'text', text: 'x' }], { items: [{ type: 'action' }] });
+  assert.equal(custom[0].quickReply.items.length, 1);
 
   const mockData = loadTsModule('src/lib/defaults.ts', {
     '@/types/dormitory': {},

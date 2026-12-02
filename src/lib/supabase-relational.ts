@@ -638,6 +638,9 @@ export async function syncTenantsToSupabase(
     vehicle_plate: t.vehiclePlate || "",
     id_card_image_url: t.idCardImageUrl || "",
     invoice_lang: (t.invoiceLang || "TH").slice(0, 10),
+    // วันย้ายเข้า/ออก (docs/supabase_tenant_move_dates.sql; stripped by safeUpsert if missing) — ส่งเมื่อรู้ค่าเท่านั้น
+    ...(t.moveInDate ? { move_in_date: String(t.moveInDate).slice(0, 10) } : {}),
+    ...(t.moveOutDate ? { move_out_date: String(t.moveOutDate).slice(0, 10) } : {}),
     notes: t.notes || (t.roomNumber ? `ห้อง ${t.roomNumber}` : ""),
     updated_at: new Date().toISOString(),
   }));
@@ -1343,6 +1346,8 @@ export async function loadFromRelationalTables(
         vehiclePlate: tRow.vehicle_plate || existingMatch?.vehiclePlate || "",
         idCardImageUrl: tRow.id_card_image_url || existingMatch?.idCardImageUrl || "",
         invoiceLang: (tRow.invoice_lang || existingMatch?.invoiceLang || "TH") as "TH" | "EN",
+        moveInDate: tRow.move_in_date ? String(tRow.move_in_date).slice(0, 10) : existingMatch?.moveInDate,
+        moveOutDate: tRow.move_out_date ? String(tRow.move_out_date).slice(0, 10) : existingMatch?.moveOutDate,
         // An empty DB value must not wipe a local note that has not been uploaded yet.
         notes: tRow.notes || existingMatch?.notes || "",
       };

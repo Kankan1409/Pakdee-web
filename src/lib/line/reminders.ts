@@ -14,7 +14,7 @@
 import { DatabaseService } from "@/lib/database.service";
 import { branchLineToken, LINE_OA_NOT_CONFIGURED } from "@/lib/line/branch-line-config";
 import { pushLineMessage } from "@/lib/line/line-client";
-import { buildInvoiceFlexMessage } from "@/lib/line/flex-templates";
+import { buildInvoiceMessages } from "@/lib/line/flex-templates";
 import { generatePromptPayQRCodeUrl } from "@/lib/promptpay";
 import { slipDatabase } from "@/lib/payment-slips-server";
 import { toUuid } from "@/lib/supabase-relational";
@@ -215,7 +215,7 @@ export async function runLineReminders(opts: { propertyId?: string; dryRun?: boo
         } catch {}
         const res = await pushLineMessage(token, lineUserId, [
           { type: "text", text: lines.join("\n") },
-          buildInvoiceFlexMessage(inv, property, settings, qr),
+          ...buildInvoiceMessages(inv, property, settings, qr),
         ]);
         if (res.isSimulated) {
           item.status = "simulated";
@@ -310,7 +310,7 @@ export async function sendTestReminder(propertyId: string, roomNumber: string): 
     try {
       qr = promptpay ? generatePromptPayQRCodeUrl(promptpay, owed) : "";
     } catch {}
-    messages.push(buildInvoiceFlexMessage(bill, property, settings, qr));
+    messages.push(...buildInvoiceMessages(bill, property, settings, qr));
   } else {
     messages.push({
       type: "text",

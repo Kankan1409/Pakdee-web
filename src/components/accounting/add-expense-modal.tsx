@@ -16,6 +16,7 @@ import {
   Sparkles,
   Package,
   Layers,
+  Undo2,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 
@@ -80,6 +81,14 @@ const CATEGORIES: {
     color: "text-indigo-600 dark:text-indigo-400",
     bgColor: "bg-indigo-500/10",
     borderColor: "border-indigo-500/30",
+  },
+  {
+    id: "deposit_refund",
+    label: "คืนเงินมัดจำ/เงินประกัน",
+    icon: Undo2,
+    color: "text-amber-600 dark:text-amber-400",
+    bgColor: "bg-amber-500/10",
+    borderColor: "border-amber-500/30",
   },
   {
     id: "other",

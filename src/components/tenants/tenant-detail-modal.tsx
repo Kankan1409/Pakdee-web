@@ -28,6 +28,8 @@ interface Props {
   onClose: () => void;
   rooms: Room[];
   contracts: ContractItem[];
+  /** สัญญาเก่าไม่มี tenant_id → ของผู้เช่าคนไหน (claimLegacyContracts) */
+  legacyClaims?: Map<string, string>;
   /** เปิดดูสัญญาฉบับปัจจุบัน (ไปหน้าสัญญาเช่าแล้วเปิดสัญญานี้) */
   onViewContract?: (contract: ContractItem) => void;
 }
@@ -80,7 +82,7 @@ function SectionTitle({ no, children }: { no: number; children: React.ReactNode 
   );
 }
 
-export function TenantDetailModal({ target, onClose, rooms, contracts, onViewContract }: Props) {
+export function TenantDetailModal({ target, onClose, rooms, contracts, legacyClaims, onViewContract }: Props) {
   if (!target) return null;
   const t = target.tenant;
   const b = target.booking;
@@ -91,7 +93,7 @@ export function TenantDetailModal({ target, onClose, rooms, contracts, onViewCon
   const svc = { ...(roomTenant || {}), ...(t || {}) } as Partial<Tenant>;
 
   // Contracts of this tenant (contracts.tenant_id; never by phone — phones can be shared)
-  const ownContracts = (target.type === "daily" ? [] : contractsOfTenant(t, contracts, target.roomNumber || undefined)).sort(
+  const ownContracts = (target.type === "daily" ? [] : contractsOfTenant(t, contracts, target.roomNumber || undefined, legacyClaims)).sort(
     (a, c) => revOf(a) - revOf(c) || (a.startDate < c.startDate ? -1 : 1)
   );
   const currentContract =

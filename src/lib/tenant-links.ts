@@ -18,14 +18,44 @@ export function roomOfTenant(tenant: Tenant, rooms: Room[]): Room | undefined {
   );
 }
 
+/**
+ * สัญญาเก่าที่ไม่มี tenant_id → ยกให้ "ผู้เช่าคนเดียว" เท่านั้น (เดิมจับคู่ด้วยชื่อ ทำให้คนชื่อซ้ำ
+ * เช่น "พี่บี" 3 แถว ได้สัญญา/ห้อง/วันที่/สถานะเดียวกันหมด — แถวประวัติเปลี่ยนตามกัน)
+ * ลำดับ: คนที่อยู่ห้องนั้นตอนนี้ → คนที่บันทึกห้องนั้นไว้ตอนสร้าง (notes "ห้อง X") → คนแรกที่ชื่อตรง
+ */
+export function claimLegacyContracts(tenants: Tenant[], contracts: ContractItem[], rooms: Room[]): Map<string, string> {
+  const claims = new Map<string, string>();
+  for (const c of contracts) {
+    if (c.tenantId) continue;
+    const name = norm(c.tenantName);
+    if (!name) continue;
+    const same = tenants.filter(
+      (t) => tenantTypeOf(t) !== "daily" && norm(t.fullName) === name && sameBranch(c.propertyId, t.propertyId)
+    );
+    if (same.length === 0) continue;
+    const living = same.find((t) => roomOfTenant(t, rooms)?.roomNumber === c.roomNumber);
+    const noted = same.find((t) => t.notes?.match(/ห้องs*([A-Za-z0-9_-]+)/)?.[1] === c.roomNumber);
+    const owner = living || noted || (same.length === 1 ? same[0] : undefined);
+    if (owner) claims.set(c.id, owner.id);
+  }
+  return claims;
+}
+
 /** สัญญาของผู้เช่ารายเดือน (ผู้เข้าพักรายวันไม่มีสัญญา) */
-export function contractsOfTenant(tenant: Tenant | undefined, contracts: ContractItem[], roomNumber?: string): ContractItem[] {
+export function contractsOfTenant(
+  tenant: Tenant | undefined,
+  contracts: ContractItem[],
+  roomNumber?: string,
+  legacyClaims?: Map<string, string>
+): ContractItem[] {
   if (!tenant || tenantTypeOf(tenant) === "daily") return [];
   const name = norm(tenant.fullName);
   return contracts.filter((c) =>
     c.tenantId
       ? c.tenantId === tenant.id
-      : Boolean(name) &&
+      : legacyClaims
+        ? legacyClaims.get(c.id) === tenant.id
+        : Boolean(name) &&
         norm(c.tenantName) === name &&
         sameBranch(c.propertyId, tenant.propertyId) &&
         (!roomNumber || c.roomNumber === roomNumber)

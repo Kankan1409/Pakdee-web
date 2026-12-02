@@ -38,7 +38,7 @@ import {
   isColumnMissing,
   getRemoteShortIds,
 } from "@/lib/supabase-relational";
-import { getSessionUser, isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
+import { branchOwnerKey, getSessionUser, isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
 
 /**
  * PAKDEE LOCAL-FIRST DATABASE ENGINE
@@ -1116,6 +1116,19 @@ export const DatabaseService = {
 
   async checkoutRoom(roomId: string): Promise<boolean> {
     const allRooms = this.getAllRawRooms();
+    // บันทึกวันย้ายออกไว้ที่ตัวผู้เช่า (หน้า "ผู้เช่า" แสดงวันที่ออก แม้ไม่มีสัญญา)
+    const leaving = allRooms.find((r) => r.id === roomId)?.currentTenant;
+    if (leaving?.id) {
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+      const allTenants = getLocal<Tenant[]>(KEYS.TENANTS, []);
+      setLocal(
+        KEYS.TENANTS,
+        allTenants.map((t) =>
+          // บันทึกครั้งเดียว ห้ามเขียนทับ
+          t.id === leaving.id ? { ...t, moveInDate: t.moveInDate || leaving.moveInDate, moveOutDate: t.moveOutDate || today } : t
+        )
+      );
+    }
     const updated = allRooms.map((r) =>
       r.id === roomId
         ? { ...r, status: "cleaning" as RoomStatus, currentTenant: undefined, leaseEndDate: undefined }
@@ -1549,17 +1562,25 @@ export const DatabaseService = {
     return all[idx];
   },
 
-  async assignTenantToRoom(tenantId: string, roomId: string, leaseEndDate?: string): Promise<boolean> {
+  async assignTenantToRoom(
+    tenantId: string,
+    roomId: string,
+    leaseEndDate?: string,
+    moveInDate?: string
+  ): Promise<boolean> {
     const tenants = await this.getTenants();
     const tenant = tenants.find((t) => t.id === tenantId);
     if (!tenant) return false;
 
     const allRooms = this.getAllRawRooms();
     const targetRoom = allRooms.find((r) => r.id === roomId);
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+    // วันย้ายเข้า: บันทึกครั้งเดียว (ห้ามเขียนทับประวัติ) — วันเริ่มสัญญา หรือวันนี้
     const enrichedTenant: Tenant = {
       ...tenant,
       roomId,
       roomNumber: targetRoom?.roomNumber || tenant.roomNumber,
+      moveInDate: tenant.moveInDate || moveInDate || today,
     };
 
     const updatedTenants = tenants.map((t) => (t.id === tenantId ? enrichedTenant : t));
@@ -2346,7 +2367,36 @@ export const DatabaseService = {
   // -------------------------------------------------------------
   // 11. BRANCH SETTINGS 10 TABS (BRANCH-SPECIFIC)
   // -------------------------------------------------------------
+  /**
+   * LINE OA ใช้ร่วมกันทุกสาขาของเจ้าของเดียวกัน: สาขาที่ยังไม่ได้ตั้ง LINE OA ใช้ของสาขาอื่นของเจ้าของคนเดียวกัน
+   * (คนละเจ้าของ = คนละ OA ไม่ยืมข้ามกัน)
+   */
+  sameOwnerBranchIds(propId: string, property?: Property | null): string[] {
+    const allProps = getLocal<any[]>(KEYS.PROPERTIES, []) || [];
+    const self = property || allProps.find((p) => p.id === propId);
+    const key = branchOwnerKey(self);
+    if (!key) return [];
+    return allProps.filter((p) => p.id !== propId && branchOwnerKey(p) === key).map((p) => p.id);
+  },
+
   async getBranchSettings(
+    property?: Property | null,
+    propertyId?: string
+  ): Promise<BranchSettingsDetail> {
+    const own = await this.getOwnBranchSettings(property, propertyId);
+    if (String(own.lineChannelAccessToken || "").trim() && String(own.lineChannelSecret || "").trim()) return own;
+    const propId = propertyId || property?.id || this.getActivePropertyId();
+    for (const sibId of this.sameOwnerBranchIds(propId, property)) {
+      const sib = getLocal<BranchSettingsDetail | null>(this.getBranchSettingsKey(sibId), null);
+      const token = String(sib?.lineChannelAccessToken || "").trim();
+      const secret = String(sib?.lineChannelSecret || "").trim();
+      if (token && secret) return { ...own, lineChannelAccessToken: token, lineChannelSecret: secret };
+    }
+    return own;
+  },
+
+  /** ตั้งค่าของสาขานี้เอง (ไม่ยืม LINE OA จากสาขาอื่น) */
+  async getOwnBranchSettings(
     property?: Property | null,
     propertyId?: string
   ): Promise<BranchSettingsDetail> {
@@ -2399,13 +2449,30 @@ export const DatabaseService = {
 
   async updateBranchSettings(
     updates: Partial<BranchSettingsDetail>,
-    propertyId?: string
+    propertyId?: string,
+    skipLineShare = false
   ): Promise<BranchSettingsDetail> {
     const propId = propertyId || this.getActivePropertyId();
     const branchSettingsKey = this.getBranchSettingsKey(propId);
-    const current = await this.getBranchSettings(null, propId);
+    const current = await this.getOwnBranchSettings(null, propId);
     const updated = { ...current, ...updates };
     setLocal(branchSettingsKey, updated);
+
+    // เปลี่ยน LINE OA ของสาขาหนึ่ง → ใช้กับทุกสาขาของเจ้าของเดียวกัน
+    const lineChanged =
+      (updates.lineChannelAccessToken !== undefined &&
+        String(updates.lineChannelAccessToken || "").trim() !== String(current.lineChannelAccessToken || "").trim()) ||
+      (updates.lineChannelSecret !== undefined &&
+        String(updates.lineChannelSecret || "").trim() !== String(current.lineChannelSecret || "").trim());
+    if (lineChanged && !skipLineShare) {
+      for (const sibId of this.sameOwnerBranchIds(propId)) {
+        await this.updateBranchSettings(
+          { lineChannelAccessToken: updated.lineChannelAccessToken, lineChannelSecret: updated.lineChannelSecret },
+          sibId,
+          true
+        );
+      }
+    }
 
     // Synchronize to the corresponding branch in KEYS.PROPERTIES
     const propUpdates: Partial<Property> = {};

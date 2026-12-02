@@ -1,4 +1,5 @@
-import { rememberPublicOrigin } from "@/lib/public-origin";
+import { rememberPublicOrigin, resolvePublicOrigin } from "@/lib/public-origin";
+import { buildReceiptLineMessage } from "@/lib/line/receipt-image";
 import { branchLineToken, branchLineSecret } from "@/lib/line/branch-line-config";
 import { branchOwnerKey } from "@/lib/branch-ownership";
 import { CONTRACT_SIGN_POSTBACK } from "@/lib/line/contract-signing";
@@ -16,8 +17,7 @@ import { verifyLinePayment } from "@/lib/line/verify-payment";
 import { formatReceiptNumber } from "@/lib/line/receipt-delivery";
 import {
   attachQuickReplyToLast,
-  buildInvoiceFlexMessage,
-  buildReceiptFlexMessage,
+  buildInvoiceMessages,
   buildRepairTicketFlexMessage,
   buildChooseBuildingFlexMessage,
   CHOOSE_BUILDING_POSTBACK,
@@ -274,6 +274,16 @@ export async function POST(req: NextRequest) {
             const requestedRoom = roomMatch[1];
             console.log(`[LINE-WEBHOOK] Attempting room binding: room=${requestedRoom} user=${userId}`);
 
+            // มีหลายอาคารแต่ยังไม่ได้เลือก → ห้ามเดาอาคาร ให้เลือกอาคารก่อนแล้วค่อยพิมพ์เลขห้อง
+            if (resolved.contexts.length > 1 && !getChosenBuilding(userId)) {
+              const buildings = resolved.contexts.map((c) => ({ id: c.propId, name: c.branchName }));
+              await sendReply([
+                { type: "text", text: `กรุณาเลือกอาคารที่คุณพักอยู่ก่อนครับ 🏢\nแล้วพิมพ์เลขห้อง ${requestedRoom} อีกครั้ง` },
+                buildChooseBuildingFlexMessage(buildings),
+              ]);
+              continue;
+            }
+
             // กันผูกซ้ำ: ห้องที่ผูก LINE คนอื่นอยู่ / LINE ที่ผูกห้องอื่นอยู่ — ผูกใหม่ได้เมื่อผู้เช่าเดิมย้ายออกแล้ว
             const conflict = DatabaseService.checkLineBindingConflict(activePropId, requestedRoom, userId);
             if (!conflict.ok) {
@@ -289,6 +299,43 @@ export async function POST(req: NextRequest) {
                     conflict.reason === "room_taken"
                       ? `⚠️ ${where} ผูกกับบัญชี LINE อื่นไว้แล้วครับ\n\nหากคุณเป็นผู้เช่าห้องนี้ กรุณาติดต่อผู้จัดการหอพักครับ`
                       : `⚠️ บัญชี LINE นี้ผูกกับ${where} อยู่แล้วครับ\n\n1 บัญชี LINE ผูกได้ 1 ห้อง หากย้ายห้อง กรุณาติดต่อผู้จัดการหอพักครับ`,
+                  quickReply: getDefaultQuickReply(),
+                },
+              ]);
+              continue;
+            }
+
+            // ตรวจว่าอาคารที่เลือกมีห้องนี้จริงไหม / มีผู้เช่าอยู่ไหม — ก่อนผูก (แจ้งให้ชัดว่าผิดตรงไหน)
+            const branchRooms = await DatabaseService.getRooms(activePropId);
+            const targetRoom =
+              branchRooms.find((r) => r.roomNumber.trim().toLowerCase() === requestedRoom.trim().toLowerCase()) ||
+              branchRooms.find((r) => DatabaseService.isRoomNumberMatch(r.roomNumber, requestedRoom));
+            if (!targetRoom) {
+              const examples = [...branchRooms]
+                .map((r) => r.roomNumber)
+                .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+                .slice(0, 6);
+              const notFound: any[] = [
+                {
+                  type: "text",
+                  text:
+                    `❌ ${branchName} ไม่มีห้อง "${requestedRoom}" ครับ\n\n` +
+                    (examples.length ? `ห้องในอาคารนี้ เช่น ${examples.join(", ")}\n` : "") +
+                    `กรุณาตรวจเลขห้องแล้วพิมพ์ใหม่อีกครั้งครับ` +
+                    (resolved.contexts.length > 1 ? `\n\nหากเลือกอาคารผิด กดเลือกอาคารใหม่ได้ด้านล่างครับ` : ""),
+                },
+              ];
+              if (resolved.contexts.length > 1) {
+                notFound.push(buildChooseBuildingFlexMessage(resolved.contexts.map((c) => ({ id: c.propId, name: c.branchName }))));
+              }
+              await sendReply(attachQuickReplyToLast(notFound));
+              continue;
+            }
+            if (!targetRoom.currentTenant) {
+              await sendReply([
+                {
+                  type: "text",
+                  text: `⚠️ ห้อง ${targetRoom.roomNumber} (${branchName}) ยังไม่มีผู้เช่าลงทะเบียนในระบบครับ\n\nหากคุณเพิ่งย้ายเข้า กรุณาติดต่อผู้จัดการหอพักเพื่อลงทะเบียนเข้าพักก่อน แล้วพิมพ์เลขห้องอีกครั้งครับ 🏢`,
                   quickReply: getDefaultQuickReply(),
                 },
               ]);
@@ -333,8 +380,7 @@ export async function POST(req: NextRequest) {
                   console.warn("[LINE-WEBHOOK] PromptPay QR generation error:", e);
                 }
 
-                const flexInvoice = buildInvoiceFlexMessage(latestInv, property, settings, qrDataUrl);
-                replyTexts.push(flexInvoice as any);
+                replyTexts.push(...(buildInvoiceMessages(latestInv, property, settings, qrDataUrl) as any[]));
               }
 
               await sendReply(attachQuickReplyToLast(replyTexts));
@@ -385,8 +431,7 @@ export async function POST(req: NextRequest) {
                 qrUrl = generatePromptPayQRCodeUrl(promptpayNumber, unpaid.totalAmount);
               } catch (e) { }
 
-              const invFlex = buildInvoiceFlexMessage(unpaid, property, settings, qrUrl);
-              await sendReply([invFlex]);
+              await sendReply(buildInvoiceMessages(unpaid, property, settings, qrUrl));
             } else {
               await sendReply([
                 {
@@ -520,12 +565,16 @@ export async function POST(req: NextRequest) {
             const replies: any[] = [{ type: "text", text: result.message }];
             if (result.amount !== undefined) {
               replies.push(
-                buildReceiptFlexMessage(
-                  { ...unpaid, paidAmount: result.amount, status: "paid" },
-                  formatReceiptNumber(unpaid.invoiceNumber),
-                  result.amount,
-                  branchName
-                )
+                buildReceiptLineMessage({
+                  invoice: { ...unpaid, paidAmount: result.amount, status: "paid", paymentMethod: unpaid.paymentMethod || "transfer" },
+                  receiptNumber: formatReceiptNumber(unpaid.invoiceNumber),
+                  paidAmount: result.amount,
+                  branchName,
+                  branchInfo: { address: settings?.address || property?.address, phone: settings?.phone || property?.phone },
+                  propId: activePropId,
+                  channelAccessToken,
+                  publicOrigin: await resolvePublicOrigin(req).catch(() => ""),
+                })
               );
             }
             const sendRes = await sendReply(attachQuickReplyToLast(replies));

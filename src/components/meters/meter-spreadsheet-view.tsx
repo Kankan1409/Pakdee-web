@@ -96,13 +96,25 @@ export function MeterSpreadsheetView({
 
   // Initialize Entry Rows from rooms
   useEffect(() => {
+    // รอบเดือนนี้จดแล้ว → แสดงเลขที่จดไว้ (ก่อน = เลขต้นเดือน, ใหม่ = เลขที่จด) ให้หน่วย/ยอดเงินคำนวณต่อได้
+    const thisMonth = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }).slice(0, 7);
+    const savedThisMonth = new Map<string, MeterReadingRecord>();
+    [...historyRecords]
+      .filter((h) => (normalizeYearMonth(h.billing_month) || h.billing_month) === thisMonth)
+      .sort((a, b) => String(a.recorded_at).localeCompare(String(b.recorded_at)))
+      .forEach((h) => savedThisMonth.set(h.room_id, h)); // ล่าสุดทับ
     setRows(
       rooms.map((r) => {
+        const saved = savedThisMonth.get(r.id);
+        // ใช้เลขที่จดเดือนนี้ เฉพาะเมื่อยังเป็นเลขล่าสุดของห้อง (ไม่มีการเปลี่ยน/รีเซ็ตหลังจากนั้น)
+        const useSaved =
+          saved &&
+          Number(saved.electric_curr) === Number(r.currentElectricMeter) &&
+          Number(saved.water_curr) === Number(r.currentWaterMeter);
         const daily = dailyBookings?.find(
           (b) => b.roomNumber === r.roomNumber && (b.status === "confirmed" || b.status === "checked_in")
         );
         const isDaily = r.status === "daily" || Boolean(daily);
-        const hasTenant = Boolean(r.currentTenant) || Boolean(daily);
         const tenantDisplayName = daily
           ? `${daily.guestName} (ผู้เช่ารายวัน)`
           : r.currentTenant
@@ -113,14 +125,15 @@ export function MeterSpreadsheetView({
           roomNumber: r.roomNumber,
           tenantName: tenantDisplayName,
           isDaily,
-          electricPrev: r.currentElectricMeter,
-          electricCurr: isDaily ? r.currentElectricMeter : r.currentElectricMeter + (hasTenant ? 25 : 0),
-          waterPrev: r.currentWaterMeter,
-          waterCurr: isDaily ? r.currentWaterMeter : r.currentWaterMeter + (hasTenant ? 4 : 0),
+          // เลขจดใหม่ตั้งต้น = เลขมิเตอร์ล่าสุดจริง (ไม่เดา +25 / +4 ให้แล้ว)
+          electricPrev: useSaved ? Number(saved!.electric_prev) : r.currentElectricMeter,
+          electricCurr: r.currentElectricMeter,
+          waterPrev: useSaved ? Number(saved!.water_prev) : r.currentWaterMeter,
+          waterCurr: r.currentWaterMeter,
         };
       })
     );
-  }, [rooms, dailyBookings]);
+  }, [rooms, dailyBookings, historyRecords]);
 
   // Load meter reading history
   const loadHistory = async () => {
@@ -238,8 +251,70 @@ export function MeterSpreadsheetView({
   // Available unique months from history
   const [recheckModalOpen, setRecheckModalOpen] = useState(false);
 
+  // ---------- รีเซ็ตมิเตอร์ (เปลี่ยนมิเตอร์ใหม่ / มิเตอร์วนกลับ) — ต้องใส่รหัสผ่านเข้าระบบ กันกดโดน ----------
+  const [resetRoomId, setResetRoomId] = useState<string | null>(null);
+  const [resetElectric, setResetElectric] = useState(true);
+  const [resetWater, setResetWater] = useState(false);
+  const [resetElecStart, setResetElecStart] = useState("0");
+  const [resetWaterStart, setResetWaterStart] = useState("0");
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetError, setResetError] = useState("");
+  const resetRow = rows.find((r) => r.roomId === resetRoomId) || null;
+  const openReset = (roomId: string) => {
+    setResetRoomId(roomId);
+    setResetElectric(true);
+    setResetWater(false);
+    setResetElecStart("");
+    setResetWaterStart("");
+    setResetPassword("");
+    setResetError("");
+  };
+  const confirmReset = () => {
+    if (!resetRow) return;
+    let saved = "";
+    try {
+      saved = localStorage.getItem("pakdee_user_password") || "";
+    } catch {}
+    if (!saved) {
+      setResetError("ไม่พบรหัสผ่านของบัญชีในเครื่องนี้ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่ก่อน");
+      return;
+    }
+    if (resetPassword !== saved) {
+      setResetError("รหัสผ่านไม่ถูกต้อง");
+      return;
+    }
+    if (!resetElectric && !resetWater) {
+      setResetError("เลือกอย่างน้อย 1 มิเตอร์ (ไฟ หรือ น้ำ)");
+      return;
+    }
+    const elecStart = Number(resetElecStart);
+    const waterStart = Number(resetWaterStart);
+    if ((resetElectric && resetElecStart.trim() === "") || (resetWater && resetWaterStart.trim() === "")) {
+      setResetError("กรุณาใส่เลขที่หน้าปัดมิเตอร์ตอนนี้");
+      return;
+    }
+    if ((resetElectric && (!Number.isFinite(elecStart) || elecStart < 0)) || (resetWater && (!Number.isFinite(waterStart) || waterStart < 0))) {
+      setResetError("เลขเริ่มต้นของมิเตอร์ใหม่ต้องเป็นตัวเลข 0 ขึ้นไป");
+      return;
+    }
+    // เลขก่อนหน้าของห้องนี้ = เลขเริ่มต้นของมิเตอร์ใหม่ (บันทึกจริงตอนกด "บันทึกเลขมิเตอร์")
+    setRows((prev) =>
+      prev.map((r) =>
+        r.roomId === resetRow.roomId
+          ? {
+              ...r,
+              ...(resetElectric ? { electricPrev: elecStart, electricCurr: elecStart } : {}),
+              ...(resetWater ? { waterPrev: waterStart, waterCurr: waterStart } : {}),
+            }
+          : r
+      )
+    );
+    setResetRoomId(null);
+    globalPopup.info("ตั้งเลขเริ่มต้นแล้ว", `ห้อง ${resetRow.roomNumber}: จดเลขใหม่ แล้วกด "บันทึกเลขมิเตอร์ทั้งหมด" เพื่อบันทึกลงระบบ`);
+  };
+
   const handleSaveAll = () => {
-    // If any meter reading is lower than previous, prompt Recheck Confirmation Popup
+    // เลขใหม่น้อยกว่าเลขก่อน = ห้ามบันทึก (หน่วยติดลบ) → ต้องแก้เลข หรือรีเซ็ตมิเตอร์ก่อน
     if (hasDecreasedMeters) {
       setRecheckModalOpen(true);
       return;
@@ -356,7 +431,7 @@ export function MeterSpreadsheetView({
             )}
             <span>
               {hasDecreasedMeters
-                ? `บันทึกมิเตอร์ (มี ${decreasedRows.length} ห้องเลขลดลง - คลิกเพื่อ Recheck)`
+                ? `มี ${decreasedRows.length} ห้องเลขน้อยกว่าครั้งก่อน — แก้ก่อนบันทึก`
                 : `บันทึกเลขมิเตอร์ทั้งหมด (${rows.length} ห้อง)`}
             </span>
           </button>
@@ -591,6 +666,16 @@ export function MeterSpreadsheetView({
                             <span className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-800 text-white font-bold text-xs shadow-2xs font-mono">
                               {row.roomNumber}
                             </span>
+                            {!row.isDaily && (
+                              <button
+                                type="button"
+                                onClick={() => openReset(row.roomId)}
+                                className="block mt-1.5 text-[10px] text-slate-400 hover:text-rose-600 underline cursor-pointer"
+                                title="ตั้งเลขเริ่มต้น (เริ่มใช้ระบบกลางคัน) / เปลี่ยนมิเตอร์ใหม่ — ต้องใส่รหัสผ่าน"
+                              >
+                                ตั้งเลขเริ่มต้น / รีเซ็ต
+                              </button>
+                            )}
                           </td>
                           <td className="p-3 font-medium border-r border-[var(--border)]">
                             {row.tenantName === "(ห้องว่าง)" ? (
@@ -637,6 +722,7 @@ export function MeterSpreadsheetView({
                                     type="number"
                                     value={row.electricCurr}
                                     placeholder={String(row.electricPrev)}
+                                    min={row.electricPrev}
                                     onChange={(e) => handleElectricChange(row.roomId, e.target.value)}
                                     className={`w-28 px-3 py-1.5 rounded-xl text-center font-mono font-bold text-sm transition-all ${
                                       isElecDecreased
@@ -699,6 +785,7 @@ export function MeterSpreadsheetView({
                                     type="number"
                                     value={row.waterCurr}
                                     placeholder={String(row.waterPrev)}
+                                    min={row.waterPrev}
                                     onChange={(e) => handleWaterChange(row.roomId, e.target.value)}
                                     className={`w-28 px-3 py-1.5 rounded-xl text-center font-mono font-bold text-sm transition-all ${
                                       isWaterDecreased
@@ -990,6 +1077,64 @@ export function MeterSpreadsheetView({
         </div>
       )}
 
+      {/* รีเซ็ตมิเตอร์ (ต้องใส่รหัสผ่าน) */}
+      {resetRow && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-black/70" onClick={() => setResetRoomId(null)} />
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border-2 border-rose-500/40 rounded-3xl p-6 shadow-2xl z-10 space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">ตั้งเลขเริ่มต้น / รีเซ็ตมิเตอร์ ห้อง {resetRow.roomNumber}</h3>
+              <button type="button" onClick={() => setResetRoomId(null)} className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">
+              ใส่ <b>เลขที่หน้าปัดมิเตอร์ตอนนี้</b> เป็นเลขเริ่มต้น — ไม่คิดเงินหน่วยที่ใช้ไปก่อนหน้า
+              <br />• เริ่มใช้ระบบกลางคัน (มิเตอร์มีเลขเก่าอยู่แล้ว) • เปลี่ยนมิเตอร์ใหม่ • มิเตอร์วนกลับไปเริ่มใหม่
+            </p>
+            <div className="space-y-2">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={resetElectric} onChange={(e) => setResetElectric(e.target.checked)} />
+                <span className="font-semibold">มิเตอร์ไฟ</span>
+                <span className="text-slate-400">(เดิม {resetRow.electricPrev})</span>
+                <span className="ml-auto">เลขตอนนี้</span>
+                <input type="number" min={0} disabled={!resetElectric} placeholder="เลขมิเตอร์" value={resetElecStart} onChange={(e) => setResetElecStart(e.target.value)} className="w-24 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-right font-mono disabled:opacity-40" />
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={resetWater} onChange={(e) => setResetWater(e.target.checked)} />
+                <span className="font-semibold">มิเตอร์น้ำ</span>
+                <span className="text-slate-400">(เดิม {resetRow.waterPrev})</span>
+                <span className="ml-auto">เลขตอนนี้</span>
+                <input type="number" min={0} disabled={!resetWater} placeholder="เลขมิเตอร์" value={resetWaterStart} onChange={(e) => setResetWaterStart(e.target.value)} className="w-24 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-right font-mono disabled:opacity-40" />
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="font-semibold">รหัสผ่านเข้าระบบ (กันกดโดน)</span>
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={resetPassword}
+                onChange={(e) => {
+                  setResetPassword(e.target.value);
+                  setResetError("");
+                }}
+                onKeyDown={(e) => e.key === "Enter" && confirmReset()}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+              />
+            </label>
+            {resetError && <div className="text-rose-600 font-semibold">{resetError}</div>}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button type="button" onClick={() => setResetRoomId(null)} className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer">
+                ยกเลิก
+              </button>
+              <button type="button" onClick={confirmReset} disabled={!resetPassword} className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-40 cursor-pointer">
+                ยืนยันตั้งเลขเริ่มต้น
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Recheck Confirmation Modal */}
       {recheckModalOpen && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
@@ -1023,7 +1168,7 @@ export function MeterSpreadsheetView({
                 เลขมิเตอร์ลดลงกว่าครั้งก่อน ({decreasedRows.length} ห้อง)
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                ระบบตรวจพบว่ามีห้องพักที่กรอกตัวเลขน้อยกว่าครั้งก่อน กรุณา Recheck ว่าเป็นการเปลี่ยนมิเตอร์ใหม่ หรือมีการคีย์ตัวเลขผิดพลาดหรือไม่:
+                เลขจดใหม่ต้องไม่น้อยกว่าเลขก่อนหน้า (หน่วยติดลบไม่ได้) — ถ้าพิมพ์ผิดให้แก้เลข / ถ้าเปลี่ยนมิเตอร์ใหม่ ให้กดปุ่ม "ตั้งเลขเริ่มต้น / รีเซ็ต" ใต้เลขห้อง (ต้องใส่รหัสผ่าน):
               </p>
             </div>
 
@@ -1090,17 +1235,7 @@ export function MeterSpreadsheetView({
               >
                 กลับไปแก้ไข / ตรวจสอบ
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRecheckModalOpen(false);
-                  executeSave();
-                }}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-amber-950 font-bold text-xs shadow-lg shadow-amber-500/25 transition cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>ยืนยันตัวเลขลดลง และบันทึกต่อ</span>
-              </button>
+
             </div>
           </div>
         </div>

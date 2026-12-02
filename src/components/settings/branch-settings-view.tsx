@@ -7,6 +7,7 @@ import { LineRemindersPanel } from "@/components/settings/line-reminders-panel";
 import { isValidPromptPayTarget } from "@/lib/promptpay";
 import { isValidHttpsUrl, isValidBankAccount } from "@/lib/validators";
 import { globalPopup } from "@/lib/popup-context";
+import { SignaturePadModal } from "@/components/settings/signature-pad-modal";
 import {
   Settings,
   Building,
@@ -118,6 +119,8 @@ export function BranchSettingsView({
   ];
 
   const signatureInputRef = useRef<HTMLInputElement>(null);
+  // เซ็นลายเซ็นเจ้าของบนหน้าจอ เก็บไว้ใช้บนสัญญา/ใบเสร็จ
+  const [signPadOpen, setSignPadOpen] = useState(false);
   const stampInputRef = useRef<HTMLInputElement>(null);
 
   const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1022,6 +1025,13 @@ export function BranchSettingsView({
                       </button>
                       <button
                         type="button"
+                        onClick={() => setSignPadOpen(true)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-semibold transition cursor-pointer"
+                      >
+                        ✍️ เซ็นใหม่
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleChange("signatureUrl", "")}
                         className="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 text-xs font-semibold transition cursor-pointer"
                       >
@@ -1041,7 +1051,26 @@ export function BranchSettingsView({
                     <div className="text-[10px] text-[var(--muted)]">รองรับ PNG, JPG, WebP</div>
                   </div>
                 )}
+                {!formData.signatureUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setSignPadOpen(true)}
+                    className="w-full px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    ✍️ หรือเซ็นบนหน้าจอเลย
+                  </button>
+                )}
               </div>
+              <SignaturePadModal
+                open={signPadOpen}
+                title="ลายเซ็นผู้มีอำนาจ / เจ้าของหอพัก"
+                onClose={() => setSignPadOpen(false)}
+                onSave={(dataUrl) => {
+                  handleChange("signatureUrl", dataUrl);
+                  setSignPadOpen(false);
+                  globalPopup.info("ได้ลายเซ็นแล้ว", 'กด "บันทึกการตั้งค่า" ด้านล่างเพื่อเก็บลายเซ็นนี้ไว้ใช้บนสัญญาและใบเสร็จ');
+                }}
+              />
 
               {/* Stamp Upload Card */}
               <div className="p-5 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--card)] text-center space-y-3 transition hover:border-emerald-500/50">

@@ -85,14 +85,20 @@ export function BroadcastLineView({
     }
   };
 
-  const getRecipientCount = () => {
+  const getRecipientRooms = () => {
     const currentRooms = rooms.filter((r) => r.currentTenant && ["occupied", "overdue", "daily"].includes(r.status));
-    if (targetType === "all") return currentRooms.length;
+    if (targetType === "all") return currentRooms;
     if (targetType === "floor") {
-      return currentRooms.filter((r) => r.floor.toString() === selectedFloor).length;
+      return currentRooms.filter((r) => r.floor.toString() === selectedFloor);
     }
-    return currentRooms.filter((r) => selectedRooms.includes(r.roomNumber) || selectedRooms.includes(r.id)).length;
+    return currentRooms.filter((r) => selectedRooms.includes(r.roomNumber) || selectedRooms.includes(r.id));
   };
+  const getRecipientCount = () => getRecipientRooms().length;
+  // ห้องที่ผู้เช่ายังไม่ได้ผูก LINE → ส่งประกาศไม่ถึง (แสดงให้เห็นว่าห้องไหนขาด)
+  const unlinkedRooms = getRecipientRooms().filter((r) => {
+    const uid = (r.currentTenant?.lineUserId || r.currentTenant?.lineId || "").trim();
+    return !uid.startsWith("U");
+  });
 
   const handleSend = async () => {
     if (!title.trim() || !message.trim()) return;
@@ -283,7 +289,13 @@ export function BroadcastLineView({
           {/* Action Button */}
           <div className="flex items-center justify-between pt-3 border-t border-[var(--border)]">
             <div className="text-xs text-[var(--muted)]">
-              ผู้เช่าปัจจุบันในกลุ่ม: <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{getRecipientCount()} ห้อง</strong> (ส่งเฉพาะผู้ที่ผูก LINE)
+              ผู้เช่าปัจจุบันในกลุ่ม: <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{getRecipientCount()} ห้อง</strong>
+              {" "}· ผูก LINE แล้ว <strong className="font-bold">{getRecipientCount() - unlinkedRooms.length} ห้อง</strong> (ส่งถึงเฉพาะห้องที่ผูก LINE)
+              {unlinkedRooms.length > 0 && (
+                <span className="block text-amber-600 dark:text-amber-400 mt-0.5">
+                  ⚠️ ยังไม่ผูก LINE: {unlinkedRooms.map((r) => `ห้อง ${r.roomNumber}`).join(", ")} — ให้ผู้เช่าพิมพ์เลขห้องในแชท LINE OA ก่อน
+                </span>
+              )}
             </div>
 
             <button

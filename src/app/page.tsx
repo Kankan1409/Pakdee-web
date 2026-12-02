@@ -1930,6 +1930,7 @@ export default function HomePage() {
       }
 
       // 5. ส่ง Digital Receipt เข้า LINE ผู้เช่าอัตโนมัติ (ถ้าผู้เช่าผูกบัญชี LINE ไว้แล้ว)
+      //    (รวมเงินสด) เป็นใบเสร็จแบบเดียวกับหน้า "ระบบออกใบเสร็จรับเงิน" — ส่งซ้ำได้จากหน้านั้น
       fetch("/api/line/notify-slip", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1937,11 +1938,12 @@ export default function HomePage() {
           invoiceId,
           action: "approve",
           propertyId: property.id,
+          paymentMethod,
         }),
       }).catch((err) => console.warn("[NOTIFY-SLIP] Notify approve failed:", err));
 
       showToast(
-        `✓ รับชำระเงิน${paymentMethod === "cash" ? "สด" : ""} ห้อง ${targetInv.roomNumber} (฿${totalAmount.toLocaleString()}) เรียบร้อยแล้ว`,
+        `✓ รับชำระเงิน${paymentMethod === "cash" ? "สด" : ""} ห้อง ${targetInv.roomNumber} (฿${totalAmount.toLocaleString()}) เรียบร้อยแล้ว — ส่งใบเสร็จเข้า LINE ผู้เช่าให้อัตโนมัติ`,
         "success"
       );
     } catch (err: any) {
@@ -2567,7 +2569,7 @@ export default function HomePage() {
             : r
         )
       );
-      await DatabaseService.assignTenantToRoom(finalTenant.id, tenantData.roomId, leaseEndDate);
+      await DatabaseService.assignTenantToRoom(finalTenant.id, tenantData.roomId, leaseEndDate, tenantData.startDate || undefined);
 
       // Create contract record
       const actualDeposit = tenantData.hasDeposit !== false
@@ -2793,6 +2795,24 @@ export default function HomePage() {
 
           // บันทึกเลขมิเตอร์ล่าสุด ณ วันย้ายออก
           await DatabaseService.saveMeterReading(targetRoom.id, elecCurr, waterCurr, elecPrev, waterPrev);
+
+          // คืนเงินมัดจำ/เงินประกันให้ผู้เช่า → บันทึกเป็นรายจ่ายหมวด "คืนเงินมัดจำ" ในบัญชีอัตโนมัติ
+          if (netRefund > 0) {
+            try {
+              const refund = await DatabaseService.addExpense({
+                propertyId: property.id,
+                category: "deposit_refund",
+                title: `คืนเงินมัดจำ/เงินประกัน ห้อง ${targetRoom.roomNumber}`,
+                amount: netRefund,
+                date: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }),
+                paidTo: targetRoom.currentTenant?.fullName || "ผู้เช่าย้ายออก",
+                notes: `เงินประกัน ${deposit} - หักค่าใช้จ่าย ${totalDeductions}`,
+              });
+              setExpenses((prev) => [refund, ...prev]);
+            } catch (e) {
+              console.warn("[CHECKOUT] record deposit refund failed:", e);
+            }
+          }
 
           const freshInvs = await DatabaseService.getInvoices(property.id);
           setInvoices(freshInvs);
@@ -3496,6 +3516,25 @@ export default function HomePage() {
             <ReceiptsListView
               invoices={invoices}
               onOpenReceipt={(inv) => setReceiptInvoice(inv)}
+              onSendReceiptLine={async (inv) => {
+                try {
+                  const res = await fetch("/api/line/notify-slip", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ invoiceId: inv.id, action: "receipt", propertyId: property.id, paymentMethod: inv.paymentMethod }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (data.notified) {
+                    showToast(`ส่งใบเสร็จห้อง ${inv.roomNumber} เข้า LINE ผู้เช่าแล้ว`, "success");
+                    return true;
+                  }
+                  showToast(data.message || data.error || "ส่งใบเสร็จเข้า LINE ไม่สำเร็จ", "warning");
+                  return false;
+                } catch {
+                  showToast("ส่งใบเสร็จเข้า LINE ไม่สำเร็จ (เชื่อมต่อเซิร์ฟเวอร์ไม่ได้)", "error");
+                  return false;
+                }
+              }}
             />
           )}
 

@@ -23,8 +23,7 @@ import {
 import { formatCurrency, formatDateThai, localDateISO } from "@/lib/utils";
 import { isDateAfter, isValidThaiPhone, formatThaiPhone } from "@/lib/validators";
 import { numberToThaiBahtText, STANDARD_14_CLAUSES } from "@/components/contracts/contract-print-view";
-import { requestContractAddenda, requestContractSign } from "@/lib/payment-slips-client";
-import { ContractAddendaModal } from "@/components/contracts/contract-addenda-modal";
+import { requestContractSign } from "@/lib/payment-slips-client";
 import { ReviseContractModal, describeContractChanges } from "@/components/contracts/revise-contract-modal";
 
 interface ContractManagementViewProps {
@@ -89,17 +88,6 @@ export function ContractManagementView({
       const map = new Map<string, SignRequestStatus>();
       for (const r of (data.requests || []) as SignRequestStatus[]) map.set(r.contract_number, r);
       setSignRequests(map);
-      // จำนวนบันทึกแนบท้าย (ไม่นับที่ยกเลิก) ต่อสัญญา — แสดงบนปุ่มในแถว
-      try {
-        const add = await requestContractAddenda(propertyId, "list");
-        const counts = new Map<string, number>();
-        for (const a of (add.addenda || []) as { contract_number: string; status: string }[]) {
-          if (a.status !== "cancelled") counts.set(a.contract_number, (counts.get(a.contract_number) || 0) + 1);
-        }
-        setAddendaCounts(counts);
-      } catch {
-        // ยังไม่ได้รัน SQL ของบันทึกแนบท้าย
-      }
     } catch {
       // ยังไม่ได้รัน SQL หรือออฟไลน์ — ปุ่มเซ็นที่หอยังใช้ได้ตามปกติ
     }
@@ -181,8 +169,6 @@ export function ContractManagementView({
   const [signingContract, setSigningContract] = useState<ContractItem | null>(null);
   /** who is drawing in the signature pad: the tenant (at the dorm) or the landlord */
   const [signingRole, setSigningRole] = useState<"tenant" | "landlord">("tenant");
-  const [addendaContract, setAddendaContract] = useState<ContractItem | null>(null);
-  const [addendaCounts, setAddendaCounts] = useState<Map<string, number>>(new Map());
   // สัญญาฉบับแก้ไข: ฉบับที่กำลังแก้ / ประวัติสัญญา (ทุกฉบับของสัญญาเดียวกัน)
   const [reviseContract, setReviseContract] = useState<ContractItem | null>(null);
   const [historyRoot, setHistoryRoot] = useState<string | null>(null);
@@ -245,7 +231,16 @@ export function ContractManagementView({
       );
     }
     return true;
-  });
+  })
+    // สัญญาเดียวกัน (ฉบับเดิม + ฉบับแก้ไข R1, R2, ...) แสดงแถวเดียว = ฉบับล่าสุด — ฉบับอื่นดูในปุ่ม "ประวัติ"
+    .filter((c, _i, list) => {
+      const revNo = (x: ContractItem) =>
+        Number(x.revision ?? x.contractNumber.match(/-R(\d+)$/i)?.[1] ?? 0) || 0;
+      const latest = list
+        .filter((x) => familyOf(x) === familyOf(c))
+        .sort((a, b) => revNo(b) - revNo(a) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true }))[0];
+      return latest === c;
+    });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -587,15 +582,6 @@ export function ContractManagementView({
                           title="ดูสัญญาทุกฉบับ (ฉบับเดิมและฉบับแก้ไข)"
                         >
                           ประวัติ ({contracts.filter((x) => familyOf(x) === familyOf(c)).length})
-                        </button>
-                      )}
-                      {c.signatureUrl && c.status === "active" && propertyId && (
-                        <button
-                          onClick={() => setAddendaContract(c)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 hover:bg-teal-100 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300 font-semibold text-[11px] border border-teal-200 dark:border-teal-800 transition cursor-pointer"
-                          title="บันทึกแนบท้ายสัญญา (เพิ่มรายการ เช่น เพิ่มเช่าตู้เย็น) ให้ผู้เช่าเซ็นเฉพาะบันทึกนี้"
-                        >
-                          {addendaCounts.get(c.contractNumber) ? `แนบท้าย (${addendaCounts.get(c.contractNumber)})` : "+ แนบท้าย"}
                         </button>
                       )}
                       <button
@@ -1470,18 +1456,6 @@ export function ContractManagementView({
         </div>
       )}
 
-      {/* บันทึกแนบท้ายสัญญา */}
-      {addendaContract && propertyId && (
-        <ContractAddendaModal
-          contract={addendaContract}
-          propertyId={propertyId}
-          landlordName={landlordName}
-          landlordSignatureUrl={addendaContract.landlordSignatureUrl || landlordSignatureUrl}
-          onClose={() => setAddendaContract(null)}
-          onShowToast={onShowToast}
-        />
-      )}
-
       {/* E-Signature Drawing Modal */}
       {signingContract && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4 animate-in fade-in duration-150">
@@ -1535,6 +1509,26 @@ export function ContractManagementView({
                   </div>
                 )}
               </div>
+
+              {signingRole === "landlord" && landlordSignatureUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    // ใช้ลายเซ็นเจ้าของที่บันทึกไว้ในตั้งค่า (ลายเซ็น & ตราประทับ)
+                    onUpdateLandlordSignature?.(signingContract.id, landlordSignatureUrl);
+                    if (previewContract && previewContract.id === signingContract.id) {
+                      setPreviewContract({ ...previewContract, landlordSignatureUrl });
+                    }
+                    setSigningContract(null);
+                    setSigningRole("tenant");
+                  }}
+                  className="w-full flex items-center justify-center gap-3 px-3 py-2.5 rounded-xl border-2 border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 text-xs font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={landlordSignatureUrl} alt="ลายเซ็นที่บันทึกไว้" className="h-8 max-w-[120px] object-contain" />
+                  <span>ใช้ลายเซ็นที่บันทึกไว้</span>
+                </button>
+              )}
 
               <div className="flex items-center justify-between pt-2">
                 <button

@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { Room, Tenant, ContractItem, Invoice, DailyBooking, tenantTypeOf } from "@/types/dormitory";
-import { bookingsOfTenant, contractsOfTenant, roomOfTenant } from "@/lib/tenant-links";
+import { bookingsOfTenant, claimLegacyContracts, contractsOfTenant, roomOfTenant } from "@/lib/tenant-links";
 import { Users, Plus, Search, X, Eye } from "lucide-react";
 import { TenantDetailModal, TenantDetailTarget } from "@/components/tenants/tenant-detail-modal";
 
@@ -51,6 +51,8 @@ export function TenantsListView({
   const [dateTo, setDateTo] = useState<string>("");
   const [detailTarget, setDetailTarget] = useState<TenantDetailTarget | null>(null);
 
+  const legacyClaimsForModal = useMemo(() => claimLegacyContracts(tenants, contracts, rooms), [tenants, contracts, rooms]);
+
   const { combinedList, filteredList, monthlyCount, dailyCount } = useMemo(() => {
     // ประเภท (รายเดือน/รายวัน) มาจาก tenants.tenant_type ที่ตั้งตอนสร้างเท่านั้น
     // ผู้เช่า ↔ ห้อง / สัญญา / การจอง ผูกกันด้วยรหัส (ดู src/lib/tenant-links.ts) ไม่ใช้เบอร์โทร
@@ -78,11 +80,14 @@ export function TenantsListView({
     const bookingIsActive = (b: DailyBooking) => b.status === "confirmed" || b.status === "checked_in";
     const claimedBookings = new Set<string>();
 
+    const legacyClaims = claimLegacyContracts(tenants, contracts, rooms);
+
     tenants.forEach((t) => {
       const type = tenantTypeOf(t);
       const liveRoom = roomOfTenant(t, rooms);
       const noteRoom = t.notes?.match(/ห้อง\s*([A-Za-z0-9_-]+)/)?.[1] || "";
-      const knownRoom = liveRoom?.roomNumber || t.roomNumber || "";
+      // ห้องของแถวนี้: ห้องที่อยู่ตอนนี้ → ห้องที่บันทึกไว้ตอนสร้าง (notes) → ค่าเดิมในเครื่อง
+      const knownRoom = liveRoom?.roomNumber || noteRoom || t.roomNumber || "";
       const lineAcc = t.Line_Acc || t.lineAcc || t.lineDisplayName || t.lineId || "";
 
       if (type === "daily") {
@@ -120,7 +125,7 @@ export function TenantsListView({
       }
 
       // Monthly: dates and Active status from this tenant's own contracts.
-      const ownContracts = contractsOfTenant(t, contracts, knownRoom || undefined).filter((c) => c.status !== "draft");
+      const ownContracts = contractsOfTenant(t, contracts, knownRoom || undefined, legacyClaims).filter((c) => c.status !== "draft");
       const latestContract = [...ownContracts].sort((a, b) => (toDateKey(a.startDate) < toDateKey(b.startDate) ? 1 : -1))[0];
       const hasOpenContract = ownContracts.some((c) => c.status === "active" || c.status === "pending_signature");
       const monthlyActive = Boolean(liveRoom) || hasOpenContract;
@@ -147,8 +152,9 @@ export function TenantsListView({
         vehiclePlate: t.vehiclePlate || "",
         emergencyContact: t.emergencyContact,
         depositAmount: t.depositAmount,
-        moveInDate: earliestStart,
-        moveOutDate: monthlyActive ? undefined : lastEnded,
+        // วันที่เก็บที่ตัวผู้เช่าก่อน (move_in_date / move_out_date) → ไม่มีค่อยดูจากสัญญา
+        moveInDate: t.moveInDate || earliestStart,
+        moveOutDate: monthlyActive ? undefined : t.moveOutDate || lastEnded,
         isActive: monthlyActive,
         tenant: t,
       });
@@ -426,6 +432,7 @@ export function TenantsListView({
         onClose={() => setDetailTarget(null)}
         rooms={rooms}
         contracts={contracts}
+        legacyClaims={legacyClaimsForModal}
         onViewContract={
           onViewContract
             ? (c) => {

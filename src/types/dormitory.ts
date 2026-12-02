@@ -69,6 +69,9 @@ export interface Tenant {
   address?: string;
   invoiceLang?: "TH" | "EN";
   notes?: string;
+  /** วันที่ย้ายเข้า / ย้ายออก (YYYY-MM-DD) เก็บที่ตัวผู้เช่า — tenants.move_in_date / move_out_date */
+  moveInDate?: string;
+  moveOutDate?: string;
   idCardImageUrl?: string;
   depositAmount?: number;
   hasTv?: boolean;
@@ -311,7 +314,7 @@ export interface ContractItem {
 export interface ExpenseItem {
   id: string;
   propertyId?: string;
-  category: "water" | "electric" | "repairs" | "internet" | "salary" | "supplies" | "other";
+  category: "water" | "electric" | "repairs" | "internet" | "salary" | "supplies" | "deposit_refund" | "other";
   title: string;
   amount: number;
   date: string;
