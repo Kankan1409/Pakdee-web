@@ -1,0 +1,5 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - generic "PAKDEE Apartment & Dormitory Management" [ref=e4]
+    - generic [ref=e31]: กำลังเริ่มต้นระบบจัดการหอพัก PAKDEE...
+  - button "Open Next.js Dev Tools" [ref=e39] [cursor=pointer]

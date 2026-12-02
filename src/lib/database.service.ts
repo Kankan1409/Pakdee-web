@@ -26,6 +26,7 @@ import {
 } from "@/lib/defaults";
 import { BranchItem } from "@/components/branch/branch-selector-view";
 import { supabase } from "@/lib/supabase";
+import { formatMeterTimestampThai } from "@/lib/utils";
 import { currentDbKey } from "@/lib/db-registry";
 import {
   syncKeyToRelationalTable,
@@ -1334,9 +1335,10 @@ export const DatabaseService = {
     return newRecords;
   },
 
-  async getMeterReadings(propertyId?: string): Promise<any[]> {
+  /** ค่าปกติไม่รวมรายการที่ถูกย้อนกลับ (voided) — ออกบิล/นับยอดใช้แบบนี้; หน้าประวัติขอ includeVoided เพื่อโชว์ครบ */
+  async getMeterReadings(propertyId?: string, opts?: { includeVoided?: boolean }): Promise<any[]> {
     const targetPropId = propertyId || this.getActivePropertyId();
-    const history = getLocal<any[]>(KEYS.METER_READINGS, []);
+    const history = getLocal<any[]>(KEYS.METER_READINGS, []).filter((m) => opts?.includeVoided || !m.voided_at);
     const allRooms = this.getAllRawRooms();
     const roomById = new Map<string, Room>();
     for (const r of allRooms) {
@@ -1382,8 +1384,86 @@ export const DatabaseService = {
       });
   },
 
-  async getLatestMeterReading(roomId: string, billingMonth?: string): Promise<any | null> {
+  /**
+   * ย้อนเลขมิเตอร์ที่บันทึกล่าสุดของห้อง (ผู้ใช้ยืนยันด้วยรหัสผ่านที่หน้าจดมิเตอร์แล้ว)
+   * ไม่ลบอะไรทิ้ง (ผู้ใช้สั่ง "ต้องเก็บ log ทุกอย่างไว้"): รายการนั้นถูก "ยกเลิก" (voided_at / voided_by)
+   * ยังอยู่ในประวัติ แต่ไม่นับยอด/ไม่ใช้ออกบิล + มิเตอร์ห้องกลับเป็นเลข "ก่อน" + บันทึก log
+   * ต้องรัน docs/supabase_meter_void.sql ก่อน (ไม่มีคอลัมน์ = ไม่ย้อน เพื่อไม่ให้เครื่องกับฐานไม่ตรงกัน)
+   * ผิดพลาด = throw Error ข้อความภาษาไทย
+   */
+  async undoMeterReading(readingId: string, roomId: string): Promise<{ electric: number; water: number }> {
     const history = getLocal<any[]>(KEYS.METER_READINGS, []);
+    const target = history.find((m) => String(m.id) === String(readingId) && !m.voided_at);
+    if (!target) throw new Error("ไม่พบรายการที่บันทึกไว้ — ลองรีเฟรชหน้าแล้วทำใหม่");
+    const electric = Number(target.electric_prev || 0);
+    const water = Number(target.water_prev || 0);
+    const voidedAt = new Date().toISOString();
+    const voidedBy = getSessionUser()?.name || "ผู้ใช้งาน";
+    const sameReading = (m: any) =>
+      m.room_id === target.room_id &&
+      Number(m.electric_prev || 0) === electric &&
+      Number(m.electric_curr || 0) === Number(target.electric_curr || 0) &&
+      Number(m.water_prev || 0) === water &&
+      Number(m.water_curr || 0) === Number(target.water_curr || 0);
+
+    // 1) ทำเครื่องหมายในฐานก่อน — ทำไม่ได้ = หยุด ไม่แตะอะไรในเครื่อง
+    const patch = { voided_at: voidedAt, voided_by: voidedBy };
+    let { data, error } = await supabase
+      .from("meter_readings")
+      .update(patch)
+      .or(`id.eq.${toUuid(readingId)},id.eq.${readingId}`)
+      .select("id");
+    if (!error && (!data || data.length === 0)) {
+      // รหัสในเครื่องไม่ตรงกับในฐาน: หาแถวของห้องนี้ที่มีเลขชุดเดียวกันและยังไม่ถูกยกเลิก
+      ({ data, error } = await supabase
+        .from("meter_readings")
+        .update(patch)
+        .eq("room_id", toUuid(roomId))
+        .eq("electric_prev", electric)
+        .eq("electric_curr", Number(target.electric_curr || 0))
+        .eq("water_prev", water)
+        .eq("water_curr", Number(target.water_curr || 0))
+        .is("voided_at", null)
+        .select("id"));
+    }
+    if (error) {
+      throw new Error(
+        /voided/.test(error.message)
+          ? "ฐานข้อมูลยังไม่รองรับการย้อนกลับ — รัน docs/supabase_meter_void.sql ใน Supabase ก่อน"
+          : `ย้อนกลับไม่สำเร็จ: ${error.message}`
+      );
+    }
+
+    // 2) เครื่องนี้: ทำเครื่องหมายยกเลิก (ไม่ลบ) + มิเตอร์ห้องกลับเป็นเลขเดิม
+    setLocal(
+      KEYS.METER_READINGS,
+      history.map((m) =>
+        !m.voided_at && (String(m.id) === String(readingId) || sameReading(m)) ? { ...m, ...patch } : m
+      )
+    );
+    const allRooms = this.getAllRawRooms();
+    const updatedRooms = allRooms.map((r) =>
+      r.id === roomId ? { ...r, currentElectricMeter: electric, currentWaterMeter: water } : r
+    );
+    setLocal(KEYS.ROOMS, updatedRooms);
+    try {
+      await syncRoomsToSupabase(updatedRooms);
+    } catch (err: any) {
+      console.warn("[MeterUndo] room sync warning:", err?.message);
+    }
+
+    const room = allRooms.find((r) => r.id === roomId);
+    await this.logActivity(
+      "UPDATE",
+      "METER",
+      `ย้อนกลับเลขมิเตอร์ห้อง ${room?.roomNumber || target.room_number || ""} เมื่อ ${formatMeterTimestampThai(voidedAt)} โดย ${voidedBy} (ยืนยันด้วยรหัสผ่าน): ไฟ ${target.electric_curr} → ${electric}, น้ำ ${target.water_curr} → ${water} · รายการที่ยกเลิกบันทึกเมื่อ ${formatMeterTimestampThai(target.recorded_at)} (ยังเก็บไว้ในประวัติ)`,
+      target.property_id || room?.propertyId || this.getActivePropertyId()
+    );
+    return { electric, water };
+  },
+
+  async getLatestMeterReading(roomId: string, billingMonth?: string): Promise<any | null> {
+    const history = getLocal<any[]>(KEYS.METER_READINGS, []).filter((m) => !m.voided_at);
     const month = billingMonth || new Date().toISOString().slice(0, 7);
     const found = history.find((m) => m.room_id === roomId && m.billing_month === month);
     if (found) return found;

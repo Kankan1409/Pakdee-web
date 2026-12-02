@@ -18,7 +18,6 @@ import {
   BarChart3,
   Settings,
   ShieldCheck,
-  TerminalSquare,
   ChevronDown,
   LogOut,
   Building,
@@ -198,25 +197,11 @@ export function Sidebar({
           label: "ตั้งค่าหอพัก & LINE OA",
           icon: Settings,
         },
-        {
-          // หน้า dev (/dev): ตั้ง LINE OA ทุกสาขา ทุกฐาน — เปิดแท็บใหม่ ต้องใส่รหัส DEV_PANEL_CODE
-          id: "dev",
-          label: "ตั้งค่า LINE OA (ผู้ดูแลระบบ)",
-          icon: TerminalSquare,
-          iconColor: "text-slate-500",
-          badgeText: "DEV",
-          badgeType: "info",
-        },
       ],
     },
   ];
 
   const handleNavClick = (tabId: string) => {
-    // หน้า dev อยู่นอกแอปหลัก (/dev) → เปิดแท็บใหม่ หน้าเดิมไม่หลุด
-    if (tabId === "dev") {
-      if (typeof window !== "undefined") window.open("/dev", "_blank", "noopener");
-      return;
-    }
     onTabChange(tabId);
     if (typeof window !== "undefined" && window.innerWidth < 768 && !isCollapsed && onToggleCollapse) {
       onToggleCollapse();

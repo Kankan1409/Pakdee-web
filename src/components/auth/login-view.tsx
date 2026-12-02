@@ -22,6 +22,7 @@ import {
   KeyRound,
   HelpCircle,
   UserPlus,
+  TerminalSquare,
 } from "lucide-react";
 
 export function LoginView() {
@@ -84,6 +85,15 @@ export function LoginView() {
         <PakdeeLogo size="sm" showText={true} variant="light" subtitle="ระบบบริหารจัดการหอพัก & อพาร์ตเมนต์" />
         
         <div className="flex items-center gap-3">
+          {/* หน้าผู้ดูแลระบบ (/developer): จัดการลูกค้า รหัสผ่าน LINE OA ทุกฐาน — ต้องใส่รหัส DEV_PANEL_CODE */}
+          <Link
+            href="/developer"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-semibold transition"
+            title="สำหรับผู้ดูแลระบบ PAKDEE — ตั้งค่า LINE OA ทุกสาขา"
+          >
+            <TerminalSquare className="w-3.5 h-3.5" />
+            <span>ผู้ดูแลระบบ</span>
+          </Link>
           <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 text-xs font-semibold shadow-2xs">
             <Sun className="w-3.5 h-3.5 text-amber-500 animate-spin" style={{ animationDuration: '24s' }} />
             <span>แสงแดดยามเช้า • ระบบพร้อมให้บริการ 100%</span>

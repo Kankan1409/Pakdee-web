@@ -100,6 +100,7 @@ test('LINE provider failure never updates invoice or records a payment', async (
   const api=load('src/lib/line/verify-payment.ts',{process:{env:{}},require(name){
     if(name==='@/lib/database.service')return {DatabaseService:{updateInvoiceStatus(){updates++;}}};
     if(name==='@/lib/supabase-relational')return {toUuid:x=>x};
+    if(name==='@/lib/system-settings')return {resolveSlip2goKey:async()=>({key:'test-key',source:'env'})};
     if(name==='@/lib/slip2go')return {verifyWithSlip2Go:async()=>({success:false,error:'rejected'})};
     if(name==='@/lib/payment-slips-server')return {
       savePaymentSlip:async()=> 'slip',decodeSlipImage:()=>Buffer.from('image'),
@@ -117,6 +118,7 @@ test('stored slip cannot be checked from another branch', async () => {
     if(name==='@/lib/database.service') return { DatabaseService: { init(){throw Error('must not initialize');} } };
     if(name==='@/lib/slip2go') return { verifyWithSlip2Go(){calls++;} };
     if(name==='@/lib/supabase-relational')return {toUuid:x=>x};
+    if(name==='@/lib/system-settings')return {resolveSlip2goKey:async()=>({key:'test-key',source:'env'})};
     if(name==='@/lib/payment-slips-server')return {
       SlipError:class extends Error {constructor(message,status){super(message);this.status=status;}},
       slipDatabase:()=>({from(){const q={select(){return q;},eq(){return q;},maybeSingle:async()=>({data:null})};return q;}}),
@@ -132,6 +134,7 @@ test('already passed stored slip does not recheck or charge again', async () => 
     if(name==='@/lib/database.service') return { DatabaseService: { init(){throw Error('must not initialize');} } };
     if(name==='@/lib/slip2go') return { verifyWithSlip2Go(){throw Error('must not recheck');} };
     if(name==='@/lib/supabase-relational')return {toUuid:x=>x};
+    if(name==='@/lib/system-settings')return {resolveSlip2goKey:async()=>({key:'test-key',source:'env'})};
     if(name==='@/lib/payment-slips-server')return {
       slipDatabase:()=>({from(){const q={select(){return q;},eq(){return q;},maybeSingle:async()=>({data:{verification_status:'passed'}})};return q;}}),
     };

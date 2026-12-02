@@ -276,8 +276,12 @@ CREATE TABLE IF NOT EXISTS public.meter_readings (
     water_prev NUMERIC(10, 2) NOT NULL DEFAULT 0,
     water_curr NUMERIC(10, 2) NOT NULL DEFAULT 0,
     water_units NUMERIC(10, 2) NOT NULL DEFAULT 0,
-    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    voided_at TIMESTAMPTZ,   -- ปุ่ม "ย้อนกลับ": ยกเลิกแต่ไม่ลบ (docs/supabase_meter_void.sql)
+    voided_by TEXT
 );
+ALTER TABLE public.meter_readings ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ;
+ALTER TABLE public.meter_readings ADD COLUMN IF NOT EXISTS voided_by TEXT;
 CREATE INDEX IF NOT EXISTS meter_readings_property_id_idx ON public.meter_readings (property_id);
 CREATE INDEX IF NOT EXISTS meter_readings_room_id_idx ON public.meter_readings (room_id);
 
@@ -437,6 +441,14 @@ CREATE TABLE IF NOT EXISTS public.contract_addenda (
 CREATE INDEX IF NOT EXISTS idx_contract_addenda_contract ON public.contract_addenda (property_id, contract_number);
 ALTER TABLE public.contract_addenda ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.contract_sign_requests ADD COLUMN IF NOT EXISTS addendum_id TEXT;
+
+-- ค่าตั้งของทั้งระบบ เช่น คีย์ Slip2Go กลาง (ใช้จริงเฉพาะในฐานหลัก — docs/supabase_system_settings.sql)
+CREATE TABLE IF NOT EXISTS public.system_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.system_settings ENABLE ROW LEVEL SECURITY;
 
 -- ที่เก็บรูปแจ้งซ่อม (Supabase Storage)
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

@@ -3482,6 +3482,13 @@ export default function HomePage() {
               electricRate={property.electricRate}
               waterRate={property.waterRate}
               onSaveMeters={handleSaveMetersBatch}
+              onMeterUndone={(roomId, electric, water) =>
+                setRooms((prev) =>
+                  prev.map((room) =>
+                    room.id === roomId ? { ...room, currentElectricMeter: electric, currentWaterMeter: water } : room
+                  )
+                )
+              }
             />
           )}
 

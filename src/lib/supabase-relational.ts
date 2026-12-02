@@ -901,10 +901,17 @@ export async function syncMeterReadingsToSupabase(
       water_curr: waterCurr,
       water_units: waterUnits,
       recorded_at: toPgTimestamp(m.recorded_at, true)!,
+      // ย้อนกลับแล้ว (docs/supabase_meter_void.sql; ไม่มีคอลัมน์ = safeUpsert ตัดทิ้ง) — ส่งเฉพาะแถวที่ถูกยกเลิก
+      // ไม่ส่ง null ทับ: กันเครื่องที่ยังไม่รู้ว่าถูกยกเลิก ไปล้างเครื่องหมายในฐาน
+      ...(m.voided_at ? { voided_at: toPgTimestamp(m.voided_at, true), voided_by: m.voided_by || null } : {}),
     };
   });
 
-  await safeUpsert("meter_readings", rows, "id");
+  // แยกส่ง: ถ้าส่งรวมกัน supabase-js จะเติม voided_at = null ให้แถวที่ไม่มีคีย์ → ล้างเครื่องหมายยกเลิกที่เครื่องอื่นทำไว้
+  const normal = rows.filter((r: any) => !("voided_at" in r));
+  const voided = rows.filter((r: any) => "voided_at" in r);
+  await safeUpsert("meter_readings", normal, "id");
+  if (voided.length > 0) await safeUpsert("meter_readings", voided, "id");
 }
 
 export async function syncRepairsToSupabase(repairs: RepairItem[]): Promise<void> {
@@ -1551,6 +1558,9 @@ export async function loadFromRelationalTables(
           water_curr: waterCurr,
           water_units: waterUnits,
           recorded_at: normalizedRecordedAt,
+          // ย้อนกลับแล้ว = ยังเก็บไว้ แต่ไม่นับ/ไม่ใช้ออกบิล
+          voided_at: mRow.voided_at || existingMeter?.voided_at || null,
+          voided_by: mRow.voided_by || existingMeter?.voided_by || null,
         };
       });
     }

@@ -46,6 +46,9 @@ export interface MeterReadingRecord {
   recorded_at: string;
   total_cost?: number;
   is_invoiced?: boolean;
+  /** ย้อนกลับแล้ว — ยังเก็บในประวัติ แต่ไม่นับยอด/ไม่ใช้ออกบิล */
+  voided_at?: string | null;
+  voided_by?: string | null;
 }
 
 interface MeterSpreadsheetViewProps {
@@ -64,6 +67,8 @@ interface MeterSpreadsheetViewProps {
       waterPrev: number;
     }[]
   ) => Promise<void> | void;
+  /** ย้อนเลขมิเตอร์ห้องแล้ว — ให้หน้าหลักอัปเดตเลขมิเตอร์ของห้อง */
+  onMeterUndone?: (roomId: string, electric: number, water: number) => void;
 }
 
 export function MeterSpreadsheetView({
@@ -73,6 +78,7 @@ export function MeterSpreadsheetView({
   electricRate,
   waterRate,
   onSaveMeters,
+  onMeterUndone,
 }: MeterSpreadsheetViewProps) {
   const [activeTab, setActiveTab] = useState<"entry" | "history">("entry");
   const [rows, setRows] = useState<
@@ -96,21 +102,9 @@ export function MeterSpreadsheetView({
 
   // Initialize Entry Rows from rooms
   useEffect(() => {
-    // รอบเดือนนี้จดแล้ว → แสดงเลขที่จดไว้ (ก่อน = เลขต้นเดือน, ใหม่ = เลขที่จด) ให้หน่วย/ยอดเงินคำนวณต่อได้
-    const thisMonth = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }).slice(0, 7);
-    const savedThisMonth = new Map<string, MeterReadingRecord>();
-    [...historyRecords]
-      .filter((h) => (normalizeYearMonth(h.billing_month) || h.billing_month) === thisMonth)
-      .sort((a, b) => String(a.recorded_at).localeCompare(String(b.recorded_at)))
-      .forEach((h) => savedThisMonth.set(h.room_id, h)); // ล่าสุดทับ
+    // กดบันทึกแล้ว → "ก่อน" = เลขที่เพิ่งบันทึกทันที (ผู้ใช้เลือก 2026-12-02) — หน่วยที่ใช้ไปดูในแท็บประวัติย้อนหลัง
     setRows(
       rooms.map((r) => {
-        const saved = savedThisMonth.get(r.id);
-        // ใช้เลขที่จดเดือนนี้ เฉพาะเมื่อยังเป็นเลขล่าสุดของห้อง (ไม่มีการเปลี่ยน/รีเซ็ตหลังจากนั้น)
-        const useSaved =
-          saved &&
-          Number(saved.electric_curr) === Number(r.currentElectricMeter) &&
-          Number(saved.water_curr) === Number(r.currentWaterMeter);
         const daily = dailyBookings?.find(
           (b) => b.roomNumber === r.roomNumber && (b.status === "confirmed" || b.status === "checked_in")
         );
@@ -126,14 +120,14 @@ export function MeterSpreadsheetView({
           tenantName: tenantDisplayName,
           isDaily,
           // เลขจดใหม่ตั้งต้น = เลขมิเตอร์ล่าสุดจริง (ไม่เดา +25 / +4 ให้แล้ว)
-          electricPrev: useSaved ? Number(saved!.electric_prev) : r.currentElectricMeter,
+          electricPrev: r.currentElectricMeter,
           electricCurr: r.currentElectricMeter,
-          waterPrev: useSaved ? Number(saved!.water_prev) : r.currentWaterMeter,
+          waterPrev: r.currentWaterMeter,
           waterCurr: r.currentWaterMeter,
         };
       })
     );
-  }, [rooms, dailyBookings, historyRecords]);
+  }, [rooms, dailyBookings]);
 
   // Load meter reading history
   const loadHistory = async () => {
@@ -141,7 +135,7 @@ export function MeterSpreadsheetView({
     try {
       await DatabaseService.init();
       const targetPropId = propertyId || DatabaseService.getActivePropertyId();
-      const records = await DatabaseService.getMeterReadings(targetPropId);
+      const records = await DatabaseService.getMeterReadings(targetPropId, { includeVoided: true });
       const enriched: MeterReadingRecord[] = (records || []).map((rec: any) => {
         const matchedRoom = rooms.find(
           (rm) => rm.id === rec.room_id || rm.roomNumber === rec.room_number
@@ -207,21 +201,40 @@ export function MeterSpreadsheetView({
     );
   });
 
+  // การ์ดสรุปเดือนนี้ = หน่วยที่ "บันทึกแล้ว" ในเดือนนี้ (จากประวัติ) + หน่วยที่กำลังพิมพ์แต่ยังไม่บันทึก
+  // (หลังกดบันทึก ช่อง "ก่อน" = เลขใหม่ ตารางจึงเป็น +0 — ยอดของเดือนต้องมาจากประวัติ)
+  const savedThisMonth = useMemo(() => {
+    const month = new Date().toISOString().slice(0, 7); // เดือนเดียวกับที่ใช้ตอนบันทึก
+    const map = new Map<string, { elec: number; water: number }>();
+    for (const h of historyRecords) {
+      if (h.voided_at) continue;
+      if ((normalizeYearMonth(h.billing_month) || h.billing_month) !== month) continue;
+      const cur = map.get(h.room_id) || { elec: 0, water: 0 };
+      cur.elec += Number(h.electric_units) || 0;
+      cur.water += Number(h.water_units) || 0;
+      map.set(h.room_id, cur);
+    }
+    return map;
+  }, [historyRecords]);
+  const pendingElec = (r: (typeof rows)[number]) =>
+    Math.max(0, (r.electricCurr === "" ? r.electricPrev : Number(r.electricCurr)) - r.electricPrev);
+  const pendingWater = (r: (typeof rows)[number]) =>
+    Math.max(0, (r.waterCurr === "" ? r.waterPrev : Number(r.waterCurr)) - r.waterPrev);
+
   const totalElecUnits = rows.reduce(
-    (acc, r) => acc + Math.max(0, (r.electricCurr === "" ? r.electricPrev : Number(r.electricCurr)) - r.electricPrev),
+    (acc, r) => acc + (savedThisMonth.get(r.roomId)?.elec || 0) + pendingElec(r),
     0
   );
   const totalWaterUnits = rows.reduce(
-    (acc, r) => acc + Math.max(0, (r.waterCurr === "" ? r.waterPrev : Number(r.waterCurr)) - r.waterPrev),
+    (acc, r) => acc + (savedThisMonth.get(r.roomId)?.water || 0) + pendingWater(r),
     0
   );
   const totalEstimatedCost = totalElecUnits * electricRate + totalWaterUnits * waterRate;
 
-  const recordedCount = rows.filter(
-    (r) =>
-      (r.electricCurr !== "" && Number(r.electricCurr) > r.electricPrev) ||
-      (r.waterCurr !== "" && Number(r.waterCurr) > r.waterPrev)
-  ).length;
+  const recordedCount = rows.filter((r) => {
+    const saved = savedThisMonth.get(r.roomId);
+    return (saved && (saved.elec > 0 || saved.water > 0)) || pendingElec(r) > 0 || pendingWater(r) > 0;
+  }).length;
 
   // Validation: Check for any readings less than previous reading
   const decreasedRows = useMemo(() => {
@@ -313,6 +326,78 @@ export function MeterSpreadsheetView({
     globalPopup.info("ตั้งเลขเริ่มต้นแล้ว", `ห้อง ${resetRow.roomNumber}: จดเลขใหม่ แล้วกด "บันทึกเลขมิเตอร์ทั้งหมด" เพื่อบันทึกลงระบบ`);
   };
 
+  // ---------- ย้อนกลับเลขที่บันทึกล่าสุด (ต้องใส่รหัสผ่านเข้าระบบ) ----------
+  // ห้องที่ย้อนได้ = รายการล่าสุดของห้องยังเป็นเลขปัจจุบัน และมีหน่วยเปลี่ยนจริง
+  const lastSavedByRoom = useMemo(() => {
+    const map = new Map<string, MeterReadingRecord>();
+    [...historyRecords]
+      .filter((h) => !h.voided_at)
+      .sort((a, b) => String(a.recorded_at).localeCompare(String(b.recorded_at)))
+      .forEach((h) => map.set(h.room_id, h)); // ล่าสุดทับ
+    const result = new Map<string, MeterReadingRecord>();
+    for (const r of rooms) {
+      const h = map.get(r.id);
+      if (!h) continue;
+      const isCurrent =
+        Number(h.electric_curr) === Number(r.currentElectricMeter) &&
+        Number(h.water_curr) === Number(r.currentWaterMeter);
+      const changed =
+        Number(h.electric_curr) !== Number(h.electric_prev) || Number(h.water_curr) !== Number(h.water_prev);
+      if (isCurrent && changed) result.set(r.id, h);
+    }
+    return result;
+  }, [historyRecords, rooms]);
+
+  const [undoRoomId, setUndoRoomId] = useState<string | null>(null);
+  const [undoPassword, setUndoPassword] = useState("");
+  const [undoError, setUndoError] = useState("");
+  const [undoBusy, setUndoBusy] = useState(false);
+  const undoRow = rows.find((r) => r.roomId === undoRoomId) || null;
+  const undoRecord = undoRoomId ? lastSavedByRoom.get(undoRoomId) || null : null;
+  const openUndo = (roomId: string) => {
+    setUndoRoomId(roomId);
+    setUndoPassword("");
+    setUndoError("");
+  };
+  const confirmUndo = async () => {
+    if (!undoRow || !undoRecord || undoBusy) return;
+    let saved = "";
+    try {
+      saved = localStorage.getItem("pakdee_user_password") || "";
+    } catch {}
+    if (!saved) {
+      setUndoError("ไม่พบรหัสผ่านของบัญชีในเครื่องนี้ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่ก่อน");
+      return;
+    }
+    if (undoPassword !== saved) {
+      setUndoError("รหัสผ่านไม่ถูกต้อง");
+      return;
+    }
+    setUndoBusy(true);
+    try {
+      let back: { electric: number; water: number };
+      try {
+        back = await DatabaseService.undoMeterReading(String(undoRecord.id), undoRow.roomId);
+      } catch (e: any) {
+        setUndoError(e?.message || "ย้อนกลับไม่สำเร็จ");
+        return;
+      }
+      setRows((prev) =>
+        prev.map((r) =>
+          r.roomId === undoRow.roomId
+            ? { ...r, electricPrev: back.electric, electricCurr: back.electric, waterPrev: back.water, waterCurr: back.water }
+            : r
+        )
+      );
+      onMeterUndone?.(undoRow.roomId, back.electric, back.water);
+      setUndoRoomId(null);
+      await loadHistory();
+      globalPopup.info("ย้อนกลับแล้ว", `ห้อง ${undoRow.roomNumber}: มิเตอร์ไฟกลับเป็น ${back.electric} · น้ำ ${back.water}`);
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
   const handleSaveAll = () => {
     // เลขใหม่น้อยกว่าเลขก่อน = ห้ามบันทึก (หน่วยติดลบ) → ต้องแก้เลข หรือรีเซ็ตมิเตอร์ก่อน
     if (hasDecreasedMeters) {
@@ -344,9 +429,10 @@ export function MeterSpreadsheetView({
   }, [historyRecords, selectedMonth, historySearchQuery]);
 
   // History Totals
-  const historyTotalElec = filteredHistory.reduce((acc, h) => acc + (h.electric_units || 0), 0);
-  const historyTotalWater = filteredHistory.reduce((acc, h) => acc + (h.water_units || 0), 0);
-  const historyTotalCost = filteredHistory.reduce(
+  const countedHistory = filteredHistory.filter((h) => !h.voided_at);
+  const historyTotalElec = countedHistory.reduce((acc, h) => acc + (h.electric_units || 0), 0);
+  const historyTotalWater = countedHistory.reduce((acc, h) => acc + (h.water_units || 0), 0);
+  const historyTotalCost = countedHistory.reduce(
     (acc, h) => acc + (h.electric_units * electricRate + h.water_units * waterRate),
     0
   );
@@ -368,6 +454,7 @@ export function MeterSpreadsheetView({
       "หน่วยน้ำ",
       "ค่าน้ำ (บาท)",
       "รวมเงิน (บาท)",
+      "สถานะ",
     ];
 
     const csvRows = filteredHistory.map((h) => {
@@ -388,6 +475,7 @@ export function MeterSpreadsheetView({
         h.water_units,
         waterCost,
         total,
+        `"${h.voided_at ? `ย้อนกลับแล้ว ${formatMeterTimestampThai(h.voided_at)} โดย ${h.voided_by || "-"}` : "ใช้งาน"}"`,
       ].join(",");
     });
 
@@ -666,14 +754,14 @@ export function MeterSpreadsheetView({
                             <span className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-800 text-white font-bold text-xs shadow-2xs font-mono">
                               {row.roomNumber}
                             </span>
-                            {!row.isDaily && (
+                            {lastSavedByRoom.has(row.roomId) && (
                               <button
                                 type="button"
-                                onClick={() => openReset(row.roomId)}
-                                className="block mt-1.5 text-[10px] text-slate-400 hover:text-rose-600 underline cursor-pointer"
-                                title="ตั้งเลขเริ่มต้น (เริ่มใช้ระบบกลางคัน) / เปลี่ยนมิเตอร์ใหม่ — ต้องใส่รหัสผ่าน"
+                                onClick={() => openUndo(row.roomId)}
+                                className="block mt-2 whitespace-nowrap text-[10px] leading-none text-slate-400 hover:text-rose-600 underline cursor-pointer"
+                                title="ย้อนกลับไปเลขมิเตอร์ก่อนบันทึกครั้งล่าสุด — ต้องใส่รหัสผ่าน"
                               >
-                                ตั้งเลขเริ่มต้น / รีเซ็ต
+                                ย้อนกลับ
                               </button>
                             )}
                           </td>
@@ -1001,9 +1089,13 @@ export function MeterSpreadsheetView({
                       const elecCost = item.electric_units * electricRate;
                       const waterCost = item.water_units * waterRate;
                       const total = elecCost + waterCost;
+                      const voided = Boolean(item.voided_at);
 
                       return (
-                        <tr key={item.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition">
+                        <tr
+                          key={item.id}
+                          className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition ${item.voided_at ? "bg-rose-50/60 dark:bg-rose-950/20" : ""}`}
+                        >
                           <td className="p-3.5 whitespace-nowrap">
                             <div className="font-semibold text-purple-700 dark:text-purple-300 text-xs">
                               {formatMonthThai(item.billing_month)}
@@ -1022,7 +1114,7 @@ export function MeterSpreadsheetView({
                           </td>
                           {/* Electric History Badge */}
                           <td className="p-3 bg-amber-500/5 text-center">
-                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-100/70 dark:bg-amber-950/40 border border-amber-300/80 font-mono text-xs">
+                            <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl ${voided ? "opacity-40 line-through" : ""} bg-amber-100/70 dark:bg-amber-950/40 border border-amber-300/80 font-mono text-xs`}>
                               <span className="text-amber-800 dark:text-amber-300 font-semibold">{item.electric_prev}</span>
                               <ArrowRight className="w-3 h-3 text-amber-500" />
                               <span className="text-amber-900 dark:text-amber-100 font-bold">{item.electric_curr}</span>
@@ -1030,13 +1122,18 @@ export function MeterSpreadsheetView({
                                 +{item.electric_units} หน่วย
                               </span>
                             </div>
+                            {voided && (
+                              <div className="mt-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400 whitespace-nowrap">
+                                ยกเลิกเลข {item.electric_curr} · ใช้ {item.electric_prev} ตามเดิม
+                              </div>
+                            )}
                           </td>
                           <td className="p-3 text-right font-mono font-bold text-amber-600 dark:text-amber-400 bg-amber-500/5">
-                            ฿{elecCost.toLocaleString()}
+                            {voided ? <span className="text-[11px] font-semibold text-slate-400 line-through">฿{elecCost.toLocaleString()}</span> : <>฿{elecCost.toLocaleString()}</>}
                           </td>
                           {/* Water History Badge */}
                           <td className="p-3 bg-sky-500/5 text-center">
-                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-sky-100/70 dark:bg-sky-950/40 border border-sky-300/80 font-mono text-xs">
+                            <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl ${voided ? "opacity-40 line-through" : ""} bg-sky-100/70 dark:bg-sky-950/40 border border-sky-300/80 font-mono text-xs`}>
                               <span className="text-sky-800 dark:text-sky-300 font-semibold">{item.water_prev}</span>
                               <ArrowRight className="w-3 h-3 text-sky-500" />
                               <span className="text-sky-900 dark:text-sky-100 font-bold">{item.water_curr}</span>
@@ -1044,17 +1141,43 @@ export function MeterSpreadsheetView({
                                 +{item.water_units} หน่วย
                               </span>
                             </div>
+                            {voided && (
+                              <div className="mt-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400 whitespace-nowrap">
+                                ยกเลิกเลข {item.water_curr} · ใช้ {item.water_prev} ตามเดิม
+                              </div>
+                            )}
                           </td>
                           <td className="p-3 text-right font-mono font-bold text-blue-600 dark:text-blue-400 bg-sky-500/5">
-                            ฿{waterCost.toLocaleString()}
+                            {voided ? <span className="text-[11px] font-semibold text-slate-400 line-through">฿{waterCost.toLocaleString()}</span> : <>฿{waterCost.toLocaleString()}</>}
                           </td>
                           <td className="p-3.5 text-right font-bold text-emerald-600 dark:text-emerald-400 font-mono text-sm">
-                            {formatCurrency(total)}
+                            {voided ? (
+                              <div className="flex flex-col items-end">
+                                <span className="text-xs text-slate-400 line-through">{formatCurrency(total)}</span>
+                                <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 font-sans">ไม่คิดเงิน</span>
+                              </div>
+                            ) : (
+                              formatCurrency(total)
+                            )}
                           </td>
                           <td className="p-3.5 text-center">
+                            {item.voided_at ? (
+                              <div className="inline-flex flex-col items-center gap-0.5 no-underline">
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20 whitespace-nowrap">
+                                  รายการนี้ถูกยกเลิก
+                                </span>
+                                <span className="text-[10px] text-rose-700 dark:text-rose-400 whitespace-nowrap">
+                                  กดย้อนกลับเมื่อ {formatMeterTimestampThai(item.voided_at)}
+                                </span>
+                                <span className="text-[10px] text-[var(--muted)] whitespace-nowrap">
+                                  โดย {item.voided_by || "-"}
+                                </span>
+                              </div>
+                            ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
                               <CheckCircle2 className="w-3 h-3" /> ออกบิลแล้ว
                             </span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1072,6 +1195,60 @@ export function MeterSpreadsheetView({
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ย้อนกลับเลขที่บันทึกล่าสุด (ต้องใส่รหัสผ่าน) */}
+      {undoRow && undoRecord && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-black/70" onClick={() => !undoBusy && setUndoRoomId(null)} />
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border-2 border-rose-500/40 rounded-3xl p-6 shadow-2xl z-10 space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">ย้อนกลับเลขมิเตอร์ ห้อง {undoRow.roomNumber}</h3>
+              <button type="button" onClick={() => setUndoRoomId(null)} disabled={undoBusy} className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400">ยกเลิกเลขที่บันทึกครั้งล่าสุด แล้วกลับไปใช้เลขเดิม:</p>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-200 dark:divide-slate-700 font-mono">
+              <div className="flex justify-between px-3 py-2">
+                <span className="font-sans font-semibold">⚡ ไฟ</span>
+                <span>
+                  {undoRecord.electric_curr} → <b className="text-rose-600">{undoRecord.electric_prev}</b>
+                </span>
+              </div>
+              <div className="flex justify-between px-3 py-2">
+                <span className="font-sans font-semibold">💧 น้ำ</span>
+                <span>
+                  {undoRecord.water_curr} → <b className="text-rose-600">{undoRecord.water_prev}</b>
+                </span>
+              </div>
+            </div>
+            <label className="block space-y-1">
+              <span className="font-semibold">รหัสผ่านเข้าระบบ (ยืนยันก่อนย้อนกลับ)</span>
+              <input
+                type="password"
+                autoComplete="current-password"
+                autoFocus
+                value={undoPassword}
+                onChange={(e) => {
+                  setUndoPassword(e.target.value);
+                  setUndoError("");
+                }}
+                onKeyDown={(e) => e.key === "Enter" && confirmUndo()}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent"
+              />
+            </label>
+            {undoError && <div className="text-rose-600 font-semibold">{undoError}</div>}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button type="button" onClick={() => setUndoRoomId(null)} disabled={undoBusy} className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer">
+                ยกเลิก
+              </button>
+              <button type="button" onClick={confirmUndo} disabled={!undoPassword || undoBusy} className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-40 cursor-pointer">
+                {undoBusy ? "กำลังย้อนกลับ..." : "ยืนยันย้อนกลับ"}
+              </button>
             </div>
           </div>
         </div>
@@ -1168,7 +1345,7 @@ export function MeterSpreadsheetView({
                 เลขมิเตอร์ลดลงกว่าครั้งก่อน ({decreasedRows.length} ห้อง)
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                เลขจดใหม่ต้องไม่น้อยกว่าเลขก่อนหน้า (หน่วยติดลบไม่ได้) — ถ้าพิมพ์ผิดให้แก้เลข / ถ้าเปลี่ยนมิเตอร์ใหม่ ให้กดปุ่ม "ตั้งเลขเริ่มต้น / รีเซ็ต" ใต้เลขห้อง (ต้องใส่รหัสผ่าน):
+                เลขจดใหม่ต้องไม่น้อยกว่าเลขก่อนหน้า (หน่วยติดลบไม่ได้) — กรุณาตรวจและแก้เลขให้ถูกต้อง:
               </p>
             </div>
 
