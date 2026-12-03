@@ -43,6 +43,11 @@ function setup(results, configured = true) {
       if (name === '@supabase/supabase-js') return { createClient: () => db };
       if (name === '@/lib/supabase-relational') return { toUuid: id => 'uuid-' + id };
       if (name === '@/lib/branch-ownership') return loadBranchOwnership();
+      if (name === '@/lib/impersonation') {
+        const ex = {};
+        vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/impersonation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports: ex, Buffer, process: { env }, require });
+        return ex;
+      }
       if (name === '@/lib/staff') {
         const ex = {};
         vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/staff.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports: ex });

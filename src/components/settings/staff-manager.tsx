@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { KeyRound, Plus, RefreshCw, UserCheck, UserX, Users, X } from "lucide-react";
 import { requestStaff } from "@/lib/staff-client";
 import { DatabaseService } from "@/lib/database.service";
+import { PLAN_LABEL, staffLimitOf } from "@/lib/staff";
 
 /**
  * จัดการบัญชีลูกน้อง (เจ้าของหอเท่านั้น) — หน้า ตั้งค่าหอพัก → แท็บ "ลูกน้อง & สิทธิ์"
@@ -22,6 +23,7 @@ interface StaffRow {
 interface BranchOpt {
   id: string;
   name: string;
+  plan?: string;
 }
 
 type FormState = { id?: string; name: string; phone: string; password: string; all: boolean; branches: string[] };
@@ -53,6 +55,21 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
   useEffect(() => {
     if (isOwner) void load();
   }, [isOwner, load]);
+
+  /** โควตาลูกน้องของสาขา (ไม่นับคนที่กำลังแก้) — STARTER 0 · PRO 1 · ELITE ไม่จำกัด */
+  const quotaOf = (b: BranchOpt, exceptId?: string) => {
+    const limit = staffLimitOf(b.plan);
+    const used = staff.filter(
+      (s) => s.active && s.id !== exceptId && (s.branches.includes("all") || s.branches.includes(b.id))
+    ).length;
+    return { limit, used, plan: PLAN_LABEL[String(b.plan || "pro")] || String(b.plan || "PRO").toUpperCase() };
+  };
+  const quotaText = (b: BranchOpt, exceptId?: string) => {
+    const q = quotaOf(b, exceptId);
+    if (q.limit === 0) return `${q.plan} — เพิ่มลูกน้องไม่ได้`;
+    if (q.limit === Infinity) return `${q.plan} — ไม่จำกัด (มี ${q.used} คน)`;
+    return `${q.plan} — ลูกน้อง ${q.used}/${q.limit} คน`;
+  };
 
   const branchLabel = (ids: string[]) =>
     ids.includes("all") ? "ทุกสาขา (รวมสาขาที่เพิ่มทีหลัง)" : ids.map((id) => branches.find((b) => b.id === id)?.name || id).join(", ");
@@ -154,6 +171,18 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
         <div>• ลูกน้องเข้าสู่ระบบที่หน้าเดียวกับเจ้าของ ด้วย <b>เบอร์โทร + รหัสผ่าน</b> ที่ตั้งให้</div>
         <div>• ทำได้ทุกอย่างในสาขาที่ดูแล ยกเว้น <b>รีเซ็ตระบบ</b> และ <b>แก้บัญชีธนาคาร/พร้อมเพย์</b></div>
         <div>• ทุกการแก้ไขบันทึกไว้ว่าใครทำ (เจ้าของ หรือ ลูกน้องคนไหน)</div>
+        <div>
+          • จำนวนลูกน้องตามแพ็กเกจของสาขา: <b>STARTER</b> เพิ่มไม่ได้ · <b>PRO</b> สาขาละ 1 คน · <b>ELITE</b> ไม่จำกัด
+        </div>
+        {branches.length > 0 && (
+          <div className="pt-1 flex flex-wrap gap-1.5">
+            {branches.map((b) => (
+              <span key={b.id} className="px-2 py-0.5 rounded-md bg-[var(--card)] border border-[var(--border)] text-[10px]">
+                {b.name}: {quotaText(b)}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {error && <div className="text-xs text-rose-600">{error}</div>}
@@ -268,10 +297,14 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
               {!form.all && (
                 <div className="space-y-1 pl-1">
                   {branches.length === 0 && <div className="text-[var(--muted)]">ยังไม่มีสาขา</div>}
-                  {branches.map((b) => (
-                    <label key={b.id} className="flex items-center gap-2 cursor-pointer">
+                  {branches.map((b) => {
+                    const q = quotaOf(b, form.id);
+                    const full = q.used >= q.limit && !form.branches.includes(b.id);
+                    return (
+                    <label key={b.id} className={`flex items-center gap-2 ${full ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
                       <input
                         type="checkbox"
+                        disabled={full}
                         checked={form.branches.includes(b.id)}
                         onChange={(e) =>
                           setForm({
@@ -282,9 +315,11 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
                       />
                       <span>
                         {b.name} <span className="font-mono text-[var(--muted)]">{b.id}</span>
+                        <span className={`ml-1.5 text-[10px] ${full ? "text-rose-600" : "text-[var(--muted)]"}`}>({quotaText(b, form.id)})</span>
                       </span>
                     </label>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

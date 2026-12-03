@@ -42,5 +42,36 @@ export function staffCoversBranch(branches: string[] | undefined, propertyId: st
   return list.includes(ALL_BRANCHES) || list.includes(String(propertyId));
 }
 
+/**
+ * จำนวนลูกน้องตามแพ็กเกจของสาขา (ผู้ใช้กำหนด 2026-12-03)
+ *   STARTER = เพิ่มลูกน้องไม่ได้ · PRO = สาขาละ 1 คน · ELITE = ไม่จำกัด
+ * ลูกน้อง "ทุกสาขา" นับเป็น 1 คนในทุกสาขาของเจ้าของ · นับเฉพาะลูกน้องที่เปิดใช้งาน
+ */
+export const PLAN_STAFF_LIMIT: Record<string, number> = { starter: 0, pro: 1, elite: Infinity };
+export const PLAN_LABEL: Record<string, string> = { starter: "STARTER", pro: "PRO", elite: "ELITE" };
+
+export const staffLimitOf = (plan: unknown) => PLAN_STAFF_LIMIT[String(plan || "pro").toLowerCase()] ?? 1;
+
+export function staffQuotaError(
+  ownerBranches: { id: string; name: string; plan?: string }[],
+  otherActiveStaff: { name: string; branches: string[] }[],
+  newBranches: string[]
+): string | null {
+  const covers = (list: string[], id: string) => list.includes(ALL_BRANCHES) || list.includes(id);
+  for (const b of ownerBranches) {
+    if (!covers(newBranches, b.id)) continue;
+    const limit = staffLimitOf(b.plan);
+    const plan = PLAN_LABEL[String(b.plan || "pro").toLowerCase()] || String(b.plan || "PRO").toUpperCase();
+    if (limit === 0) {
+      return `สาขา "${b.name}" ใช้แพ็กเกจ ${plan} — เพิ่มลูกน้องไม่ได้ (อัปเกรดเป็น PRO หรือ ELITE ก่อน)`;
+    }
+    const taken = otherActiveStaff.filter((s) => covers(s.branches, b.id));
+    if (taken.length >= limit) {
+      return `สาขา "${b.name}" ใช้แพ็กเกจ ${plan} — มีลูกน้องได้ ${limit} คน (มี ${taken.map((s) => s.name).join(", ")} อยู่แล้ว) · อัปเกรดเป็น ELITE เพื่อเพิ่มได้ไม่จำกัด`;
+    }
+  }
+  return null;
+}
+
 /** ชื่อบทบาทที่แสดงในหน้าเว็บ */
 export const STAFF_ROLE_TITLE = "ผู้จัดการ / ลูกน้อง (Staff)";

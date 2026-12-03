@@ -32,6 +32,24 @@ const ROLE_TITLE: Record<string, string> = { owner: "เจ้าของ", man
 export async function writeAuditLog(entry: AuditEntry): Promise<void> {
   try {
     const user = typeof window !== "undefined" ? getSessionUser() : null;
+    // dev เข้าบัญชีแทนลูกค้า (หน้าผู้ดูแลระบบ) → บันทึกว่าเป็น dev คนไหน ไม่ใช่ลูกค้าทำเอง
+    const devName = String((user as any)?.impersonatedBy || "");
+    if (devName) {
+      const { error } = await supabase.from("audit_logs").insert({
+        property_id: entry.propertyId || null,
+        user_id: user?.id || null,
+        user_name: `dev ${devName} (ในบัญชี ${(user as any)?.name || user?.id})`,
+        user_role: "dev",
+        user_role_title: `ผู้ดูแลระบบ ${devName} ทำแทน`,
+        action: entry.action.slice(0, 20),
+        entity: entry.entity.slice(0, 30),
+        entity_id: entry.entityId || null,
+        description: entry.description,
+        changes: entry.changes && entry.changes.length ? entry.changes : null,
+      });
+      if (error && !/audit_logs/.test(error.message)) console.warn("[audit-log] เขียน log ไม่ได้:", error.message);
+      return;
+    }
     const role = String((user as any)?.role || (user ? "owner" : "system"));
     const { error } = await supabase.from("audit_logs").insert({
       property_id: entry.propertyId || null,

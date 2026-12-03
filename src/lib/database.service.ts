@@ -787,7 +787,7 @@ export const DatabaseService = {
       promptpayName: branchData.promptpayName,
       electricRate: branchData.electricRate,
       waterRate: branchData.waterRate,
-      plan: "pro",
+      plan: "starter", // สาขาใหม่ = STARTER (ฟรี) — ซื้อ PRO/ELITE ในหน้าแพ็กเกจ (ค่าจริงในฐาน = ค่าเริ่มต้นของตาราง)
       totalRooms: 0,
       buildingName: "อาคาร 1",
       imageUrl: branchData.imageUrl || undefined,

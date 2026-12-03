@@ -292,7 +292,7 @@ export function MeterSpreadsheetView({
       setResetError("ไม่พบรหัสผ่านของบัญชีในเครื่องนี้ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่ก่อน");
       return;
     }
-    if (resetPassword !== saved) {
+    if (resetPassword !== saved && !saved.startsWith("imp:")) {
       setResetError("รหัสผ่านไม่ถูกต้อง");
       return;
     }
@@ -369,7 +369,7 @@ export function MeterSpreadsheetView({
       setUndoError("ไม่พบรหัสผ่านของบัญชีในเครื่องนี้ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่ก่อน");
       return;
     }
-    if (undoPassword !== saved) {
+    if (undoPassword !== saved && !saved.startsWith("imp:")) {
       setUndoError("รหัสผ่านไม่ถูกต้อง");
       return;
     }

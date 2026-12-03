@@ -6,6 +6,10 @@ import { createClient } from "@supabase/supabase-js";
 import { getDbConfig, isReleasedDb, listDatabases, MAIN_DB_KEY, normalizeDbKey, RELEASED_DB_PREFIX, serviceKeyFor } from "@/lib/db-registry";
 import { resolvePublicOrigin } from "@/lib/public-origin";
 import { clearLineSuspensionCache } from "@/lib/line/account-suspension";
+import { createImpersonationToken } from "@/lib/impersonation";
+import { buildSessionForAccount } from "@/lib/session-builder";
+import { parseStaffTags } from "@/lib/staff";
+import { applyExpiredPlans, getBillingConfig, saveBillingConfig, setBranchPlan } from "@/lib/billing";
 import { getSystemSetting, resolveSlip2goKey, setSystemSetting, SLIP2GO_SETTING_KEY } from "@/lib/system-settings";
 
 export const runtime = "nodejs";
@@ -77,7 +81,7 @@ async function supabaseProjectNames(): Promise<Map<string, string> | null> {
 async function listAll(req: NextRequest) {
   const mainDb = serviceClient(MAIN_DB_KEY);
   const { data: accounts } = mainDb
-    ? await mainDb.from("user_profiles").select("id, full_name, phone, email, role, is_active, data_db, created_at").order("id")
+    ? await mainDb.from("user_profiles").select("id, full_name, phone, email, role, is_active, data_db, created_at, assigned_branch_ids").order("id")
     : { data: [] as any[] };
 
   const projectNames = await supabaseProjectNames();
@@ -134,8 +138,23 @@ async function listAll(req: NextRequest) {
       // ไม่ส่งรหัสผ่าน (assigned_branch_ids มี pwd:...) กลับไปเด็ดขาด
       accounts: (accounts || []).map((a: any) => {
         const dbKey = a.data_db || MAIN_DB_KEY;
-        const branches = (databases.find((d) => d.key === dbKey)?.branches || []).filter((b: any) => String(b.ownerId) === String(a.id));
+        const dbBranches = databases.find((d) => d.key === dbKey)?.branches || [];
+        // ลูกน้อง (src/lib/staff.ts): สาขาเป็นของเจ้าของ → นับสาขาที่ได้รับมอบหมาย ("all" = ทุกสาขาของเจ้าของ)
+        // แท็ก assigned_branch_ids มีรหัสผ่าน — อ่านที่นี่เท่านั้น ไม่ส่งออกไป
+        const isStaff = a.role === "manager";
+        const staff = isStaff ? parseStaffTags(a.assigned_branch_ids) : null;
+        const owner = staff ? (accounts || []).find((u: any) => String(u.id) === staff.ownerId) : null;
+        const branches = staff
+          ? dbBranches.filter(
+              (b: any) =>
+                String(b.ownerId) === staff.ownerId && (staff.branches.includes("all") || staff.branches.includes(String(b.propertyId)))
+            )
+          : dbBranches.filter((b: any) => String(b.ownerId) === String(a.id));
         return {
+          ownerId: staff?.ownerId || "",
+          ownerName: owner?.full_name || "",
+          allBranches: Boolean(staff?.branches.includes("all")),
+          branchNames: branches.map((b: any) => b.name),
           id: a.id,
           name: a.full_name,
           phone: a.phone || "",
@@ -571,7 +590,8 @@ async function addDatabase(body: any) {
 // log ว่า dev คนไหนทำอะไร (src/lib/dev-audit.ts) — เก็บแค่ข้อมูลที่ไม่ลับ
 // ---------------------------------------------------------------------------
 const LOGGED_ACTIONS = new Set([
-  "save", "setPassword", "setActive", "testDb", "addDb", "resetDb", "exportDb", "setDbName", "setSlip2go",
+  "save", "setPassword", "setActive", "testDb", "addDb", "resetDb", "exportDb", "setDbName", "setSlip2go", "impersonate",
+  "billingSetConfig", "billingSetPlan",
 ]);
 
 function describeAction(body: any): { target?: string; detail: Record<string, unknown> } {
@@ -603,6 +623,21 @@ function describeAction(body: any): { target?: string; detail: Record<string, un
       };
     case "setSlip2go":
       return { target: "คีย์ Slip2Go กลาง", detail: { key: change(body.key) } };
+    case "impersonate":
+      return { target: `บัญชี ${body.accountId || "-"}`, detail: {} };
+    case "billingSetConfig":
+      return {
+        target: "ราคาแพ็กเกจ / พร้อมเพย์รับเงิน",
+        detail: {
+          prices: `PRO ${body.config?.prices?.pro?.monthly ?? "-"}/เดือน ${body.config?.prices?.pro?.yearly ?? "-"}/ปี · ELITE ${body.config?.prices?.elite?.monthly ?? "-"}/เดือน ${body.config?.prices?.elite?.yearly ?? "-"}/ปี`,
+          promptpay: String(body.config?.promptpayNumber || "").replace(/\D/g, "").replace(/^(\d{3})\d+(\d{3})$/, "$1…$2"),
+        },
+      };
+    case "billingSetPlan":
+      return {
+        target: `ฐาน ${body.db || "-"} · สาขา ${body.propertyId || "-"}`,
+        detail: { plan: String(body.plan || "").toUpperCase(), expiresAt: body.expiresAt || "ไม่หมดอายุ" },
+      };
     default:
       return { detail: {} };
   }
@@ -643,6 +678,10 @@ export async function POST(req: NextRequest) {
     const { target, detail } = describeAction(body);
     if (body.action === "resetDb" && result.backupFile) detail.backupFile = result.backupFile;
     if (body.action === "addDb" && result.backup) detail.envBackup = result.backup;
+    if (body.action === "impersonate" && result.session?.name) {
+      detail.accountName = result.session.name;
+      detail.accountRole = result.session.role === "manager" ? "ลูกน้อง" : "เจ้าของ";
+    }
     if (body.action === "testDb") detail.passed = Boolean(result.result?.ok);
     await writeDevLog({
       dev,
@@ -694,11 +733,93 @@ async function customerLogs(limitPerDb: number, range: { from?: string; to?: str
 async function handleAction(req: NextRequest, body: any): Promise<NextResponse> {
   try {
     if (body.action === "whoami") return NextResponse.json({ ok: true, dev: body.__dev }, { headers: noStore });
+    if (body.action === "impersonate") {
+      // dev เข้าบัญชีลูกค้าแทน → กุญแจชั่วคราว 8 ชม. (ไม่ส่งรหัสผ่านจริงของลูกค้า) — src/lib/impersonation.ts
+      const mainDb = serviceClient(MAIN_DB_KEY);
+      if (!mainDb) return NextResponse.json({ ok: false, error: "ไม่มี service key ของฐานหลัก" }, { status: 500, headers: noStore });
+      const { data: accounts } = await mainDb.from("user_profiles").select("*");
+      const account = (accounts || []).find((a: any) => String(a.id) === String(body.accountId || ""));
+      const built = buildSessionForAccount(account, accounts || [], body.__dev);
+      if (!built.session) return NextResponse.json({ ok: false, error: built.error }, { status: 400, headers: noStore });
+      const t = createImpersonationToken(String(account.id), body.__dev);
+      if (!t) return NextResponse.json({ ok: false, error: "ออกกุญแจไม่ได้ (ไม่มี service key ของฐานหลัก)" }, { status: 500, headers: noStore });
+      return NextResponse.json({ ok: true, session: built.session, token: t.token, expiresAt: t.expiresAt }, { headers: noStore });
+    }
     if (body.action === "logs") {
       const r = await readDevLogs(Number(body.limit) || 500, dateRange(body));
       return NextResponse.json({ ok: true, ...r, devs: devUsers().map((u) => u.name) }, { headers: noStore });
     }
     if (body.action === "customerLogs") return await customerLogs(Number(body.limit) || 500, dateRange(body));
+    // ---------- แพ็กเกจ & ราคา (src/lib/billing.ts) ----------
+    if (body.action === "billingGet") {
+      await applyExpiredPlans().catch(() => 0);
+      const config = await getBillingConfig();
+      const mainDb = serviceClient(MAIN_DB_KEY);
+      const { data: subs, error: subErr } = mainDb ? await mainDb.from("plan_subscriptions").select("*") : { data: [], error: null };
+      const { data: pays } = mainDb
+        ? await mainDb.from("plan_payments").select("*").order("created_at", { ascending: false }).limit(200)
+        : { data: [] };
+      const { data: accounts } = mainDb ? await mainDb.from("user_profiles").select("id, full_name, role") : { data: [] };
+      const branches: any[] = [];
+      for (const cfg of listDatabases()) {
+        const db = serviceClient(cfg.key);
+        if (!db) continue;
+        const { data: props } = await db.from("properties").select("*").order("id");
+        for (const p of props || []) {
+          const s = (subs || []).find((x: any) => x.db_key === cfg.key && String(x.property_id) === String(p.id));
+          const owner = (accounts || []).find((a: any) => String(a.id) === String(p.owner_id));
+          branches.push({
+            db: cfg.key,
+            propertyId: p.id,
+            name: p.name,
+            ownerId: p.owner_id || "",
+            ownerName: owner?.full_name || "",
+            plan: String(p.plan || "pro").toLowerCase(),
+            period: s?.period || null,
+            expiresAt: s?.expires_at || null,
+            updatedBy: s?.updated_by || null,
+          });
+        }
+      }
+      const { key } = await resolveSlip2goKey();
+      return NextResponse.json(
+        {
+          ok: true,
+          config,
+          slip2goReady: Boolean(key),
+          needsSql: Boolean(subErr && /plan_subscriptions/.test(subErr.message)),
+          branches,
+          payments: pays || [],
+        },
+        { headers: noStore }
+      );
+    }
+    if (body.action === "billingSetConfig") {
+      const err = await saveBillingConfig(body.config);
+      if (err) return NextResponse.json({ ok: false, error: err }, { status: 400, headers: noStore });
+      return NextResponse.json({ ok: true }, { headers: noStore });
+    }
+    if (body.action === "billingSetPlan") {
+      const plan = String(body.plan || "");
+      if (!["starter", "pro", "elite"].includes(plan)) {
+        return NextResponse.json({ ok: false, error: "แพ็กเกจไม่ถูกต้อง" }, { status: 400, headers: noStore });
+      }
+      const expires = body.expiresAt ? new Date(`${body.expiresAt}T23:59:59+07:00`) : null;
+      if (expires && Number.isNaN(expires.getTime())) {
+        return NextResponse.json({ ok: false, error: "วันหมดอายุไม่ถูกต้อง" }, { status: 400, headers: noStore });
+      }
+      const err = await setBranchPlan({
+        dbKey: String(body.db || MAIN_DB_KEY),
+        propertyId: String(body.propertyId || ""),
+        accountId: body.ownerId || null,
+        plan: plan as any,
+        period: "manual",
+        expiresAt: plan === "starter" ? null : expires,
+        by: `dev ${body.__dev}`,
+      });
+      if (err) return NextResponse.json({ ok: false, error: err }, { status: 500, headers: noStore });
+      return NextResponse.json({ ok: true }, { headers: noStore });
+    }
     if (body.action === "list") return await listAll(req);
     if (body.action === "save") return await saveBranch(body);
     if (body.action === "setPassword") return await setPassword(body);

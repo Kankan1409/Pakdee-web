@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS public.properties (
     promptpay_name VARCHAR(255) DEFAULT '',
     electric_rate NUMERIC(10, 2) DEFAULT 0,
     water_rate NUMERIC(10, 2) DEFAULT 0,
-    plan VARCHAR(50) DEFAULT 'pro',
+    plan VARCHAR(50) DEFAULT 'starter',   -- สาขาใหม่ = STARTER (ฟรี) · ซื้อ PRO/ELITE ในหน้าแพ็กเกจ
     owner_id TEXT,                 -- บัญชีเจ้าของสาขา (user_profiles.id)
     owner_phone TEXT,              -- เบอร์บัญชีที่สร้างสาขา (ใช้กับข้อมูลเก่าที่ไม่มี owner_id)
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

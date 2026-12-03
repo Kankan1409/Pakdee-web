@@ -444,7 +444,9 @@ export async function syncPropertiesToSupabase(properties: Property[]): Promise<
     promptpay_name: p.promptpayName || "",
     electric_rate: Number(p.electricRate ?? 8),
     water_rate: Number(p.waterRate ?? 18),
-    plan: p.plan || "pro",
+    // ไม่ส่ง plan จากเบราว์เซอร์: แพ็กเกจเปลี่ยนได้เฉพาะเซิร์ฟเวอร์ (ซื้อแพ็กเกจ / dev ตั้งให้ — src/lib/billing.ts)
+    // เดิมส่งค่าจากแคชเครื่อง → แคชเก่าทับแพ็กเกจที่เพิ่งซื้อ / ลูกค้าแก้ localStorage เป็น ELITE เองได้
+    // สาขาใหม่ได้ค่าเริ่มต้นของตาราง (docs/supabase_plan_default.sql = STARTER)
     // Which account owns this branch — keeps branches separate between accounts/devices
     owner_id: (p as any).ownerId || null,
     owner_phone: (p as any).ownerPhone || null,

@@ -10,6 +10,7 @@ import { globalPopup } from "@/lib/popup-context";
 import { SignaturePadModal } from "@/components/settings/signature-pad-modal";
 import { StaffManager } from "@/components/settings/staff-manager";
 import { useAuth } from "@/lib/auth-context";
+import { isFinanceHidden } from "@/lib/dev-privacy";
 import {
   Settings,
   Building,
@@ -387,7 +388,10 @@ export function BranchSettingsView({
 
       {/* 10-Tab Navigation Pills */}
       <div className="flex items-center gap-1.5 overflow-x-auto bg-[var(--card)] p-2 rounded-2xl border border-[var(--border)] pb-2 text-xs">
-        {tabs.map((tab) => {
+        {tabs
+          // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นบัญชีธนาคาร/พร้อมเพย์ (src/lib/dev-privacy.ts)
+          .filter((t) => !(isFinanceHidden(currentUser) && t.id === "banking"))
+          .map((tab) => {
           const Icon = tab.icon;
           return (
             <button
@@ -776,7 +780,7 @@ export function BranchSettingsView({
         )}
 
         {/* Tab 4: Banking & QR */}
-        {activeTab === "banking" && (
+        {activeTab === "banking" && !isFinanceHidden(currentUser) && (
           <fieldset disabled={!canEditBank} className="space-y-4 max-w-2xl disabled:opacity-70">
             <h3 className="text-sm font-bold text-[var(--foreground)] border-b border-[var(--border)] pb-2">
               บัญชีธนาคารรับเงิน & PromptPay QR

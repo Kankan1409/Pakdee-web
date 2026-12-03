@@ -48,6 +48,7 @@ const nextConfig: NextConfig = {
       { source: "/reports", destination: "/" },
       { source: "/broadcast", destination: "/" },
       { source: "/settings", destination: "/" },
+      { source: "/billing", destination: "/" },
     ];
   },
 };

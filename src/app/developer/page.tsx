@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Copy,
+  Crown,
   History,
   Download,
   RotateCcw,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { expandChange } from "@/lib/audit-log";
+import { BillingPanel } from "./billing-panel";
 
 /**
  * หน้าผู้ดูแลระบบ PAKDEE (Developer Console) — /developer
@@ -63,6 +65,11 @@ interface AccountRow {
   createdAt: string;
   branchCount: number;
   lineConnected: boolean;
+  /** ลูกน้อง: เจ้าของ + สาขาที่ดูแล */
+  ownerId?: string;
+  ownerName?: string;
+  allBranches?: boolean;
+  branchNames?: string[];
 }
 interface ListResult {
   webhookUrl: string;
@@ -73,10 +80,11 @@ interface ListResult {
   databases: DbRow[];
 }
 
-type Tab = "overview" | "accounts" | "line" | "databases" | "logs";
+type Tab = "overview" | "accounts" | "line" | "databases" | "billing" | "logs";
 
 interface DevLogRow {
-  id: number;
+  id: number | string;
+  changes?: { field: string; from: any; to: any }[] | null;
   created_at: string;
   dev_name: string | null;
   action: string;
@@ -132,6 +140,65 @@ const showChangeValue = (v: unknown) => {
   return s;
 };
 
+/** แบ่งหน้าตาราง: "แสดง 1–20 จาก 135" + ก่อนหน้า / เลขหน้า / ถัดไป + จำนวนต่อหน้า */
+function Pager({
+  total,
+  page,
+  size,
+  onPage,
+  onSize,
+}: {
+  total: number;
+  page: number;
+  size: number;
+  onPage: (p: number) => void;
+  onSize: (n: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  const cur = Math.min(page, pages);
+  if (total === 0) return null;
+  // เลขหน้าที่แสดง: หน้าแรก, รอบ ๆ หน้าปัจจุบัน, หน้าสุดท้าย
+  const nums = Array.from(new Set([1, cur - 1, cur, cur + 1, pages].filter((n) => n >= 1 && n <= pages))).sort((a, b) => a - b);
+  const btn = "min-w-[32px] h-8 px-2 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
+  return (
+    <div className="px-4 py-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="flex items-center gap-2 text-[var(--muted)]">
+        แสดง {(cur - 1) * size + 1}–{Math.min(cur * size, total)} จาก {total.toLocaleString()} รายการ
+        <select
+          value={size}
+          onChange={(e) => onSize(Number(e.target.value))}
+          className="px-2 py-1 rounded-lg bg-[var(--subtle)] border border-[var(--border)] cursor-pointer"
+        >
+          {[20, 50, 100].map((n) => (
+            <option key={n} value={n}>
+              {n} / หน้า
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="flex items-center gap-1">
+        <button className={btn + " border-[var(--border)]"} disabled={cur <= 1} onClick={() => onPage(cur - 1)}>
+          ‹ ก่อนหน้า
+        </button>
+        {nums.map((n, i) => (
+          <React.Fragment key={n}>
+            {i > 0 && n - nums[i - 1] > 1 && <span className="px-1 text-[var(--muted)]">…</span>}
+            <button
+              className={btn + (n === cur ? " bg-emerald-600 border-emerald-600 text-white" : " border-[var(--border)]")}
+              onClick={() => onPage(n)}
+            >
+              {n}
+            </button>
+          </React.Fragment>
+        ))}
+        <button className={btn + " border-[var(--border)]"} disabled={cur >= pages} onClick={() => onPage(cur + 1)}>
+          ถัดไป ›
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** วันที่ (เวลาไทย) ของ log เป็น yyyy-mm-dd */
 const bkkDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
 const inDateRange = (iso: string, from: string, to: string) => {
@@ -152,6 +219,10 @@ const ACTION_LABELS: Record<string, string> = {
   exportDb: "Export สำรอง",
   setDbName: "ตั้งชื่อ/บัญชีฐาน",
   setSlip2go: "ตั้งคีย์ Slip2Go",
+  billingSetConfig: "ตั้งราคาแพ็กเกจ",
+  billingSetPlan: "ตั้งแพ็กเกจให้สาขา",
+  impersonate: "เข้าบัญชีลูกค้า",
+  inAccount: "แก้ในบัญชีลูกค้า",
 };
 const DANGER_ACTIONS = new Set(["resetDb", "setPassword", "setActive", "login_failed", "addDb"]);
 
@@ -170,6 +241,10 @@ function describeLogDetail(l: DevLogRow): string {
   if (l.action === "testDb") parts.push(d.passed ? "ผ่าน" : "ไม่ผ่าน");
   if (d.backupFile) parts.push(`สำรองไว้: ${d.backupFile}`);
   if (d.envBackup) parts.push(`สำรอง .env: ${d.envBackup}`);
+  if (l.action === "impersonate" && d.accountName) parts.push(`${d.accountName} (${d.accountRole || "-"}) · ใช้ได้ 8 ชม.`);
+  if (l.action === "inAccount" && d.description) parts.push(String(d.description));
+  if (l.action === "billingSetConfig") parts.push(`${d.prices || ""}${d.promptpay ? ` · พร้อมเพย์ ${d.promptpay}` : ""}`);
+  if (l.action === "billingSetPlan") parts.push(`${d.plan} · หมดอายุ ${d.expiresAt}`);
   return parts.join(" · ");
 }
 
@@ -222,7 +297,12 @@ export default function DeveloperConsolePage() {
   const [logsError, setLogsError] = useState("");
   const [logDevFilter, setLogDevFilter] = useState("all");
   const [logSearch, setLogSearch] = useState("");
+  // แบ่งหน้า log (ทั้ง dev และลูกค้า) — เปลี่ยนตัวกรอง/แท็บ = กลับหน้า 1
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState(20);
   const [logKind, setLogKind] = useState<"dev" | "customer">("dev");
+  // สิ่งที่ dev แก้ในบัญชีลูกค้า (จาก log ลูกค้า บทบาท dev) — แสดงรวมในตาราง log dev
+  const [devInAccount, setDevInAccount] = useState<DevLogRow[]>([]);
   // กรองวันที่ (yyyy-mm-dd ตามเวลาไทย) — ว่าง = ไม่จำกัด
   const [logFrom, setLogFrom] = useState("");
   const [logTo, setLogTo] = useState("");
@@ -286,7 +366,30 @@ export default function DeveloperConsolePage() {
         setCustMissing(r.missingDbs || []);
         if (r.errors?.length) setLogsError(r.errors.join(" · "));
       } else {
-        const r = await callDev({ code, action: "logs", from: logFrom, to: logTo });
+        const [r, c] = await Promise.all([
+          callDev({ code, action: "logs", from: logFrom, to: logTo }),
+          callDev({ code, action: "customerLogs", from: logFrom, to: logTo }).catch(() => ({ logs: [] })),
+        ]);
+        setDevInAccount(
+          ((c.logs || []) as CustomerLogRow[])
+            .filter((l) => l.user_role === "dev")
+            .map((l) => {
+              const dev = l.user_role_title.match(/^ผู้ดูแลระบบ (.+) ทำแทน$/)?.[1] || l.user_name.match(/^dev (.+?) \(/)?.[1] || "";
+              const account = l.user_name.match(/\(ในบัญชี (.+)\)$/)?.[1] || "";
+              return {
+                id: `c-${l.db}-${l.id}`,
+                created_at: l.created_at,
+                dev_name: dev,
+                action: "inAccount",
+                target: `บัญชี ${l.user_id || "-"}${account ? ` (${account})` : ""} · ${l.branch_name || l.property_id || "-"}`,
+                detail: { description: l.description },
+                changes: l.changes,
+                success: true,
+                error: null,
+                ip: null,
+              };
+            })
+        );
         setLogs(r.logs || []);
         setLogDevs(r.devs || []);
         setLogsNeedSql(Boolean(r.needsSql));
@@ -298,6 +401,9 @@ export default function DeveloperConsolePage() {
       setLogsLoading(false);
     }
   }, [code, logKind, logFrom, logTo]);
+  useEffect(() => {
+    setLogPage(1);
+  }, [logKind, logFrom, logTo, logSearch, logDevFilter, custRoleFilter, logPageSize]);
   useEffect(() => {
     if (tab === "logs") void loadLogs();
   }, [tab, loadLogs]);
@@ -321,8 +427,8 @@ export default function DeveloperConsolePage() {
     const branches = data.databases.flatMap((d) => d.branches);
     const usedDbs = new Set(data.accounts.map((a) => a.db));
     return {
-      accounts: data.accounts.length,
-      activeAccounts: data.accounts.filter((a) => a.active).length,
+      accounts: data.accounts.filter((a) => a.role !== "manager").length, // เฉพาะเจ้าของ (ลูกน้องอยู่ใต้เจ้าของ)
+      activeAccounts: data.accounts.filter((a) => a.active && a.role !== "manager").length,
       dbs: data.databases.length,
       freeDbs: data.databases.filter((d) => !usedDbs.has(d.key)).length,
       branches: branches.length,
@@ -330,12 +436,31 @@ export default function DeveloperConsolePage() {
     };
   }, [data]);
 
+  // ตัวกรองแท็บบัญชีลูกค้า
+  const [accStatus, setAccStatus] = useState("all"); // all | active | closed | released
+  const [accDb, setAccDb] = useState("all");
+  const [accLine, setAccLine] = useState("all"); // all | connected | missing | none
   const filteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return (data?.accounts || []).filter(
-      (a) => !q || [a.id, a.name, a.phone, a.email, a.db].some((v) => String(v).toLowerCase().includes(q))
-    );
-  }, [data, search]);
+    const all = data?.accounts || [];
+    // แสดงเฉพาะบัญชีเจ้าของ — ลูกน้องอยู่ใต้เจ้าของ (dev เข้าบัญชีเจ้าของในชื่อตัวเองอยู่แล้ว ไม่ต้องเข้าบัญชีลูกน้อง)
+    return all.filter((a) => {
+      if (a.role === "manager") return false;
+      const staffNames = all.filter((s) => s.role === "manager" && s.ownerId === a.id).flatMap((s) => [s.name, s.id, s.phone]);
+      const released = a.db.startsWith("released:");
+      if (accStatus === "active" && (!a.active || released)) return false;
+      if (accStatus === "closed" && (a.active || released)) return false;
+      if (accStatus === "released" && !released) return false;
+      if (accDb !== "all" && a.db !== accDb) return false;
+      if (accLine === "connected" && !(a.branchCount > 0 && a.lineConnected)) return false;
+      if (accLine === "missing" && !(a.branchCount > 0 && !a.lineConnected)) return false;
+      if (accLine === "none" && a.branchCount !== 0) return false;
+      return !q || [a.id, a.name, a.phone, a.email, a.db, ...(a.branchNames || []), ...staffNames].some((v) => String(v || "").toLowerCase().includes(q));
+    });
+  }, [data, search, accStatus, accDb, accLine]);
+  const ownerAccountsCount = (data?.accounts || []).filter((a) => a.role !== "manager").length;
+  const staffOf = (ownerId: string) => (data?.accounts || []).filter((s) => s.role === "manager" && s.ownerId === ownerId);
+  const accFiltersOn = accStatus !== "all" || accDb !== "all" || accLine !== "all";
 
   // ---------- actions ----------
   const saveLine = async (clear = false) => {
@@ -376,6 +501,24 @@ export default function DeveloperConsolePage() {
       setModalError(e.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** dev เข้าบัญชีลูกค้าแทน: ได้กุญแจชั่วคราว 8 ชม. (ไม่ใช้รหัสลูกค้า) แล้วเปิดหน้าเว็บลูกค้าในแท็บใหม่ */
+  const enterAccount = async (a: AccountRow) => {
+    if (
+      !window.confirm(
+        `เข้าบัญชี ${a.name} (${a.id})?\n\n• เปิดหน้าเว็บของลูกค้าในแท็บใหม่ (ใช้ได้ 8 ชั่วโมง)\n• บัญชีที่ล็อกอินค้างไว้ในเบราว์เซอร์นี้จะถูกออก\n• ทุกการแก้ไขบันทึกว่า "${devName || "dev"}" ทำแทน`
+      )
+    )
+      return;
+    try {
+      const r = await callDev({ code, action: "impersonate", accountId: a.id });
+      localStorage.setItem("pakdee_auth_session_v1", JSON.stringify(r.session));
+      localStorage.setItem("pakdee_user_password", r.token);
+      window.open("/branches", "_blank");
+    } catch (e: any) {
+      window.alert(`เข้าบัญชีไม่ได้: ${e.message}`);
     }
   };
 
@@ -595,9 +738,10 @@ export default function DeveloperConsolePage() {
 
   const nav: { id: Tab; label: string; icon: React.ElementType; badge?: string }[] = [
     { id: "overview", label: "ภาพรวมระบบ", icon: LayoutDashboard },
-    { id: "accounts", label: "บัญชีลูกค้า", icon: Users, badge: String(data.accounts.length) },
+    { id: "accounts", label: "บัญชีลูกค้า", icon: Users, badge: String(data.accounts.filter((a) => a.role !== "manager").length) },
     { id: "line", label: "LINE OA", icon: MessageSquare, badge: `${stats?.lineConnected}/${stats?.branches}` },
     { id: "databases", label: "ฐานข้อมูล", icon: Database, badge: String(data.databases.length) },
+    { id: "billing", label: "แพ็กเกจ & ราคา", icon: Crown },
     { id: "logs", label: "บันทึกการใช้งาน", icon: History },
   ];
   const tabTitle = nav.find((n) => n.id === tab)?.label || "";
@@ -619,7 +763,7 @@ export default function DeveloperConsolePage() {
               <div className="text-xs font-bold">{devName || "ผู้ดูแลระบบ PAKDEE"}</div>
               <div className="text-[10px] text-[var(--muted)]">
                 {devName ? "เข้าสู่ระบบอยู่ · " : ""}
-                {data.databases.length} ฐาน · {data.accounts.length} บัญชี
+                {data.databases.length} ฐาน · {data.accounts.filter((a) => a.role !== "manager").length} บัญชี
               </div>
             </div>
           </div>
@@ -649,9 +793,6 @@ export default function DeveloperConsolePage() {
           })}
         </nav>
         <div className="p-3 border-t border-[var(--border)] space-y-1">
-          <a href="/login" className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] text-[var(--muted)] hover:bg-[var(--subtle)]">
-            <ArrowLeft className="w-4 h-4" /> หน้าเข้าสู่ระบบลูกค้า
-          </a>
           <button onClick={logout} className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] text-rose-600 hover:bg-rose-500/10 cursor-pointer">
             <LogOut className="w-4 h-4" /> ออกจากหน้าผู้ดูแล
           </button>
@@ -785,12 +926,58 @@ export default function DeveloperConsolePage() {
           {/* ---------- บัญชีลูกค้า ---------- */}
           {tab === "accounts" && (
             <section className="rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
-              <div className="p-3 border-b border-[var(--border)] bg-[var(--subtle)] flex items-center justify-between gap-3">
+              <div className="p-3 border-b border-[var(--border)] bg-[var(--subtle)] flex flex-wrap items-center justify-between gap-3">
                 <div className="relative w-full sm:w-80">
                   <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
-                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหาชื่อ เบอร์ อีเมล รหัสบัญชี..." className={input + " pl-9 bg-[var(--card)]"} />
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหาชื่อ เบอร์ อีเมล รหัสบัญชี สาขา..." className={input + " pl-9 bg-[var(--card)]"} />
                 </div>
-                <span className="text-xs text-[var(--muted)] whitespace-nowrap">{filteredAccounts.length} บัญชี</span>
+                <div className="flex flex-wrap items-center gap-2 mr-auto">
+                  {(
+                    [
+                      [accStatus, setAccStatus, [["all", "ทุกสถานะ"], ["active", "เปิดใช้งาน"], ["closed", "ปิดบัญชี"], ["released", "คืนฐานแล้ว"]]],
+                      [
+                        accDb,
+                        setAccDb,
+                        [
+                          ["all", "ทุกฐาน"],
+                          ...Array.from(new Set((data?.accounts || []).map((a) => a.db).filter((d) => !d.startsWith("released:")))).map((d) => [d, `ฐาน ${d}`]),
+                        ],
+                      ],
+                      [accLine, setAccLine, [["all", "LINE OA ทั้งหมด"], ["connected", "เชื่อมแล้ว"], ["missing", "ยังไม่ตั้ง"], ["none", "ยังไม่มีสาขา"]]],
+                    ] as [string, (v: string) => void, string[][]][]
+                  ).map(([value, setter, opts], i) => (
+                    <select
+                      key={i}
+                      value={value}
+                      onChange={(e) => setter(e.target.value)}
+                      className={`px-3 py-2 rounded-xl border text-xs cursor-pointer bg-[var(--card)] ${
+                        value !== "all" ? "border-emerald-500 text-emerald-700 font-semibold" : "border-[var(--border)]"
+                      }`}
+                    >
+                      {opts.map(([v, label]) => (
+                        <option key={v} value={v}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  ))}
+                  {accFiltersOn && (
+                    <button
+                      onClick={() => {
+                        setAccStatus("all");
+                        setAccDb("all");
+                        setAccLine("all");
+                      }}
+                      className="px-2 py-1.5 text-xs text-rose-600 cursor-pointer"
+                    >
+                      ล้างตัวกรอง
+                    </button>
+                  )}
+                </div>
+                <span className="text-xs text-[var(--muted)] whitespace-nowrap">
+                  {filteredAccounts.length}
+                  {filteredAccounts.length !== ownerAccountsCount ? ` / ${ownerAccountsCount}` : ""} บัญชีเจ้าของ
+                </span>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs min-w-[860px]">
@@ -809,19 +996,67 @@ export default function DeveloperConsolePage() {
                     {filteredAccounts.map((a) => (
                       <tr key={a.id} className="hover:bg-[var(--subtle)]/60">
                         <td className="px-4 py-3">
-                          <div className="font-semibold">{a.name}{a.role === "manager" && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 text-[10px] font-semibold">ลูกน้อง</span>}</div>
+                          <div className="font-semibold flex items-center gap-1.5">
+                            {a.name}
+                            {a.role === "manager" ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 text-[10px] font-semibold">ลูกน้อง</span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-700 text-[10px] font-semibold">เจ้าของ</span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-[var(--muted)] font-mono">{a.id} · สมัคร {thaiDate(a.createdAt)}</div>
+                          {staffOf(a.id).length > 0 && (
+                            <div className="mt-1 space-y-0.5">
+                              {staffOf(a.id).map((s) => (
+                                <div key={s.id} className="text-[10px] text-amber-700 flex items-center gap-1">
+                                  <span className="px-1 rounded bg-amber-500/10 font-semibold">ลูกน้อง</span>
+                                  {s.name} <span className="font-mono text-[var(--muted)]">{s.id} · {s.phone}</span>
+                                  {!s.active && <span className="text-rose-600">(ปิดบัญชี)</span>}
+                                  <span className="text-[var(--muted)]">· {s.allBranches ? "ทุกสาขา" : (s.branchNames || []).join(", ") || "-"}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <div>{a.phone || "-"}</div>
                           <div className="text-[10px] text-[var(--muted)]">{a.email}</div>
                         </td>
                         <td className="px-4 py-3">{a.db.startsWith("released:") ? <Badge tone="danger">คืนฐาน {a.db.slice(9)} แล้ว</Badge> : <Badge tone="info">{a.db}</Badge>}</td>
-                        <td className="px-4 py-3">{a.branchCount}</td>
-                        <td className="px-4 py-3">{a.branchCount === 0 ? <Badge tone="muted">ยังไม่มีสาขา</Badge> : a.lineConnected ? <Badge tone="ok">เชื่อมแล้ว</Badge> : <Badge tone="warn">ยังไม่ตั้ง</Badge>}</td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold">
+                            {a.branchCount}
+                            <span className="ml-1 text-[10px] font-normal text-[var(--muted)]">
+                              {a.role === "manager" ? (a.allBranches ? "ดูแลทุกสาขา" : "ที่ดูแล") : "ที่เป็นเจ้าของ"}
+                            </span>
+                          </div>
+                          {(a.branchNames || []).length > 0 && (
+                            <div className="text-[10px] text-[var(--muted)] max-w-[180px] truncate" title={(a.branchNames || []).join(", ")}>
+                              {(a.branchNames || []).join(", ")}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {a.branchCount === 0 ? (
+                            <Badge tone="muted">ยังไม่มีสาขา</Badge>
+                          ) : a.lineConnected ? (
+                            <Badge tone="ok">{a.role === "manager" ? "ใช้ของเจ้าของ" : "เชื่อมแล้ว"}</Badge>
+                          ) : (
+                            <Badge tone="warn">ยังไม่ตั้ง</Badge>
+                          )}
+                        </td>
                         <td className="px-4 py-3">{a.active ? <Badge tone="ok">เปิดใช้งาน</Badge> : <Badge tone="danger">ปิดบัญชี</Badge>}</td>
                         <td className="px-4 py-3">
                           <div className="flex justify-end gap-1.5">
+                            {!a.db.startsWith("released:") && (
+                              <button
+                                onClick={() => enterAccount(a)}
+                                title="เปิดหน้าเว็บของลูกค้าในบัญชีนี้ (8 ชม.) — ทุกการแก้ไขบันทึกว่า dev ทำแทน"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-700 cursor-pointer"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" /> เข้าบัญชีนี้
+                              </button>
+                            )}
                             <button
                               onClick={() => {
                                 setPwdEdit(a);
@@ -1138,6 +1373,9 @@ export default function DeveloperConsolePage() {
             </section>
           )}
 
+          {/* ---------- แพ็กเกจ & ราคา ---------- */}
+          {tab === "billing" && <BillingPanel call={(b) => callDev({ code, ...b })} toast={showToast} />}
+
           {/* ---------- บันทึกการใช้งาน (ใครทำอะไร) ---------- */}
           {tab === "logs" && (
             <section className="rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
@@ -1221,6 +1459,7 @@ export default function DeveloperConsolePage() {
                     <option value="owner">เจ้าของ</option>
                     <option value="manager">ผู้จัดการ/ลูกน้อง</option>
                     <option value="system">ระบบอัตโนมัติ / LINE</option>
+                    <option value="dev">dev ทำแทนลูกค้า</option>
                   </select>
                 ) : (
                 <select
@@ -1275,6 +1514,7 @@ export default function DeveloperConsolePage() {
                         .includes(q);
                     });
                     return (
+                      <>
                       <table className="w-full text-xs">
                         <thead className="text-[11px] text-[var(--muted)] bg-[var(--subtle)] border-b border-[var(--border)]">
                           <tr>
@@ -1293,7 +1533,7 @@ export default function DeveloperConsolePage() {
                               </td>
                             </tr>
                           ) : (
-                            rows.map((l) => {
+                            rows.slice((logPage - 1) * logPageSize, logPage * logPageSize).map((l) => {
                               const key = l.id * 100 + l.db.length;
                               const hasChanges = Array.isArray(l.changes) && l.changes.length > 0;
                               return (
@@ -1312,7 +1552,7 @@ export default function DeveloperConsolePage() {
                                   <td className="px-4 py-3 whitespace-nowrap">
                                     <div className="font-semibold">{l.user_name || "-"}</div>
                                     <div className="mt-0.5 flex items-center gap-1">
-                                      <Badge tone={l.user_role === "owner" ? "info" : l.user_role === "manager" ? "warn" : "muted"}>
+                                      <Badge tone={l.user_role === "owner" ? "info" : l.user_role === "manager" ? "warn" : l.user_role === "dev" ? "danger" : "muted"}>
                                         {l.user_role_title || l.user_role}
                                       </Badge>
                                       {l.user_id && <span className="font-mono text-[10px] text-[var(--muted)]">{l.user_id}</span>}
@@ -1369,6 +1609,8 @@ export default function DeveloperConsolePage() {
                           )}
                         </tbody>
                       </table>
+                      <Pager total={rows.length} page={logPage} size={logPageSize} onPage={setLogPage} onSize={setLogPageSize} />
+                      </>
                     );
                   })()}
                 </>
@@ -1384,7 +1626,9 @@ export default function DeveloperConsolePage() {
               ) : (
                 (() => {
                   const q = logSearch.trim().toLowerCase();
-                  const rows = logs.filter((l) => {
+                  const rows = [...logs, ...devInAccount]
+                    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+                    .filter((l) => {
                     if (!inDateRange(l.created_at, logFrom, logTo)) return false;
                     if (logDevFilter === "__unknown" ? l.dev_name : logDevFilter !== "all" && l.dev_name !== logDevFilter) return false;
                     if (!q) return true;
@@ -1394,6 +1638,7 @@ export default function DeveloperConsolePage() {
                       .includes(q);
                   });
                   return (
+                    <>
                     <table className="w-full text-xs">
                       <thead className="text-[11px] text-[var(--muted)] bg-[var(--subtle)] border-b border-[var(--border)]">
                         <tr>
@@ -1414,7 +1659,7 @@ export default function DeveloperConsolePage() {
                             </td>
                           </tr>
                         ) : (
-                          rows.map((l) => (
+                          rows.slice((logPage - 1) * logPageSize, logPage * logPageSize).map((l) => (
                             <tr key={l.id} className={l.success ? "" : "bg-rose-500/5"}>
                               <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px]">
                                 {new Date(l.created_at).toLocaleString("th-TH", {
@@ -1431,12 +1676,39 @@ export default function DeveloperConsolePage() {
                                 {l.dev_name || <span className="text-rose-600">ไม่รู้ว่าใคร</span>}
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap">
-                                <Badge tone={DANGER_ACTIONS.has(l.action) ? "warn" : l.action === "login" ? "muted" : "info"}>
+                                <Badge tone={DANGER_ACTIONS.has(l.action) || l.action === "inAccount" ? "warn" : l.action === "login" ? "muted" : l.action === "impersonate" ? "danger" : "info"}>
                                   {ACTION_LABELS[l.action] || l.action}
                                 </Badge>
                               </td>
-                              <td className="px-4 py-3 whitespace-nowrap">{l.target || "—"}</td>
-                              <td className="px-4 py-3 text-[var(--muted)]">{describeLogDetail(l) || "—"}</td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                {l.target || "—"}
+                                {l.action === "impersonate" && !l.detail?.accountName && (() => {
+                                  const id = String(l.target || "").replace(/^บัญชี /, "");
+                                  const acc = data.accounts.find((a) => a.id === id);
+                                  return acc ? <span className="text-[var(--muted)]"> ({acc.name})</span> : null;
+                                })()}
+                              </td>
+                              <td className="px-4 py-3 text-[var(--muted)]">
+                                {describeLogDetail(l) || "—"}
+                                {Array.isArray(l.changes) && l.changes.length > 0 && (
+                                  <details className="mt-1">
+                                    <summary className="text-[11px] text-emerald-600 cursor-pointer">
+                                      ดูค่าที่เปลี่ยน ({l.changes.flatMap(expandChange).length})
+                                    </summary>
+                                    <table className="mt-1 w-full text-[11px] border border-[var(--border)]">
+                                      <tbody className="divide-y divide-[var(--border)]">
+                                        {l.changes.flatMap(expandChange).map((c, i) => (
+                                          <tr key={i}>
+                                            <td className="px-2 py-1 font-semibold text-[var(--foreground)]">{c.field}</td>
+                                            <td className="px-2 py-1 text-rose-600 break-all">{showChangeValue(c.from)}</td>
+                                            <td className="px-2 py-1 text-emerald-600 break-all">{showChangeValue(c.to)}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </details>
+                                )}
+                              </td>
                               <td className="px-4 py-3 whitespace-nowrap">
                                 {l.success ? (
                                   <Badge tone="ok">สำเร็จ</Badge>
@@ -1453,6 +1725,8 @@ export default function DeveloperConsolePage() {
                         )}
                       </tbody>
                     </table>
+                    <Pager total={rows.length} page={logPage} size={logPageSize} onPage={setLogPage} onSize={setLogPageSize} />
+                    </>
                   );
                 })()
               )}

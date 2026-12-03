@@ -43,6 +43,8 @@ import {
   formatThaiPhone,
 } from "@/lib/validators";
 import { useAuth } from "@/lib/auth-context";
+import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
+import { BillingView } from "@/components/billing/billing-view";
 import { LoginView } from "@/components/auth/login-view";
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import {
@@ -600,6 +602,7 @@ export default function HomePage() {
     reports: { path: "/reports", title: "บัญชีรายรับ-รายจ่าย & กำไรขาดทุน" },
     broadcast: { path: "/broadcast", title: "บรอดแคสต์ LINE OA & แชร์ QR Code" },
     settings: { path: "/settings", title: "ตั้งค่าหอพัก & LINE OA" },
+    billing: { path: "/billing", title: "แพ็กเกจ & การชำระเงิน" },
   };
 
   const parseRouteFromUrl = useCallback((pathname: string, search: string): { tab: string; isBranches: boolean } => {
@@ -679,6 +682,12 @@ export default function HomePage() {
     },
     [property.name, branchesPath]
   );
+
+  // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นข้อมูลการเงิน (src/lib/dev-privacy.ts) → ย้ายไปหน้าผังห้อง
+  const financeHidden = isFinanceHidden(currentUser);
+  useEffect(() => {
+    if (financeHidden && FINANCE_TABS.includes(currentTab)) syncNavigation("room-grid", false, false);
+  }, [financeHidden, currentTab, syncNavigation]);
 
   const handleTabChange = useCallback(
     (tab: string) => {
@@ -3391,7 +3400,7 @@ export default function HomePage() {
           </div>
 
           {/* VIEW: Executive Dashboard */}
-          {currentTab === "dashboard" && (
+          {currentTab === "dashboard" && !financeHidden && (
             <ExecutiveDashboard
               rooms={rooms}
               invoices={invoices}
@@ -3419,9 +3428,13 @@ export default function HomePage() {
               <OverviewMetrics
                 rooms={rooms}
                 invoices={invoices}
-                overdueAmount={invoices
-                  .filter((i) => i.status !== "paid" && i.status !== "carried_forward")
-                  .reduce((sum, i) => sum + i.totalAmount, 0)}
+                overdueAmount={
+                  financeHidden
+                    ? undefined
+                    : invoices
+                        .filter((i) => i.status !== "paid" && i.status !== "carried_forward")
+                        .reduce((sum, i) => sum + i.totalAmount, 0)
+                }
               />
               <RoomMatrix
                 rooms={rooms}
@@ -3498,7 +3511,7 @@ export default function HomePage() {
           )}
 
           {/* VIEW: Invoices */}
-          {currentTab === "invoices" && (
+          {currentTab === "invoices" && !financeHidden && (
             <InvoicesBillingView
               invoices={invoices}
               propertyName={property.name}
@@ -3518,7 +3531,7 @@ export default function HomePage() {
           )}
 
           {/* VIEW: Slips (AI Slip Verification) */}
-          {currentTab === "slips" && (
+          {currentTab === "slips" && !financeHidden && (
             <SlipVerificationView
               invoices={invoices}
               propertyName={property.name}
@@ -3539,7 +3552,7 @@ export default function HomePage() {
           )}
 
           {/* VIEW: Receipts */}
-          {currentTab === "receipts" && (
+          {currentTab === "receipts" && !financeHidden && (
             <ReceiptsListView
               invoices={invoices}
               onOpenReceipt={(inv) => setReceiptInvoice(inv)}
@@ -3681,7 +3694,7 @@ export default function HomePage() {
           )}
 
           {/* VIEW: Reports & Accounting Export */}
-          {currentTab === "reports" && (
+          {currentTab === "reports" && !financeHidden && (
             <AccountingExportView
               invoices={invoices}
               expenses={expenses}
@@ -3728,6 +3741,11 @@ export default function HomePage() {
           )}
 
           {/* VIEW: Settings */}
+          {/* VIEW: ซื้อแพ็กเกจ (เจ้าของเท่านั้น — ลูกน้อง/dev ไม่เห็น) */}
+          {currentTab === "billing" && !financeHidden && currentUser?.role !== "manager" && (
+            <BillingView activePropertyId={property.id} />
+          )}
+
           {currentTab === "settings" && (
             <BranchSettingsView
               settings={branchSettings}

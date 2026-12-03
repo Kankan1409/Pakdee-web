@@ -4,6 +4,7 @@ import { toUuid } from "@/lib/supabase-relational";
 import { validateImageSignature } from "@/lib/slip-verification";
 import { isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
 import { parseStaffTags } from "@/lib/staff";
+import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
 import { MAIN_DB_KEY, currentDbKey, getDbConfig, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
 
 export class SlipError extends Error {
@@ -42,11 +43,13 @@ export async function authorizeSlipRequest(request: Request, propertyId: string)
     .select("*").eq("id", userId).maybeSingle();
   if (error) throw new SlipError("ตรวจสอบบัญชีไม่สำเร็จ", 503);
   const tags: string[] = Array.isArray(user?.assigned_branch_ids) ? user.assigned_branch_ids : [];
-  const expected = tags.find(tag => tag.startsWith("pwd:"))?.slice(4);
-  const actualBytes = Buffer.from(password);
-  const expectedBytes = Buffer.from(expected || "");
-  if (!user?.is_active || !expected || actualBytes.length !== expectedBytes.length ||
-      !timingSafeEqual(actualBytes, expectedBytes)) throw new SlipError("บัญชีหรือรหัสผ่านไม่ถูกต้อง", 401);
+  const expected = tags.find(tag => tag.startsWith("pwd:"))?.slice(4) || "";
+  // รหัสผ่านจริง หรือ กุญแจชั่วคราวที่ dev ได้จากหน้าผู้ดูแลระบบ (src/lib/impersonation.ts)
+  // dev เข้าแทนได้แม้บัญชีถูกปิด (เข้าไปแก้ปัญหาให้ลูกค้า)
+  const isDev = password.startsWith(IMPERSONATION_PREFIX);
+  if (!user || (!user.is_active && !isDev) || !accountSecretMatches(String(user.id), expected, password)) {
+    throw new SlipError("บัญชีหรือรหัสผ่านไม่ถูกต้อง", 401);
+  }
   // บัญชีใช้ได้เฉพาะฐานของตัวเอง (กันส่ง header x-pakdee-db เป็นฐานของคนอื่น)
   if (normalizeDbKey(user.data_db) !== currentDbKey()) throw new SlipError("ไม่มีสิทธิ์เข้าถึงฐานข้อมูลนี้", 403);
 

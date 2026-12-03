@@ -53,3 +53,21 @@ test('staff tags round-trip and keep the password', () => {
   assert.deepEqual([...back.branches], ['P0001', 'P0002']);
   assert.deepEqual([...staff.parseStaffTags(staff.buildStaffTags({ ownerId: 'U1', password: 'x', branches: ['all', 'P0001'] })).branches], ['all']);
 });
+
+test('package limits: STARTER none, PRO one per branch, ELITE unlimited', () => {
+  const branches = [
+    { id: 'P0001', name: 'A', plan: 'starter' },
+    { id: 'P0002', name: 'B', plan: 'pro' },
+    { id: 'P0003', name: 'C', plan: 'elite' },
+  ];
+  assert.match(staff.staffQuotaError(branches, [], ['P0001']), /STARTER/);
+  assert.equal(staff.staffQuotaError(branches, [], ['P0002']), null);
+  assert.match(staff.staffQuotaError(branches, [{ name: 'นานา', branches: ['P0002'] }], ['P0002']), /PRO.*นานา/);
+  assert.equal(staff.staffQuotaError(branches, [{ name: 'a', branches: ['P0003'] }, { name: 'b', branches: ['P0003'] }], ['P0003']), null);
+  // "ทุกสาขา" ครอบ STARTER ด้วย → ไม่ได้
+  assert.match(staff.staffQuotaError(branches, [], ['all']), /STARTER/);
+  // คนที่มีอยู่แบบ "ทุกสาขา" กินโควตา PRO ของทุกสาขา
+  assert.match(staff.staffQuotaError(branches.slice(1), [{ name: 'x', branches: ['all'] }], ['P0002']), /PRO/);
+  // สาขาที่ยังไม่มีแพ็กเกจ = PRO
+  assert.equal(staff.staffQuotaError([{ id: 'P9', name: 'D' }], [], ['P9']), null);
+});

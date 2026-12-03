@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AuthProvider } from "@/lib/auth-context";
+import { ImpersonationBanner } from "@/components/auth/impersonation-banner";
 import { PopupProvider } from "@/lib/popup-context";
 
 export const metadata: Metadata = {
@@ -36,6 +37,7 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <AuthProvider>
+            <ImpersonationBanner />
             <PopupProvider>{children}</PopupProvider>
           </AuthProvider>
         </ThemeProvider>

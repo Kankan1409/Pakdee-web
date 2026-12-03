@@ -3,6 +3,7 @@
 import React from "react";
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { useAuth } from "@/lib/auth-context";
+import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
 import {
   LayoutDashboard,
   Building2,
@@ -17,6 +18,7 @@ import {
   Sparkles,
   BarChart3,
   Settings,
+  Crown,
   ShieldCheck,
   ChevronDown,
   LogOut,
@@ -197,6 +199,19 @@ export function Sidebar({
           label: "ตั้งค่าหอพัก & LINE OA",
           icon: Settings,
         },
+        // ซื้อแพ็กเกจ: เจ้าของเท่านั้น (ลูกน้องไม่เห็น · dev ไม่เห็นเพราะเป็นเรื่องเงิน)
+        ...(currentUser?.role === "manager"
+          ? []
+          : [
+              {
+                id: "billing",
+                label: "แพ็กเกจ & อัปเกรด",
+                icon: Crown,
+                iconColor: "text-amber-500",
+                badgeText: "PRO",
+                badgeType: "info" as const,
+              },
+            ]),
       ],
     },
   ];
@@ -335,7 +350,11 @@ export function Sidebar({
 
       {/* 2. Scrollable Navigation Menu */}
       <div className={cn("flex-1 overflow-y-auto space-y-4", isCollapsed ? "px-2 py-3" : "px-3 py-4")}>
-        {navGroups.map((group, gIdx) => (
+        {navGroups
+          // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นเมนูการเงิน (src/lib/dev-privacy.ts)
+          .map((g) => (isFinanceHidden(currentUser) ? { ...g, items: g.items.filter((i) => !FINANCE_TABS.includes(i.id)) } : g))
+          .filter((g) => g.items.length > 0)
+          .map((group, gIdx) => (
           <div key={group.title}>
             {isCollapsed ? (
               gIdx > 0 && <div className="my-2 border-t border-[var(--sidebar-border)] w-8 mx-auto" />

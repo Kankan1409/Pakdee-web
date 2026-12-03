@@ -65,74 +65,24 @@ export function SuperAdminModal({
 
         {/* Body */}
         <div className="p-6 space-y-6 overflow-y-auto">
-          {/* Quick Plan Switcher for Current Dorm */}
+          {/* แพ็กเกจของสาขา: ดูได้อย่างเดียว — เปลี่ยนได้ทางหน้าซื้อแพ็กเกจ (จ่ายจริง) หรือทีมงานตั้งให้ใน /developer
+              (เดิมกดเปลี่ยนเองได้ฟรี — ปิดตามที่ผู้ใช้เลือก 2026-12-03) */}
           <div className="bg-[var(--subtle)] p-4 rounded-2xl border border-[var(--border)] space-y-3">
             <div className="text-xs font-bold text-[var(--foreground)] uppercase tracking-wider">
-              ⚡ สลับแพ็กเกจให้หอพัก: {branches.find((b) => b.id === currentPropertyId)?.name || "สาขาที่เปิดอยู่"}
+              ⚡ แพ็กเกจของหอพัก: {branches.find((b) => b.id === currentPropertyId)?.name || "สาขาที่เปิดอยู่"} —{" "}
+              <span className="text-emerald-600">{String(currentPlan || "starter").toUpperCase()}</span>
             </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              {/* Starter */}
-              <div
-                onClick={() => setSelectedPlan("starter")}
-                className={`p-3 rounded-xl border text-center transition cursor-pointer ${
-                  selectedPlan === "starter"
-                    ? "border-emerald-500 bg-emerald-500/15 ring-2 ring-emerald-500/40"
-                    : "border-[var(--border)] bg-[var(--card)] hover:border-slate-400"
-                }`}
-              >
-                <div className="text-xs font-bold text-[var(--foreground)]">STARTER</div>
-                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
-                  ฟรีตลอดชีพ
-                </div>
-                <div className="text-[10px] text-[var(--muted)] mt-1">
-                  1 ตึก / ไม่เกิน 30 ห้อง
-                </div>
-              </div>
-
-              {/* Pro */}
-              <div
-                onClick={() => setSelectedPlan("pro")}
-                className={`p-3 rounded-xl border text-center transition cursor-pointer ${
-                  selectedPlan === "pro"
-                    ? "border-emerald-500 bg-emerald-500/15 ring-2 ring-emerald-500/40"
-                    : "border-[var(--border)] bg-[var(--card)] hover:border-slate-400"
-                }`}
-              >
-                <div className="text-xs font-bold text-[var(--foreground)]">PRO</div>
-                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
-                  แนะนำ (ยอดนิยม)
-                </div>
-                <div className="text-[10px] text-[var(--muted)] mt-1">
-                  รายวัน + เซ็นสัญญา + สลิป
-                </div>
-              </div>
-
-              {/* Elite */}
-              <div
-                onClick={() => setSelectedPlan("elite")}
-                className={`p-3 rounded-xl border text-center transition cursor-pointer ${
-                  selectedPlan === "elite"
-                    ? "border-emerald-500 bg-emerald-500/15 ring-2 ring-emerald-500/40"
-                    : "border-[var(--border)] bg-[var(--card)] hover:border-slate-400"
-                }`}
-              >
-                <div className="text-xs font-bold text-[var(--foreground)]">ELITE</div>
-                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
-                  ครบทุกมิติ
-                </div>
-                <div className="text-[10px] text-[var(--muted)] mt-1">
-                  หลายสาขา / ไม่จำกัดห้อง
-                </div>
-              </div>
+            <div className="text-[11px] text-[var(--muted)]">
+              อัปเกรด / ต่ออายุแพ็กเกจได้ที่หน้า "แพ็กเกจ & อัปเกรด" (ชำระผ่านพร้อมเพย์ ตรวจสลิปอัตโนมัติ)
             </div>
-
             <button
-              onClick={handleSave}
+              onClick={() => {
+                window.location.href = "/billing";
+              }}
               className="w-full mt-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2.5 rounded-xl shadow-md transition cursor-pointer flex items-center justify-center gap-1.5"
             >
               <Check className="w-4 h-4" />
-              <span>บันทึกการเปลี่ยนแพ็กเกจ</span>
+              <span>ไปหน้าแพ็กเกจ & อัปเกรด</span>
             </button>
           </div>
 

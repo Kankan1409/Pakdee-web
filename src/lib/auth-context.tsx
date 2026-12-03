@@ -22,6 +22,8 @@ export interface AuthUser {
   ownerId?: string;
   ownerPhone?: string;
   ownerName?: string;
+  /** dev ที่เข้าบัญชีนี้แทนลูกค้า (หน้าผู้ดูแลระบบ → "เข้าบัญชีนี้") */
+  impersonatedBy?: string;
   /** ฐานข้อมูลหอของบัญชีนี้ (user_profiles.data_db) — ว่าง = ฐานหลัก */
   dataDb?: string;
   permissions?: {
@@ -107,7 +109,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const saved = localStorage.getItem(AUTH_STORAGE_KEY);
         const password = localStorage.getItem("pakdee_user_password");
         const user = saved ? JSON.parse(saved) : null;
-        if (user && password) {
+        // dev เข้าบัญชีลูกค้าแทน (กุญแจชั่วคราว "imp:..." จากหน้าผู้ดูแลระบบ) → ตรวจกุญแจที่เซิร์ฟเวอร์
+        if (user && password?.startsWith("imp:")) {
+          const res = await fetch("/api/impersonate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: password }),
+          }).catch(() => null);
+          const data = res ? await res.json().catch(() => null) : null;
+          if (data?.ok && data.session) {
+            lastActivityRef.current = Date.now();
+            saveUserSession(data.session);
+            return;
+          }
+        }
+        if (user && password && !password.startsWith("imp:")) {
           const result = await login(user.email || user.phone || "", password);
           if (result.success) return;
         }
@@ -406,6 +422,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const verifyPassword = (pass: string): boolean => {
     try {
       const stored = localStorage.getItem("pakdee_user_password");
+      // dev ที่เข้าบัญชีแทนไม่รู้รหัสลูกค้า — ยืนยันแล้วตอนใส่รหัส dev (ทุกการกระทำมี log ว่า dev คนไหนทำ)
+      if (stored?.startsWith("imp:")) return true;
       if (stored && stored === pass) return true;
     } catch {}
     return false;

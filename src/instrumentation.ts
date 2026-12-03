@@ -17,6 +17,14 @@ export async function register() {
   const tick = async () => {
     if (running) return;
     running = true;
+    // แพ็กเกจที่หมดอายุ → ลดเป็น STARTER (src/lib/billing.ts) — ล้มก็ไม่กระทบการแจ้งเตือน
+    try {
+      const { applyExpiredPlans } = await import("@/lib/billing");
+      const n = await applyExpiredPlans();
+      if (n) console.log(`[PLAN] ${n} branch(es) expired → STARTER`);
+    } catch (e: any) {
+      console.warn("[PLAN] expiry check failed:", e?.message || e);
+    }
     try {
       const { runLineReminders } = await import("@/lib/line/reminders");
       const { forEachDatabase } = await import("@/lib/db-context-server");

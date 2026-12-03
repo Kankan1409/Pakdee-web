@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { getDbConfig, isReleasedDb, MAIN_DB_KEY, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
-import { ALL_BRANCHES, buildStaffTags, parseStaffTags, STAFF_ROLE } from "@/lib/staff";
+import { ALL_BRANCHES, buildStaffTags, parseStaffTags, STAFF_ROLE, staffQuotaError } from "@/lib/staff";
+import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
 
 export const runtime = "nodejs";
 
@@ -37,20 +37,19 @@ async function authenticate(req: NextRequest) {
   const main = service(MAIN_DB_KEY);
   if (!main) return null;
   const { data: user } = await main.from("user_profiles").select("*").eq("id", userId).maybeSingle();
-  if (!user || user.is_active !== true || isReleasedDb(user.data_db)) return null;
-  const expected = parseStaffTags(user.assigned_branch_ids).password;
-  const a = Buffer.from(password);
-  const b = Buffer.from(expected || "");
-  if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  if (!user || isReleasedDb(user.data_db)) return null;
+  // รหัสผ่านจริง หรือ กุญแจชั่วคราวของ dev (src/lib/impersonation.ts — dev เข้าได้แม้บัญชีถูกปิด)
+  if (user.is_active !== true && !password.startsWith(IMPERSONATION_PREFIX)) return null;
+  if (!accountSecretMatches(String(user.id), parseStaffTags(user.assigned_branch_ids).password, password)) return null;
   return { user, main };
 }
 
 /** สาขาของเจ้าของในฐานข้อมูลของเจ้าของ */
-async function ownerBranches(owner: any): Promise<{ id: string; name: string }[]> {
+async function ownerBranches(owner: any): Promise<{ id: string; name: string; plan: string }[]> {
   const db = service(normalizeDbKey(owner.data_db));
   if (!db) return [];
-  const { data } = await db.from("properties").select("id, name, owner_id").eq("owner_id", owner.id);
-  return (data || []).map((p: any) => ({ id: String(p.id), name: String(p.name || "") }));
+  const { data } = await db.from("properties").select("*").eq("owner_id", owner.id);
+  return (data || []).map((p: any) => ({ id: String(p.id), name: String(p.name || ""), plan: String(p.plan || "pro").toLowerCase() }));
 }
 
 function publicStaff(row: any) {
@@ -104,6 +103,16 @@ export async function POST(req: NextRequest) {
     const { data: rows } = await main.from("user_profiles").select("*").eq("role", STAFF_ROLE);
     const myStaff = (rows || []).filter((r: any) => parseStaffTags(r.assigned_branch_ids).ownerId === user.id);
 
+    // โควตาลูกน้องตามแพ็กเกจของสาขา (src/lib/staff.ts) — เทียบกับลูกน้องคนอื่นที่เปิดใช้งาน
+    const quotaError = (exceptId: string | null, branchesWanted: string[]) =>
+      staffQuotaError(
+        branches,
+        myStaff
+          .filter((r: any) => r.is_active === true && String(r.id) !== String(exceptId))
+          .map((r: any) => ({ name: String(r.full_name || r.id), branches: parseStaffTags(r.assigned_branch_ids).branches })),
+        branchesWanted
+      );
+
     if (action === "list") {
       return NextResponse.json({ ok: true, staff: myStaff.map(publicStaff), branches }, { headers: noStore });
     }
@@ -126,6 +135,8 @@ export async function POST(req: NextRequest) {
       if (password.length < 6) return fail("รหัสผ่านต้องยาวอย่างน้อย 6 ตัว");
       const picked = pickBranches(body.branches);
       if (typeof picked === "string") return fail(picked);
+      const qErr = quotaError(null, picked);
+      if (qErr) return fail(qErr);
 
       const { data: all } = await main.from("user_profiles").select("id, phone, email");
       const email = `${phone}@pakdee.com`;
@@ -170,6 +181,12 @@ export async function POST(req: NextRequest) {
       }
       patch.assigned_branch_ids = buildStaffTags(tags);
       if (body.active !== undefined) patch.is_active = Boolean(body.active);
+      // ยังเปิดใช้งาน (หรือกำลังเปิดคืน) → ต้องไม่เกินโควตาแพ็กเกจ
+      const willBeActive = body.active !== undefined ? Boolean(body.active) : target.is_active === true;
+      if (willBeActive && (body.branches !== undefined || (body.active === true && target.is_active !== true))) {
+        const qErr = quotaError(String(target.id), tags.branches);
+        if (qErr) return fail(qErr);
+      }
       const { error } = await main.from("user_profiles").update(patch).eq("id", target.id);
       if (error) return fail(error.message, 500);
       return NextResponse.json({ ok: true }, { headers: noStore });
