@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Bell,
+  MessageCircle,
   Building2,
   CalendarDays,
   Check,
@@ -46,6 +47,7 @@ interface Status {
   prices: Record<"pro" | "elite", Record<Period, number>>;
   branches: BranchRow[];
   payments: any[];
+  line?: { ready: boolean; addFriendUrl: string; linked: boolean; displayName: string; linkedAt: string | null };
 }
 
 const PLAN_INFO: Record<
@@ -124,6 +126,8 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState("");
   const [done, setDone] = useState<{ plan: string; expiresAt: string; branch: string } | null>(null);
+  const [lineCode, setLineCode] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [lineError, setLineError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -131,6 +135,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
     try {
       const s = await requestBilling("status");
       setStatus(s);
+      if (s.line?.linked) setLineCode(null);
       setBranchId(activePropertyId || "");
     } catch (e: any) {
       setError(e.message);
@@ -212,7 +217,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
         </button>
         <h1 className="text-2xl md:text-3xl font-bold text-[var(--foreground)]">อัปเกรดแพ็กเกจของคุณ</h1>
 
-        <div className="text-sm text-[var(--muted)]">จ่ายเดือนต่อเดือน · ไม่ผูกมัด · ไม่ต่ออายุอัตโนมัติ</div>
+        <div className="text-sm text-[var(--muted)]">จ่ายเดือนต่อเดือน · ไม่ผูกมัด · ผูก LINE แล้วต่ออายุง่ายด้วยการส่งสลิปในแชต</div>
 
         {/* ซื้อให้สาขาที่เปิดอยู่เท่านั้น (เปลี่ยนสาขาที่ปุ่ม "เลือกสาขา" ด้านบนของแอป) */}
         {branch ? (
@@ -241,10 +246,14 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
           return (
             <div
               key={p}
-              className={`rounded-3xl border p-6 flex flex-col ${
+              // เอาเมาส์ชี้ = การ์ดลอยขึ้นนิดนึง + เงาเข้มขึ้น + ขอบเปลี่ยนสี (ปิดเองถ้าเครื่องตั้ง "ลดการเคลื่อนไหว")
+              className={`group rounded-3xl border p-6 flex flex-col transition-all duration-300 ease-out will-change-transform
+                hover:-translate-y-2 hover:scale-[1.015] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:hover:scale-100 ${
                 recommended
-                  ? "border-emerald-500/60 bg-gradient-to-b from-emerald-500/10 to-teal-500/5 shadow-lg shadow-emerald-500/10"
-                  : "border-[var(--border)] bg-[var(--card)]"
+                  ? "border-emerald-500/60 bg-gradient-to-b from-emerald-500/10 to-teal-500/5 shadow-lg shadow-emerald-500/10 hover:shadow-2xl hover:shadow-emerald-500/25 hover:border-emerald-500"
+                  : p === "elite"
+                  ? "border-[var(--border)] bg-[var(--card)] hover:shadow-2xl hover:shadow-violet-500/15 hover:border-violet-400/70"
+                  : "border-[var(--border)] bg-[var(--card)] hover:shadow-xl hover:shadow-slate-500/10 hover:border-slate-400/60"
               }`}
             >
               <div className="flex items-center justify-between">
@@ -287,7 +296,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
                         : "bg-[var(--foreground)] text-[var(--background)] hover:opacity-90"
                     }`}
                   >
-                    <Sparkles className="w-4 h-4" /> อัปเกรดเป็น {info.name}
+                    <Sparkles className="w-4 h-4 transition-transform duration-500 group-hover:rotate-12 group-hover:scale-125" /> อัปเกรดเป็น {info.name}
                   </button>
                 )}
                 <div className="mt-2 text-center text-[11px] text-[var(--muted)] min-h-[16px]">
@@ -296,7 +305,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
                       ? `ใช้ได้ถึง ${thaiDate(branch.expiresAt)}`
                       : "ไม่มีวันหมดอายุ"
                     : paid
-                    ? "จ่ายผ่านพร้อมเพย์ · ไม่ต่ออายุอัตโนมัติ"
+                    ? "จ่ายผ่านพร้อมเพย์ · ต่ออายุทาง LINE ได้"
                     : ""}
                 </div>
               </div>
@@ -308,7 +317,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
                 ) : (
                   <>
                     <span className="text-sm align-top">฿</span>
-                    <span className="text-3xl font-semibold">{Number(price).toLocaleString("th-TH")}</span>
+                    <span className="text-3xl font-semibold inline-block origin-left transition-transform duration-300 group-hover:scale-110">{Number(price).toLocaleString("th-TH")}</span>
                     <span className="text-sm text-[var(--muted)]">/ {period === "monthly" ? "เดือน" : "ปี"} / สาขา</span>
                   </>
                 )}
@@ -318,7 +327,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
               <ul className="mt-5 space-y-3 text-sm flex-1">
                 {info.features.map(([Icon, text]) => (
                   <li key={text} className="flex items-start gap-3 text-[var(--foreground)]">
-                    <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${recommended ? "text-emerald-600" : "text-[var(--muted)]"}`} />
+                    <Icon className={`w-4 h-4 shrink-0 mt-0.5 transition-transform duration-300 group-hover:scale-110 ${recommended ? "text-emerald-600" : "text-[var(--muted)] group-hover:text-[var(--foreground)]"}`} />
                     {text}
                   </li>
                 ))}
@@ -328,6 +337,81 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
           );
         })}
       </div>
+
+      {/* เตือนต่ออายุทาง LINE + ส่งสลิปในแชต (LINE OA ของ PAKDEE) */}
+      {status.line?.ready && (
+        <div className="max-w-5xl mx-auto rounded-3xl border border-[var(--border)] bg-[var(--card)] p-6 flex flex-col md:flex-row gap-5 md:items-center">
+          <div className="w-12 h-12 rounded-2xl bg-[#06C755]/15 text-[#06C755] flex items-center justify-center shrink-0">
+            <MessageCircle className="w-6 h-6" />
+          </div>
+          <div className="flex-1 space-y-1">
+            <div className="text-base font-bold text-[var(--foreground)]">ต่ออายุอัตโนมัติผ่าน LINE</div>
+            <div className="text-sm text-[var(--muted)]">
+              ระบบส่ง LINE เตือนก่อนแพ็กเกจหมด 7 / 3 / 1 วัน พร้อม QR ยอดที่ต้องจ่าย — โอนแล้ว
+              <b className="text-[var(--foreground)]"> ส่งรูปสลิปกลับในแชต ระบบต่ออายุให้ทันที</b> ไม่ต้องเข้าเว็บ
+            </div>
+            {status.line.linked ? (
+              <div className="text-sm text-emerald-600 font-semibold">
+                ✅ ผูก LINE แล้ว{status.line.displayName ? ` (${status.line.displayName})` : ""}
+              </div>
+            ) : lineCode ? (
+              <div className="pt-2 space-y-1">
+                <div className="text-sm">
+                  {status.line.addFriendUrl ? (
+                    <>
+                      1) เพิ่มเพื่อน{" "}
+                      <a href={status.line.addFriendUrl} target="_blank" rel="noreferrer" className="text-[#06C755] font-bold underline">
+                        LINE ของ PAKDEE
+                      </a>{" "}
+                      &nbsp;2) ส่งรหัสนี้ในแชต:
+                    </>
+                  ) : (
+                    "ส่งรหัสนี้ในแชต LINE ของ PAKDEE:"
+                  )}
+                </div>
+                <div className="text-3xl font-black tracking-[0.3em] font-mono text-[var(--foreground)]">{lineCode.code}</div>
+                <div className="text-[11px] text-[var(--muted)]">
+                  ใช้ได้ถึง {new Date(lineCode.expiresAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })} น. · ส่งแล้วกด "รีเฟรช" ด้านบน
+                </div>
+              </div>
+            ) : null}
+            {lineError && <div className="text-xs text-rose-600">{lineError}</div>}
+          </div>
+          <div className="shrink-0">
+            {status.line.linked ? (
+              <button
+                onClick={async () => {
+                  if (!window.confirm("ยกเลิกการผูก LINE? (จะไม่ได้รับแจ้งเตือนต่ออายุ)")) return;
+                  try {
+                    await requestBilling("lineUnlink");
+                    await load();
+                  } catch (e: any) {
+                    setLineError(e.message);
+                  }
+                }}
+                className="px-4 py-2 rounded-full border border-[var(--border)] text-sm text-[var(--muted)] cursor-pointer"
+              >
+                ยกเลิกการผูก
+              </button>
+            ) : (
+              <button
+                onClick={async () => {
+                  setLineError("");
+                  try {
+                    const r = await requestBilling("lineCode");
+                    setLineCode({ code: r.code, expiresAt: r.expiresAt });
+                  } catch (e: any) {
+                    setLineError(e.message);
+                  }
+                }}
+                className="px-5 py-2.5 rounded-full bg-[#06C755] hover:bg-[#05b34c] text-white text-sm font-bold cursor-pointer"
+              >
+                {lineCode ? "ขอรหัสใหม่" : "รับรหัสผูก LINE"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* History */}
       <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] overflow-hidden">

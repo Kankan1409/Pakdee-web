@@ -221,6 +221,7 @@ const ACTION_LABELS: Record<string, string> = {
   setSlip2go: "ตั้งคีย์ Slip2Go",
   billingSetConfig: "ตั้งราคาแพ็กเกจ",
   billingSetPlan: "ตั้งแพ็กเกจให้สาขา",
+  systemLineSave: "ตั้ง LINE OA ของ PAKDEE",
   impersonate: "เข้าบัญชีลูกค้า",
   inAccount: "แก้ในบัญชีลูกค้า",
 };

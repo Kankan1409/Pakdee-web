@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHash } from "node:crypto";
 import { isReleasedDb, MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
 import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
 import { parseStaffTags } from "@/lib/staff";
-import { applyExpiredPlans, getBillingConfig, nextExpiry, PaidPlan, Period, service, setBranchPlan } from "@/lib/billing";
+import { applyExpiredPlans, getBillingConfig, PaidPlan, Period, service } from "@/lib/billing";
+import { payPlanWithSlip } from "@/lib/billing-pay";
+import { createLinkCode, getOwnerLink, getSystemLine, unlinkOwner } from "@/lib/system-line";
 import { resolveSlip2goKey } from "@/lib/system-settings";
-import { verifyWithSlip2Go } from "@/lib/slip2go";
-import { validateImageSignature } from "@/lib/slip-verification";
 
 export const runtime = "nodejs";
 
@@ -88,9 +87,32 @@ export async function POST(req: NextRequest) {
             return { ...b, period: s?.period || null, expiresAt: s?.expires_at || null };
           }),
           payments: pays || [],
+          // เตือนต่ออายุทาง LINE OA ของ PAKDEE (src/lib/system-line.ts)
+          line: await (async () => {
+            const sys = await getSystemLine();
+            const link = await getOwnerLink(String(user.id)).catch(() => null);
+            return {
+              ready: Boolean(sys.token && sys.secret),
+              addFriendUrl: sys.addFriendUrl,
+              linked: Boolean(link),
+              displayName: link?.display_name || "",
+              linkedAt: link?.linked_at || null,
+            };
+          })(),
         },
         { headers: noStore }
       );
+    }
+
+    if (action === "lineCode") {
+      const r = await createLinkCode(String(user.id));
+      if ("error" in r) return fail(r.error);
+      return NextResponse.json({ ok: true, ...r }, { headers: noStore });
+    }
+    if (action === "lineUnlink") {
+      const err = await unlinkOwner(String(user.id));
+      if (err) return fail(err);
+      return NextResponse.json({ ok: true }, { headers: noStore });
     }
 
     if (action === "pay") {
@@ -99,60 +121,12 @@ export async function POST(req: NextRequest) {
       if (!PLANS.includes(plan) || !PERIODS.includes(period)) return fail("เลือกแพ็กเกจ / รอบชำระไม่ถูกต้อง");
       const branch = branches.find((b) => b.id === String(body.propertyId || ""));
       if (!branch) return fail("ไม่พบสาขานี้ในบัญชีของคุณ", 404);
-      const price = config.prices[plan][period];
-      if (!(price > 0)) return fail("ยังไม่ได้ตั้งราคาแพ็กเกจนี้ — กรุณาติดต่อทีมงาน PAKDEE");
-      const pp = config.promptpayNumber;
-      const receiverAccountType = pp.length === 10 ? "02001" : pp.length === 13 ? "02003" : undefined;
-      if (!receiverAccountType) return fail("ยังไม่ได้ตั้งบัญชีรับเงิน — กรุณาติดต่อทีมงาน PAKDEE");
-
       const m = String(body.image || "").match(/^data:image\/[a-z]+;base64,(.+)$/i);
       if (!m) return fail("กรุณาแนบรูปสลิป");
-      const image = Buffer.from(m[1], "base64");
-      if (image.length > 5 * 1024 * 1024) return fail("รูปสลิปใหญ่เกิน 5MB");
-      const sig = validateImageSignature(image);
-      if (!sig.isValid) return fail(sig.error || "ไฟล์ไม่ใช่รูปภาพ");
-      const sha = createHash("sha256").update(image).digest("hex");
-
-      const record = async (status: "passed" | "failed", extra: Record<string, unknown>) =>
-        main.from("plan_payments").insert({
-          account_id: user.id,
-          paid_by: user.id,
-          db_key: dbKey,
-          property_id: branch.id,
-          branch_name: branch.name,
-          plan,
-          period,
-          amount: price,
-          status,
-          slip_sha256: sha,
-          ...extra,
-        });
-
-      const { key } = await resolveSlip2goKey();
-      const result = await verifyWithSlip2Go(key, { imageBuffer: image, expectedAmount: price, receiverAccount: pp, receiverAccountType });
-      const paidSatang = Math.round(Number(result.amount) * 100);
-      if (!result.success || !result.transRef || paidSatang !== Math.round(price * 100)) {
-        const reason = result.success ? `ยอดในสลิป (฿${Number(result.amount || 0).toLocaleString()}) ไม่ตรงกับราคา ฿${price.toLocaleString()}` : result.error || "สลิปไม่ผ่านการตรวจสอบ";
-        await record("failed", { error: reason });
-        return fail(reason);
-      }
-
-      // จองเลขธุรกรรมก่อน (UNIQUE) — กันสลิปเดียวใช้ซ้ำ
-      const { data: sub } = await main.from("plan_subscriptions").select("*").eq("db_key", dbKey).eq("property_id", branch.id).maybeSingle();
-      const expiresAt = nextExpiry(period, sub, plan);
-      const { error: insErr } = await record("passed", {
-        trans_ref: result.transRef,
-        sender_bank: result.senderBank || null,
-        expires_at: expiresAt.toISOString(),
-      });
-      if (insErr) {
-        if (/duplicate|unique/i.test(insErr.message)) return fail("สลิปนี้ถูกใช้ชำระไปแล้ว ใช้ซ้ำไม่ได้");
-        if (/plan_payments/.test(insErr.message)) return fail("ระบบชำระเงินยังไม่พร้อม — กรุณาติดต่อทีมงาน PAKDEE", 503);
-        return fail(insErr.message, 500);
-      }
-      const err = await setBranchPlan({ dbKey, propertyId: branch.id, accountId: user.id, plan, period, expiresAt, by: "payment" });
-      if (err) return fail(`ชำระเงินสำเร็จแล้ว แต่อัปเกรดไม่สำเร็จ (${err}) — กรุณาติดต่อทีมงาน PAKDEE พร้อมสลิป`, 500);
-      return NextResponse.json({ ok: true, plan, period, expiresAt: expiresAt.toISOString(), branch: branch.name }, { headers: noStore });
+      // ตรวจสลิป + อัปเกรด (ใช้ร่วมกับการส่งสลิปทาง LINE — src/lib/billing-pay.ts)
+      const r = await payPlanWithSlip({ owner: user, branch, plan, period, image: Buffer.from(m[1], "base64"), via: "web" });
+      if (!r.ok) return fail(r.error, r.status || 400);
+      return NextResponse.json({ ok: true, plan: r.plan, period: r.period, expiresAt: r.expiresAt, branch: r.branch }, { headers: noStore });
     }
 
     return fail("action ไม่ถูกต้อง");

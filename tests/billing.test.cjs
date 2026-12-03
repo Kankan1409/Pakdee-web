@@ -34,3 +34,14 @@ test('switching plan or renewing after expiry starts from today', () => {
   assert.equal(b.nextExpiry('monthly', { plan: 'pro', expires_at: '2026-12-20T00:00:00Z' }, 'elite').toISOString().slice(0, 10), '2027-01-03');
   assert.equal(b.nextExpiry('monthly', { plan: 'pro', expires_at: '2026-11-01T00:00:00Z' }, 'pro').toISOString().slice(0, 10), '2027-01-03');
 });
+
+test('slip sent in LINE renews the paid branch that expires soonest', () => {
+  const exports = {};
+  const src = ts.transpileModule(fs.readFileSync('src/lib/system-line.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  vm.runInNewContext(src, { exports, require: () => ({}), console });
+  const pick = exports.pickRenewalBranch;
+  const b = (id, plan, expiresAt) => ({ id, name: id, plan, expiresAt });
+  assert.equal(pick([b('A', 'pro', '2027-02-01'), b('B', 'elite', '2027-01-05'), b('C', 'starter', null)]).id, 'B');
+  // ไม่มีวันหมดอายุ (ของเดิม/dev ตั้งให้) หรือ Starter = ไม่ต่ออายุให้
+  assert.equal(pick([b('A', 'pro', null), b('C', 'starter', null)]), null);
+});

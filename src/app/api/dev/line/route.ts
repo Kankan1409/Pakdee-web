@@ -10,6 +10,7 @@ import { createImpersonationToken } from "@/lib/impersonation";
 import { buildSessionForAccount } from "@/lib/session-builder";
 import { parseStaffTags } from "@/lib/staff";
 import { applyExpiredPlans, getBillingConfig, saveBillingConfig, setBranchPlan } from "@/lib/billing";
+import { saveSystemLine, systemLineSummary } from "@/lib/system-line";
 import { getSystemSetting, resolveSlip2goKey, setSystemSetting, SLIP2GO_SETTING_KEY } from "@/lib/system-settings";
 
 export const runtime = "nodejs";
@@ -591,7 +592,7 @@ async function addDatabase(body: any) {
 // ---------------------------------------------------------------------------
 const LOGGED_ACTIONS = new Set([
   "save", "setPassword", "setActive", "testDb", "addDb", "resetDb", "exportDb", "setDbName", "setSlip2go", "impersonate",
-  "billingSetConfig", "billingSetPlan",
+  "billingSetConfig", "billingSetPlan", "systemLineSave",
 ]);
 
 function describeAction(body: any): { target?: string; detail: Record<string, unknown> } {
@@ -632,6 +633,11 @@ function describeAction(body: any): { target?: string; detail: Record<string, un
           prices: `PRO ${body.config?.prices?.pro?.monthly ?? "-"}/เดือน ${body.config?.prices?.pro?.yearly ?? "-"}/ปี · ELITE ${body.config?.prices?.elite?.monthly ?? "-"}/เดือน ${body.config?.prices?.elite?.yearly ?? "-"}/ปี`,
           promptpay: String(body.config?.promptpayNumber || "").replace(/\D/g, "").replace(/^(\d{3})\d+(\d{3})$/, "$1…$2"),
         },
+      };
+    case "systemLineSave":
+      return {
+        target: "LINE OA ของ PAKDEE",
+        detail: { token: change(body.token), secret: change(body.secret), addFriendUrl: body.addFriendUrl ?? undefined },
       };
     case "billingSetPlan":
       return {
@@ -787,12 +793,22 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
           ok: true,
           config,
           slip2goReady: Boolean(key),
+          // LINE OA ของ PAKDEE (เตือนต่ออายุ + รับสลิปในแชต — src/lib/system-line.ts)
+          systemLine: await systemLineSummary(),
+          systemWebhookUrl: await resolvePublicOrigin(req)
+            .then((o) => (o ? `${o}/api/line/system-webhook` : ""))
+            .catch(() => ""),
           needsSql: Boolean(subErr && /plan_subscriptions/.test(subErr.message)),
           branches,
           payments: pays || [],
         },
         { headers: noStore }
       );
+    }
+    if (body.action === "systemLineSave") {
+      const err = await saveSystemLine({ token: body.token, secret: body.secret, addFriendUrl: body.addFriendUrl });
+      if (err) return NextResponse.json({ ok: false, error: err }, { status: 400, headers: noStore });
+      return NextResponse.json({ ok: true }, { headers: noStore });
     }
     if (body.action === "billingSetConfig") {
       const err = await saveBillingConfig(body.config);

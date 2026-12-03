@@ -22,6 +22,10 @@ export async function register() {
       const { applyExpiredPlans } = await import("@/lib/billing");
       const n = await applyExpiredPlans();
       if (n) console.log(`[PLAN] ${n} branch(es) expired → STARTER`);
+      // เตือนต่ออายุทาง LINE OA ของ PAKDEE ก่อนหมด 7 / 3 / 1 วัน (หลัง 09:00 น.) — src/lib/system-line.ts
+      const { runPlanRenewalReminders } = await import("@/lib/system-line");
+      const r = await runPlanRenewalReminders();
+      if (r.sent) console.log(`[PLAN] renewal reminders sent: ${r.sent}`);
     } catch (e: any) {
       console.warn("[PLAN] expiry check failed:", e?.message || e);
     }

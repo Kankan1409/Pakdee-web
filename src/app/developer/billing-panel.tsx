@@ -43,6 +43,9 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
   const [saving, setSaving] = useState(false);
   const [edit, setEdit] = useState<{ row: BranchRow; plan: Plan; expiresAt: string } | null>(null);
   const [editErr, setEditErr] = useState("");
+  // LINE OA ของ PAKDEE: token/secret ไม่โหลดกลับมา (เห็นแค่ 4 ตัวท้าย) · addFriendUrl undefined = ใช้ค่าที่บันทึกไว้
+  const [sysLine, setSysLine] = useState<{ token: string; secret: string; addFriendUrl?: string }>({ token: "", secret: "", addFriendUrl: undefined });
+  const [savingLine, setSavingLine] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -172,6 +175,92 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer disabled:opacity-40"
         >
           <Save className="w-3.5 h-3.5" /> {saving ? "กำลังบันทึก..." : "บันทึก"}
+        </button>
+      </section>
+
+      {/* LINE OA ของ PAKDEE — เตือนต่ออายุ + รับสลิปในแชต */}
+      <section className="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3 text-xs">
+        <div className="flex items-center justify-between">
+          <div className="text-sm font-bold">LINE OA ของ PAKDEE (เตือนต่ออายุ + ส่งสลิปต่ออายุในแชต)</div>
+          {data.systemLine?.ready ? (
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 font-bold text-[10px]">พร้อมใช้</span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 font-bold text-[10px]">ยังไม่ตั้ง</span>
+          )}
+        </div>
+        <div className="text-[11px] text-[var(--muted)]">
+          ใช้ OA ของบริษัท (ไม่ใช่ OA ของหอลูกค้า) · เจ้าของหอผูก LINE ที่หน้า "แพ็กเกจ & อัปเกรด" แล้วจะได้รับเตือนก่อนหมด 7 / 3 / 1 วัน (หลัง 09:00 น.)
+        </div>
+        <div className="p-3 rounded-xl bg-[var(--subtle)] border border-[var(--border)] space-y-1">
+          <div className="font-semibold">Webhook URL (ใส่ใน LINE Developers ของ OA นี้ → Messaging API → Webhook)</div>
+          <div className="flex items-center gap-2">
+            <code className="font-mono break-all flex-1">{data.systemWebhookUrl || "(เปิดหน้านี้ผ่านโดเมนจริงเพื่อดู URL)"}</code>
+            {data.systemWebhookUrl && (
+              <button
+                onClick={() => navigator.clipboard?.writeText(data.systemWebhookUrl).then(() => toast("คัดลอก Webhook URL แล้ว"))}
+                className="px-2.5 py-1 rounded-lg border border-[var(--border)] font-semibold cursor-pointer"
+              >
+                คัดลอก
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label className="space-y-1">
+            <span className="font-semibold">Channel Access Token {data.systemLine?.tokenTail && <span className="text-[var(--muted)] font-mono">({data.systemLine.tokenTail})</span>}</span>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder={data.systemLine?.tokenTail ? "เว้นว่าง = ไม่เปลี่ยน" : "วาง Token"}
+              value={sysLine.token}
+              onChange={(e) => setSysLine({ ...sysLine, token: e.target.value })}
+              className={input + " font-mono"}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">Channel Secret {data.systemLine?.secretTail && <span className="text-[var(--muted)] font-mono">({data.systemLine.secretTail})</span>}</span>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder={data.systemLine?.secretTail ? "เว้นว่าง = ไม่เปลี่ยน" : "วาง Secret"}
+              value={sysLine.secret}
+              onChange={(e) => setSysLine({ ...sysLine, secret: e.target.value })}
+              className={input + " font-mono"}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">ลิงก์เพิ่มเพื่อน (https://lin.ee/…)</span>
+            <input
+              placeholder="https://lin.ee/xxxxxxx"
+              value={sysLine.addFriendUrl ?? data.systemLine?.addFriendUrl ?? ""}
+              onChange={(e) => setSysLine({ ...sysLine, addFriendUrl: e.target.value })}
+              className={input}
+            />
+          </label>
+        </div>
+        <button
+          disabled={savingLine}
+          onClick={async () => {
+            setSavingLine(true);
+            try {
+              await call({
+                action: "systemLineSave",
+                ...(sysLine.token ? { token: sysLine.token } : {}),
+                ...(sysLine.secret ? { secret: sysLine.secret } : {}),
+                ...(sysLine.addFriendUrl !== undefined ? { addFriendUrl: sysLine.addFriendUrl } : {}),
+              });
+              setSysLine({ token: "", secret: "", addFriendUrl: undefined });
+              toast("บันทึก LINE OA ของ PAKDEE แล้ว");
+              await load();
+            } catch (e: any) {
+              window.alert(e.message);
+            } finally {
+              setSavingLine(false);
+            }
+          }}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer disabled:opacity-40"
+        >
+          <Save className="w-3.5 h-3.5" /> {savingLine ? "กำลังบันทึก..." : "บันทึก"}
         </button>
       </section>
 

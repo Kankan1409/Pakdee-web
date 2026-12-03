@@ -460,39 +460,7 @@ export function Sidebar({
           </div>
         ))}
 
-        {/* Super Admin Support Banner */}
-        <div className="pt-2">
-          {isCollapsed ? (
-            <button
-              type="button"
-              onClick={handleOpenSuperAdminClick}
-              className="w-12 h-10 mx-auto flex items-center justify-center rounded-xl bg-amber-500/10 border border-amber-500/30 hover:border-amber-400 transition cursor-pointer text-amber-500"
-              title="Super Admin (Support) - สลับแพ็กเกจ & Setup"
-            >
-              <ShieldCheck className="w-5 h-5" />
-            </button>
-          ) : (
-            <div
-              onClick={handleOpenSuperAdminClick}
-              className="p-3 rounded-xl bg-gradient-to-r from-amber-500/10 to-orange-500/10 border border-amber-500/30 hover:border-amber-400 transition cursor-pointer group"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-amber-500" />
-                  <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                    Super Admin (Support)
-                  </span>
-                </div>
-                <span className="text-[10px] text-amber-600 dark:text-amber-400">
-                  สลับแพ็กเกจ ➔
-                </span>
-              </div>
-              <div className="text-[11px] text-[var(--muted)] mt-1">
-                เครื่องมือผู้ดูแลระบบ สลับแพ็กเกจ และ Setup ลูกค้า
-              </div>
-            </div>
-          )}
-        </div>
+        {/* (เอา Super Admin Support ออกแล้ว 2026-12-03 — เปลี่ยนแพ็กเกจที่เมนู "แพ็กเกจ & อัปเกรด" / ทีมงานใช้ /developer) */}
       </div>
 
       {/* 3. User Profile Footer */}
