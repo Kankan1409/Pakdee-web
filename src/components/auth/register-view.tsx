@@ -35,7 +35,8 @@ export function RegisterView() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [acceptTerms, setAcceptTerms] = useState(true);
+  // ต้องติ๊กเองทุกครั้ง (PDPA: ความยินยอมต้องเป็นการกระทำของผู้ใช้ ห้ามติ๊กไว้ให้ก่อน)
+  const [acceptTerms, setAcceptTerms] = useState(false);
 
   // UI States
   const [showPassword, setShowPassword] = useState(false);
@@ -395,10 +396,12 @@ export function RegisterView() {
                   </div>
 
                   {/* Submit Button */}
+                  {/* ยังไม่ติ๊กยอมรับ = ปุ่มเทา กดไม่ได้ (ฝั่ง handleSubmit ก็กันซ้ำอีกชั้น) */}
                   <button
                     type="submit"
-                    disabled={isLoading}
-                    className="w-full mt-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-600 text-white font-bold py-3.5 px-4 rounded-2xl shadow-lg shadow-emerald-700/20 flex items-center justify-center gap-2 transition transform active:scale-[0.99] disabled:opacity-50 cursor-pointer text-sm"
+                    disabled={isLoading || !acceptTerms}
+                    title={!acceptTerms ? "กรุณาติ๊กยอมรับข้อกำหนดและนโยบาย PDPA ก่อน" : undefined}
+                    className="w-full mt-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-600 text-white font-bold py-3.5 px-4 rounded-2xl shadow-lg shadow-emerald-700/20 flex items-center justify-center gap-2 transition transform active:scale-[0.99] disabled:from-slate-300 disabled:via-slate-300 disabled:to-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed disabled:active:scale-100 cursor-pointer text-sm"
                   >
                     {isLoading ? (
                       <>
@@ -413,6 +416,9 @@ export function RegisterView() {
                       </>
                     )}
                   </button>
+                  {!acceptTerms && (
+                    <p className="text-center text-[11px] text-slate-500 -mt-1">กรุณาติ๊กยอมรับข้อกำหนดด้านบนก่อนจึงจะสมัครได้</p>
+                  )}
                 </form>
 
                 {/* Divider & Back to Login Link */}
