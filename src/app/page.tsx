@@ -689,6 +689,40 @@ export default function HomePage() {
     if (financeHidden && FINANCE_TABS.includes(currentTab)) syncNavigation("room-grid", false, false);
   }, [financeHidden, currentTab, syncNavigation]);
 
+  // ---------- แพ็กเกจหมดอายุ / หมดทดลอง = ล็อกทั้งหมด (ผู้ใช้กำหนด 2026-12-03) ----------
+  // เจ้าของ → เข้าได้แค่หน้า "แพ็กเกจ & อัปเกรด" · ลูกน้อง / dev → หน้าแจ้งว่าล็อก · ข้อมูลไม่หาย
+  const [planStatus, setPlanStatus] = useState<{
+    isOwner: boolean;
+    branches: { id: string; name: string; plan: string; expiresAt: string | null; locked: boolean; trial: boolean }[];
+  } | null>(null);
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const password = localStorage.getItem("pakdee_user_password");
+        if (!password) return;
+        const encoded = btoa(Array.from(new TextEncoder().encode(`${currentUser.id}:${password}`), (b) => String.fromCharCode(b)).join(""));
+        const res = await fetch("/api/plan-status", { method: "POST", headers: { Authorization: `Basic ${encoded}` }, cache: "no-store" });
+        const data = await res.json().catch(() => null);
+        if (!cancelled && data?.ok) setPlanStatus({ isOwner: Boolean(data.isOwner), branches: data.branches || [] });
+      } catch {
+        // ตรวจไม่ได้ = ไม่ล็อก
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, property.id, currentTab === "billing"]);
+  const branchPlan = planStatus?.branches.find((b) => b.id === property.id) || null;
+  const planLocked = Boolean(branchPlan?.locked);
+  const canBuyPlan = Boolean(planStatus?.isOwner) && !financeHidden;
+  useEffect(() => {
+    if (!planLocked) return;
+    const allowed = canBuyPlan ? "billing" : "plan-locked";
+    if (currentTab !== allowed) syncNavigation(allowed, false, false);
+  }, [planLocked, canBuyPlan, currentTab, syncNavigation]);
+
   const handleTabChange = useCallback(
     (tab: string) => {
       syncNavigation(tab, false, true);
@@ -3310,6 +3344,7 @@ export default function HomePage() {
         onLogout={handleLogoutPrompt}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={handleToggleSidebar}
+        planLocked={planLocked}
       />
 
       {/* 2. Main Viewport */}
@@ -3400,6 +3435,27 @@ export default function HomePage() {
           </div>
 
           {/* VIEW: Executive Dashboard */}
+          {/* แพ็กเกจหมดอายุ: แถบเตือน (เจ้าของ อยู่หน้าซื้อ) / หน้าแจ้งล็อก (ลูกน้อง / dev) */}
+          {planLocked && canBuyPlan && (
+            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-700 dark:text-rose-400">
+              🔒 สาขา <b>{branchPlan?.name}</b>{" "}
+              {branchPlan?.expiresAt ? `หมดอายุเมื่อ ${new Date(branchPlan.expiresAt).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" })}` : "ยังไม่ได้ซื้อแพ็กเกจ"}
+              {" "}— ใช้งานส่วนอื่นได้อีกครั้งเมื่อชำระแพ็กเกจ (ข้อมูลทั้งหมดยังอยู่ครบ)
+            </div>
+          )}
+          {currentTab === "plan-locked" && (
+            <div className="max-w-lg mx-auto mt-16 p-8 rounded-3xl bg-[var(--card)] border border-[var(--border)] text-center space-y-3">
+              <div className="text-4xl">🔒</div>
+              <div className="text-lg font-bold">สาขา {branchPlan?.name || property.name} ถูกล็อกชั่วคราว</div>
+              <div className="text-sm text-[var(--muted)]">
+                แพ็กเกจหมดอายุหรือยังไม่ได้ชำระ — กรุณาแจ้งเจ้าของหอให้ต่ออายุที่เมนู "แพ็กเกจ & อัปเกรด" · ข้อมูลทั้งหมดยังอยู่ครบ
+              </div>
+              <button onClick={handleOpenBranchSelector} className="px-5 py-2 rounded-full border border-[var(--border)] text-sm font-semibold cursor-pointer">
+                เลือกสาขาอื่น
+              </button>
+            </div>
+          )}
+
           {currentTab === "dashboard" && !financeHidden && (
             <ExecutiveDashboard
               rooms={rooms}

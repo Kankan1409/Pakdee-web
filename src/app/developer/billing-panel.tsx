@@ -23,12 +23,14 @@ interface BranchRow {
   period: string | null;
   expiresAt: string | null;
   updatedBy: string | null;
+  locked?: boolean;
+  trial?: boolean;
 }
 
 const thaiDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" }) : "";
 const bkkDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
-const PERIOD_TH: Record<string, string> = { monthly: "รายเดือน", yearly: "รายปี", manual: "ทีมงานตั้งให้" };
+const PERIOD_TH: Record<string, string> = { monthly: "รายเดือน", yearly: "รายปี", manual: "ทีมงานตั้งให้", trial: "ทดลองฟรี", unpaid: "ยังไม่ชำระ" };
 const PLAN_TONE: Record<string, string> = {
   starter: "bg-slate-500/10 text-slate-600",
   pro: "bg-emerald-500/10 text-emerald-700",
@@ -88,7 +90,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
         propertyId: edit.row.propertyId,
         ownerId: edit.row.ownerId,
         plan: edit.plan,
-        expiresAt: edit.plan === "starter" ? null : edit.expiresAt || null,
+        expiresAt: edit.expiresAt || null,
       });
       toast(`ตั้งแพ็กเกจ ${edit.row.name} เป็น ${edit.plan.toUpperCase()} แล้ว`);
       setEdit(null);
@@ -99,7 +101,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
   };
 
   const input = "w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs";
-  const priceInput = (plan: "pro" | "elite", period: "monthly" | "yearly") => (
+  const priceInput = (plan: "starter" | "pro" | "elite", period: "monthly" | "yearly") => (
     <input
       type="number"
       min={0}
@@ -159,7 +161,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
             </tr>
           </thead>
           <tbody>
-            {(["pro", "elite"] as const).map((p) => (
+            {(["starter", "pro", "elite"] as const).map((p) => (
               <tr key={p}>
                 <td className="py-1 font-bold">{p.toUpperCase()}</td>
                 <td className="py-1 pl-2">{priceInput(p, "monthly")}</td>
@@ -168,7 +170,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
             ))}
           </tbody>
         </table>
-        <div className="text-[11px] text-[var(--muted)]">ราคา 0 = ยังไม่เปิดขายแพ็กเกจ/รอบนั้น · STARTER ฟรีเสมอ</div>
+        <div className="text-[11px] text-[var(--muted)]">ราคา 0 = ยังไม่เปิดขายแพ็กเกจ/รอบนั้น · ทุกแพ็กเกจต้องจ่าย · บัญชีใหม่ทดลอง Starter ฟรี 30 วัน (สาขาแรก) · หมดอายุ = ล็อก · ปลดล็อก/ขยายเวลาให้ได้ที่ "ตั้งแพ็กเกจ"</div>
         <button
           onClick={saveConfig}
           disabled={saving}
@@ -294,7 +296,9 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
                   {b.period && <span className="ml-1.5 text-[10px] text-[var(--muted)]">{PERIOD_TH[b.period] || b.period}</span>}
                 </td>
                 <td className="px-4 py-2.5">
-                  {b.plan === "starter" ? "—" : b.expiresAt ? thaiDate(b.expiresAt) : <span className="text-[var(--muted)]">ไม่หมดอายุ</span>}
+                  {b.expiresAt ? thaiDate(b.expiresAt) : <span className="text-[var(--muted)]">ไม่หมดอายุ (ของเดิม)</span>}
+                  {b.locked && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-700 text-[10px] font-bold">ล็อก</span>}
+                  {b.trial && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 text-[10px] font-bold">ทดลองฟรี</span>}
                   {b.updatedBy && <div className="text-[10px] text-[var(--muted)]">ตั้งโดย {b.updatedBy === "payment" ? "ลูกค้าชำระเงิน" : b.updatedBy}</div>}
                 </td>
                 <td className="px-4 py-2.5 text-right">
@@ -386,7 +390,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
                 </button>
               ))}
             </div>
-            {edit.plan !== "starter" && (
+            {true && (
               <label className="block space-y-1">
                 <span className="font-semibold">หมดอายุวันที่ (เว้นว่าง = ไม่หมดอายุ)</span>
                 <input type="date" value={edit.expiresAt} onChange={(e) => setEdit({ ...edit, expiresAt: e.target.value })} className={input} />

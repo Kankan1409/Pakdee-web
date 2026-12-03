@@ -45,3 +45,20 @@ test('slip sent in LINE renews the paid branch that expires soonest', () => {
   // ไม่มีวันหมดอายุ (ของเดิม/dev ตั้งให้) หรือ Starter = ไม่ต่ออายุให้
   assert.equal(pick([b('A', 'pro', null), b('C', 'starter', null)]), null);
 });
+
+test('lock rules: no row = legacy (open) · expired / unpaid = locked · trial shows until it ends', () => {
+  const exports = {};
+  const src = ts.transpileModule(fs.readFileSync('src/lib/plan-rules.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  vm.runInNewContext(src, { exports, Date });
+  const st = exports.branchLockState;
+  const now = Date.UTC(2026, 11, 3);
+  assert.deepEqual({ ...st(null, now) }, { locked: false, trial: false, expiresAt: null });
+  assert.equal(st({ expires_at: null, period: 'manual' }, now).locked, false);
+  assert.equal(st({ expires_at: '2026-12-02T00:00:00Z', period: 'monthly' }, now).locked, true);
+  assert.equal(st({ expires_at: '2026-12-03T00:00:00Z', period: 'unpaid' }, now).locked, true);
+  const t = st({ expires_at: '2027-01-02T00:00:00Z', period: 'trial' }, now);
+  assert.equal(t.locked, false);
+  assert.equal(t.trial, true);
+  assert.equal(st({ expires_at: '2026-12-01T00:00:00Z', period: 'trial' }, now).trial, false);
+  assert.equal(exports.TRIAL_DAYS, 30);
+});

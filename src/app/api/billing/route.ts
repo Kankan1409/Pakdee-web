@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isReleasedDb, MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
 import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
 import { parseStaffTags } from "@/lib/staff";
-import { applyExpiredPlans, getBillingConfig, PaidPlan, Period, service } from "@/lib/billing";
+import { applyExpiredPlans, getBillingConfig, ownerBranchStatus, PaidPlan, Period, service } from "@/lib/billing";
 import { payPlanWithSlip } from "@/lib/billing-pay";
 import { createLinkCode, getOwnerLink, getSystemLine, unlinkOwner } from "@/lib/system-line";
 import { resolveSlip2goKey } from "@/lib/system-settings";
@@ -18,7 +18,8 @@ export const runtime = "nodejs";
 
 const noStore = { "Cache-Control": "no-store" };
 const fail = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status, headers: noStore });
-const PLANS: PaidPlan[] = ["pro", "elite"];
+// ทุกแพ็กเกจต้องจ่าย (Starter มีทดลองฟรี 30 วันครั้งแรก — src/lib/billing.ts)
+const PLANS: PaidPlan[] = ["starter", "pro", "elite"];
 const PERIODS: Period[] = ["monthly", "yearly"];
 
 async function authenticate(req: NextRequest) {
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
     const branches = await ownerBranches(user);
 
     if (action === "status") {
-      const { data: subs, error: subErr } = await main.from("plan_subscriptions").select("*").eq("db_key", dbKey);
+      const { error: subErr } = await main.from("plan_subscriptions").select("db_key").eq("db_key", dbKey).limit(1);
       const { data: pays } = await main
         .from("plan_payments")
         .select("created_at, property_id, branch_name, plan, period, amount, status, error, expires_at")
@@ -82,10 +83,8 @@ export async function POST(req: NextRequest) {
           promptpayNumber: config.promptpayNumber,
           promptpayName: config.promptpayName,
           prices: config.prices,
-          branches: branches.map((b) => {
-            const s = (subs || []).find((x: any) => String(x.property_id) === b.id);
-            return { ...b, period: s?.period || null, expiresAt: s?.expires_at || null };
-          }),
+          // สถานะต่อสาขา: แพ็กเกจ · รอบ · วันหมดอายุ · ล็อก (หมดอายุ/ยังไม่ชำระ) · ทดลองฟรี
+          branches: subErr ? branches.map((b) => ({ ...b, period: null, expiresAt: null, locked: false, trial: false })) : await ownerBranchStatus(user),
           payments: pays || [],
           // เตือนต่ออายุทาง LINE OA ของ PAKDEE (src/lib/system-line.ts)
           line: await (async () => {

@@ -115,6 +115,10 @@ export interface OwnerPlanBranch {
   name: string;
   plan: string;
   expiresAt: string | null;
+  /** รอบที่ซื้อไว้ล่าสุด — ต่ออายุทาง LINE ใช้รอบเดิม (dev ตั้งให้ / ไม่รู้ = รายเดือน) */
+  period?: "monthly" | "yearly";
+  /** อยู่ในช่วงทดลองฟรี (ต่ออายุ = ซื้อ Starter รายเดือน) */
+  trial?: boolean;
 }
 
 export async function ownerPlanBranches(owner: any): Promise<OwnerPlanBranch[]> {
@@ -126,13 +130,21 @@ export async function ownerPlanBranches(owner: any): Promise<OwnerPlanBranch[]> 
   const { data: subs } = await main.from("plan_subscriptions").select("*").eq("db_key", dbKey);
   return (props || []).map((p: any) => {
     const s = (subs || []).find((x: any) => String(x.property_id) === String(p.id));
-    return { id: String(p.id), name: String(p.name || ""), plan: String(p.plan || "pro").toLowerCase(), expiresAt: s?.expires_at || null };
+    return {
+      id: String(p.id),
+      name: String(p.name || ""),
+      plan: String(p.plan || "pro").toLowerCase(),
+      expiresAt: s?.expires_at || null,
+      period: s?.period === "yearly" ? "yearly" : "monthly",
+      trial: s?.period === "trial",
+    };
   });
 }
 
 /** สาขาที่จะต่ออายุเมื่อส่งสลิปในแชต = สาขาแพ็กเกจเสียเงินที่ "ใกล้หมดอายุที่สุด" */
 export function pickRenewalBranch(branches: OwnerPlanBranch[]): OwnerPlanBranch | null {
-  const paid = branches.filter((b) => (b.plan === "pro" || b.plan === "elite") && b.expiresAt);
+  // ทุกแพ็กเกจต้องจ่าย (รวม Starter / ทดลองฟรี / หมดอายุแล้วที่ถูกล็อก) — ไม่มีวันหมดอายุ = ของเดิม ไม่ต้องต่อ
+  const paid = branches.filter((b) => ["starter", "pro", "elite"].includes(b.plan) && b.expiresAt);
   paid.sort((a, b) => String(a.expiresAt).localeCompare(String(b.expiresAt)));
   return paid[0] || null;
 }
@@ -144,17 +156,18 @@ const PLAN_NAME: Record<string, string> = { starter: "Starter", pro: "Pro", elit
 /** ข้อความเตือนต่ออายุ + รูป QR ยอดที่ต้องจ่าย */
 export async function renewalMessages(b: OwnerPlanBranch, daysLeft: number | null): Promise<any[]> {
   const cfg = await getBillingConfig();
-  const price = cfg.prices[b.plan as PaidPlan]?.monthly || 0;
+  const period = b.period === "yearly" ? "yearly" : "monthly";
+  const price = cfg.prices[b.plan as PaidPlan]?.[period] || 0;
   const when =
-    daysLeft === null ? "" : daysLeft <= 0 ? "หมดอายุวันนี้" : `จะหมดอายุในอีก ${daysLeft} วัน`;
+    daysLeft === null ? "" : daysLeft <= 0 ? "หมดอายุแล้ว (ระบบล็อกอยู่)" : `จะหมดอายุในอีก ${daysLeft} วัน`;
   const text =
-    `🔔 แพ็กเกจ ${PLAN_NAME[b.plan] || b.plan} ของสาขา "${b.name}" ${when}${b.expiresAt ? ` (${thaiDate(b.expiresAt)})` : ""}\n\n` +
+    `🔔 ${b.trial ? "ทดลองใช้ฟรี" : `แพ็กเกจ ${PLAN_NAME[b.plan] || b.plan}`} ของสาขา "${b.name}" ${when}${b.expiresAt ? ` (${thaiDate(b.expiresAt)})` : ""}\n\n` +
     (price > 0 && cfg.promptpayNumber
-      ? `ต่ออายุ 1 เดือน: ฿${price.toLocaleString("th-TH")}\n` +
+      ? `ต่ออายุ ${period === "yearly" ? "1 ปี" : "1 เดือน"}: ฿${price.toLocaleString("th-TH")}\n` +
         `1) สแกน QR ด้านล่าง โอนยอดนี้พอดี\n` +
         `2) ส่งรูปสลิปกลับมาในแชตนี้\n` +
         `ระบบตรวจสลิปและต่ออายุให้ทันที ✅\n\n` +
-        `ถ้าไม่ต่อ: หมดอายุแล้วกลับเป็น Starter (ข้อมูลไม่หาย)`
+        `ถ้าไม่ต่อ: หมดอายุแล้วระบบล็อกจนกว่าจะชำระ (ข้อมูลไม่หาย)`
       : `ต่ออายุได้ที่เมนู "แพ็กเกจ & อัปเกรด" ในเว็บ PAKDEE`);
   const msgs: any[] = [{ type: "text", text }];
   if (price > 0 && cfg.promptpayNumber) {
@@ -182,7 +195,7 @@ export async function runPlanRenewalReminders(): Promise<{ sent: number; skipped
   const { data: subs, error } = await main
     .from("plan_subscriptions")
     .select("*")
-    .in("plan", ["pro", "elite"])
+    .in("plan", ["starter", "pro", "elite"])
     .not("expires_at", "is", null)
     .gt("expires_at", new Date(now).toISOString())
     .lte("expires_at", new Date(now + 7.5 * 86400_000).toISOString());
@@ -217,7 +230,7 @@ export async function runPlanRenewalReminders(): Promise<{ sent: number; skipped
     const db = service(normalizeDbKey(s.db_key));
     const { data: prop } = db ? await db.from("properties").select("id, name").eq("id", s.property_id).maybeSingle() : { data: null };
     const msgs = await renewalMessages(
-      { id: String(s.property_id), name: String(prop?.name || s.property_id), plan: s.plan, expiresAt: s.expires_at },
+      { id: String(s.property_id), name: String(prop?.name || s.property_id), plan: s.plan, expiresAt: s.expires_at, period: s.period === "yearly" ? "yearly" : "monthly", trial: s.period === "trial" },
       daysLeft
     );
     const r = await pushLineMessage(line.token, link.line_user_id, msgs);

@@ -1,17 +1,24 @@
-// ใช้ฝั่งเซิร์ฟเวอร์เท่านั้น — ซื้อแพ็กเกจต่อสาขา (PRO / ELITE รายเดือน / รายปี)
+// ใช้ฝั่งเซิร์ฟเวอร์เท่านั้น — แพ็กเกจต่อสาขา (STARTER / PRO / ELITE รายเดือน / รายปี)
 import { createClient } from "@supabase/supabase-js";
 import { getDbConfig, MAIN_DB_KEY, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
 import { getSystemSetting, setSystemSetting } from "@/lib/system-settings";
+import { branchLockState, TRIAL_DAYS } from "@/lib/plan-rules";
 
 /**
- * - ราคา + พร้อมเพย์รับเงินของบริษัท: system_settings "billing_config" (ตั้งในหน้าผู้ดูแลระบบ)
- * - แพ็กเกจที่ใช้จริง = properties.plan ในฐานของสาขา (โค้ดเดิมอ่านจากตรงนี้)
- * - วันหมดอายุ + ประวัติชำระ = plan_subscriptions / plan_payments ในฐานหลัก (docs/supabase_plan_billing.sql)
- * - หมดอายุ → ลดเป็น STARTER เอง (applyExpiredPlans) ข้อมูลไม่หาย · สาขาที่ไม่มีแถว subscription = ไม่หมดอายุ (ของเดิม / dev ตั้งให้)
+ * กติกา (ผู้ใช้กำหนด 2026-12-03):
+ * - ทุกแพ็กเกจต้องจ่าย (Starter / Pro / Elite · รายเดือน / รายปี)
+ * - ทดลองฟรี 30 วัน บัญชีละครั้ง เฉพาะสาขาแรก ระดับ Starter
+ * - หมดทดลอง / หมดอายุแล้วไม่จ่าย = ล็อกทั้งหมด (เข้าได้แค่หน้าแพ็กเกจ) ข้อมูลไม่หาย · แพ็กเกจไม่ถูกลด (ต่ออายุแล้วใช้ต่อได้เลย)
+ * - สาขาที่สร้างก่อนเริ่มเก็บเงิน (billing_start) + ไม่มีแถว subscription = ใช้ได้ไม่หมดอายุแบบเดิม (dev ตั้งวันหมดเองได้)
+ *
+ * ที่เก็บ:
+ * - ราคา + พร้อมเพย์: system_settings "billing_config" · วันเริ่มเก็บเงิน: system_settings "billing_start"
+ * - แพ็กเกจที่ใช้ = properties.plan ในฐานสาขา · วันหมดอายุ/รอบ = plan_subscriptions (period: monthly / yearly / trial / unpaid / manual)
  */
 
-export type PaidPlan = "pro" | "elite";
+export type PaidPlan = "starter" | "pro" | "elite";
 export type Period = "monthly" | "yearly";
+export const PAID_PLANS: PaidPlan[] = ["starter", "pro", "elite"];
 
 export interface BillingConfig {
   promptpayNumber: string;
@@ -20,10 +27,11 @@ export interface BillingConfig {
 }
 
 export const BILLING_SETTING_KEY = "billing_config";
+const BILLING_START_KEY = "billing_start";
 const EMPTY: BillingConfig = {
   promptpayNumber: "",
   promptpayName: "",
-  prices: { pro: { monthly: 0, yearly: 0 }, elite: { monthly: 0, yearly: 0 } },
+  prices: { starter: { monthly: 0, yearly: 0 }, pro: { monthly: 0, yearly: 0 }, elite: { monthly: 0, yearly: 0 } },
 };
 
 export function service(dbKey: string) {
@@ -37,19 +45,17 @@ const num = (v: unknown) => {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
 };
+const pricesOf = (p: any): BillingConfig["prices"] => ({
+  starter: { monthly: num(p?.starter?.monthly), yearly: num(p?.starter?.yearly) },
+  pro: { monthly: num(p?.pro?.monthly), yearly: num(p?.pro?.yearly) },
+  elite: { monthly: num(p?.elite?.monthly), yearly: num(p?.elite?.yearly) },
+});
 
 export async function getBillingConfig(): Promise<BillingConfig> {
   const raw = await getSystemSetting(BILLING_SETTING_KEY);
   try {
     const c = raw ? JSON.parse(raw) : {};
-    return {
-      promptpayNumber: String(c.promptpayNumber || "").replace(/\D/g, ""),
-      promptpayName: String(c.promptpayName || ""),
-      prices: {
-        pro: { monthly: num(c.prices?.pro?.monthly), yearly: num(c.prices?.pro?.yearly) },
-        elite: { monthly: num(c.prices?.elite?.monthly), yearly: num(c.prices?.elite?.yearly) },
-      },
-    };
+    return { promptpayNumber: String(c.promptpayNumber || "").replace(/\D/g, ""), promptpayName: String(c.promptpayName || ""), prices: pricesOf(c.prices) };
   } catch {
     return EMPTY;
   }
@@ -61,15 +67,21 @@ export async function saveBillingConfig(input: any): Promise<string | null> {
   const cfg: BillingConfig = {
     promptpayNumber: promptpay,
     promptpayName: String(input?.promptpayName || "").trim().slice(0, 100),
-    prices: {
-      pro: { monthly: num(input?.prices?.pro?.monthly), yearly: num(input?.prices?.pro?.yearly) },
-      elite: { monthly: num(input?.prices?.elite?.monthly), yearly: num(input?.prices?.elite?.yearly) },
-    },
+    prices: pricesOf(input?.prices),
   };
   return setSystemSetting(BILLING_SETTING_KEY, JSON.stringify(cfg));
 }
 
-/** วันหมดอายุใหม่: ต่อจากของเดิมถ้าแพ็กเกจเดิม + ยังไม่หมด · ไม่งั้นเริ่มนับจากวันนี้ */
+/** วันเริ่มเก็บเงิน: ตั้งครั้งแรกที่ระบบแพ็กเกจทำงาน — สาขาที่สร้างก่อนหน้านี้ = ของเดิม (ไม่หมดอายุ) */
+export async function billingStart(): Promise<string> {
+  const v = await getSystemSetting(BILLING_START_KEY);
+  if (v) return v;
+  const now = new Date().toISOString();
+  await setSystemSetting(BILLING_START_KEY, now);
+  return now;
+}
+
+/** วันหมดอายุใหม่: ต่อจากของเดิมถ้าแพ็กเกจเดิม + ยังไม่หมด (รวมช่วงทดลอง Starter) · ไม่งั้นเริ่มนับจากวันนี้ */
 export function nextExpiry(period: Period, current?: { plan?: string; expires_at?: string | null } | null, plan?: string): Date {
   const now = Date.now();
   const curEnd = current?.expires_at ? new Date(current.expires_at).getTime() : 0;
@@ -79,31 +91,76 @@ export function nextExpiry(period: Period, current?: { plan?: string; expires_at
   return start;
 }
 
-/** แพ็กเกจที่หมดอายุแล้ว → ลดเป็น STARTER (ฐานสาขา + ตาราง subscription) */
+/**
+ * หมดอายุแล้ว = ล็อก (ดู branchLockState) — ไม่ลดแพ็กเกจแล้ว (เดิมลดเป็น Starter ฟรี)
+ * คงฟังก์ชันไว้ให้จุดที่เรียกอยู่เดิม (instrumentation / API) ไม่ต้องแก้
+ */
 export async function applyExpiredPlans(): Promise<number> {
+  return 0;
+}
+
+/**
+ * สาขาใหม่ (สร้างหลังวันเริ่มเก็บเงิน) ที่ยังไม่มีแถว subscription:
+ *   บัญชีนี้ยังไม่เคยทดลอง → สาขาแรก (เก่าสุด) ได้ทดลอง Starter 30 วัน
+ *   เคยทดลองแล้ว → ล็อกทันที (ต้องซื้อแพ็กเกจก่อนใช้)
+ */
+export async function ensureBranchSubscriptions(owner: any): Promise<void> {
+  const dbKey = normalizeDbKey(owner?.data_db);
+  const db = service(dbKey);
   const main = service(MAIN_DB_KEY);
-  if (!main) return 0;
-  const { data, error } = await main
-    .from("plan_subscriptions")
-    .select("*")
-    .neq("plan", "starter")
-    .not("expires_at", "is", null)
-    .lt("expires_at", new Date().toISOString());
-  if (error || !data?.length) return 0;
-  let n = 0;
-  for (const s of data) {
-    const db = service(normalizeDbKey(s.db_key));
-    if (!db) continue;
-    const { error: e1 } = await db.from("properties").update({ plan: "starter" }).eq("id", s.property_id);
-    if (e1) continue;
-    await main
-      .from("plan_subscriptions")
-      .update({ plan: "starter", updated_at: new Date().toISOString(), updated_by: "หมดอายุ" })
-      .eq("db_key", s.db_key)
-      .eq("property_id", s.property_id);
-    n++;
+  if (!db || !main || !owner?.id) return;
+  const start = await billingStart();
+  const { data: props } = await db.from("properties").select("*").eq("owner_id", owner.id);
+  const { data: subs, error } = await main.from("plan_subscriptions").select("*").eq("account_id", owner.id);
+  if (error) return; // ยังไม่ได้รัน SQL
+  const have = new Set((subs || []).filter((s: any) => s.db_key === dbKey).map((s: any) => String(s.property_id)));
+  let trialUsed = (subs || []).some((s: any) => s.period === "trial" || s.trial_used === true);
+  const fresh = (props || [])
+    .filter((p: any) => !have.has(String(p.id)) && p.created_at && String(p.created_at) >= start)
+    .sort((a: any, b: any) => String(a.created_at).localeCompare(String(b.created_at)));
+  for (const p of fresh) {
+    const trial = !trialUsed;
+    const expires = trial ? new Date(Date.now() + TRIAL_DAYS * 86400_000) : new Date();
+    await db.from("properties").update({ plan: "starter" }).eq("id", p.id);
+    await main.from("plan_subscriptions").upsert(
+      {
+        db_key: dbKey,
+        property_id: String(p.id),
+        account_id: owner.id,
+        plan: "starter",
+        period: trial ? "trial" : "unpaid",
+        expires_at: expires.toISOString(),
+        updated_at: new Date().toISOString(),
+        updated_by: trial ? "ทดลองฟรี" : "ยังไม่ชำระ",
+      },
+      { onConflict: "db_key,property_id", ignoreDuplicates: true }
+    );
+    if (trial) trialUsed = true;
   }
-  return n;
+}
+
+/** สถานะแพ็กเกจของทุกสาขาของเจ้าของ (ล็อก / ทดลอง / วันหมดอายุ) */
+export async function ownerBranchStatus(owner: any) {
+  await ensureBranchSubscriptions(owner).catch(() => undefined);
+  const dbKey = normalizeDbKey(owner?.data_db);
+  const db = service(dbKey);
+  const main = service(MAIN_DB_KEY);
+  if (!db || !main) return [];
+  const { data: props } = await db.from("properties").select("*").eq("owner_id", owner.id).order("id");
+  const { data: subs } = await main.from("plan_subscriptions").select("*").eq("db_key", dbKey);
+  return (props || []).map((p: any) => {
+    const s = (subs || []).find((x: any) => String(x.property_id) === String(p.id));
+    const st = branchLockState(s || null);
+    return {
+      id: String(p.id),
+      name: String(p.name || ""),
+      plan: String(p.plan || "pro").toLowerCase(),
+      period: s?.period || null,
+      expiresAt: s?.expires_at || null,
+      locked: st.locked,
+      trial: st.trial,
+    };
+  });
 }
 
 /** ตั้งแพ็กเกจของสาขา (ซื้อสำเร็จ / dev ตั้งให้) — อัปเดตทั้งฐานสาขาและตาราง subscription */
@@ -111,7 +168,7 @@ export async function setBranchPlan(args: {
   dbKey: string;
   propertyId: string;
   accountId?: string | null;
-  plan: "starter" | PaidPlan;
+  plan: PaidPlan;
   period?: string | null;
   expiresAt?: Date | null;
   by: string;

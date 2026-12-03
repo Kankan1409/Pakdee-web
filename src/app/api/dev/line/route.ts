@@ -11,6 +11,7 @@ import { buildSessionForAccount } from "@/lib/session-builder";
 import { parseStaffTags } from "@/lib/staff";
 import { applyExpiredPlans, getBillingConfig, saveBillingConfig, setBranchPlan } from "@/lib/billing";
 import { saveSystemLine, systemLineSummary } from "@/lib/system-line";
+import { branchLockState } from "@/lib/plan-rules";
 import { getSystemSetting, resolveSlip2goKey, setSystemSetting, SLIP2GO_SETTING_KEY } from "@/lib/system-settings";
 
 export const runtime = "nodejs";
@@ -784,6 +785,8 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
             period: s?.period || null,
             expiresAt: s?.expires_at || null,
             updatedBy: s?.updated_by || null,
+            locked: branchLockState(s || null).locked,
+            trial: branchLockState(s || null).trial,
           });
         }
       }
@@ -830,7 +833,7 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
         accountId: body.ownerId || null,
         plan: plan as any,
         period: "manual",
-        expiresAt: plan === "starter" ? null : expires,
+        expiresAt: expires,
         by: `dev ${body.__dev}`,
       });
       if (err) return NextResponse.json({ ok: false, error: err }, { status: 500, headers: noStore });

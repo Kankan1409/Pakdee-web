@@ -25,7 +25,7 @@ import {
 import { generatePromptPayQRCode } from "@/lib/promptpay";
 
 /**
- * แพ็กเกจ & การชำระเงิน (เจ้าของหอเท่านั้น) — ซื้อ PRO / ELITE ต่อสาขา แบบเดือนต่อเดือน (รายปีเอาออกแล้ว 2026-12-03)
+ * แพ็กเกจ & การชำระเงิน (เจ้าของหอเท่านั้น) — ซื้อ PRO / ELITE ต่อสาขา รายเดือน / รายปี
  * โอนพร้อมเพย์บริษัท → แนบสลิป → ตรวจอัตโนมัติ (Slip2Go) → อัปเกรดทันที (/api/billing)
  */
 
@@ -38,13 +38,17 @@ interface BranchRow {
   plan: Plan;
   period: string | null;
   expiresAt: string | null;
+  /** หมดอายุ / หมดทดลอง / ยังไม่ชำระ = ล็อก */
+  locked?: boolean;
+  /** อยู่ในช่วงทดลองฟรี 30 วัน */
+  trial?: boolean;
 }
 interface Status {
   ready: boolean;
   needsSql: boolean;
   promptpayNumber: string;
   promptpayName: string;
-  prices: Record<"pro" | "elite", Record<Period, number>>;
+  prices: Record<Plan, Record<Period, number>>;
   branches: BranchRow[];
   payments: any[];
   line?: { ready: boolean; addFriendUrl: string; linked: boolean; displayName: string; linkedAt: string | null };
@@ -57,7 +61,7 @@ const PLAN_INFO: Record<
   starter: {
     name: "Starter",
     headline: "เริ่มต้นใช้งาน",
-    tagline: "ลองใช้ระบบจัดการหอพักฟรี",
+    tagline: "ครบงานพื้นฐาน · ทดลองฟรี 30 วันแรก",
     features: [
       [Building2, "1 ตึก / ไม่เกิน 30 ห้อง"],
       [Gauge, "จดมิเตอร์น้ำ-ไฟ"],
@@ -65,7 +69,7 @@ const PLAN_INFO: Record<
       [Users, "ทะเบียนผู้เช่า + แจ้งซ่อม"],
       [UserX, "ไม่มีบัญชีลูกน้อง"],
     ],
-    footnote: "ใช้ฟรีไม่มีวันหมดอายุ",
+    footnote: "บัญชีใหม่ทดลองฟรี 30 วัน (สาขาแรก) · คิดราคาต่อสาขา · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
   },
   pro: {
     name: "Pro",
@@ -79,7 +83,7 @@ const PLAN_INFO: Record<
       [UserPlus, "ลูกน้องช่วยดูแลได้ สาขาละ 1 คน"],
       [Check, "ทุกอย่างใน Starter"],
     ],
-    footnote: "คิดราคาต่อสาขา · หมดอายุแล้วกลับเป็น Starter (ข้อมูลไม่หาย)",
+    footnote: "คิดราคาต่อสาขา · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
   },
   elite: {
     name: "Elite",
@@ -91,7 +95,7 @@ const PLAN_INFO: Record<
       [ShieldCheck, "แยกสิทธิ์ เจ้าของ / ลูกน้อง + บันทึกการใช้งาน"],
       [Check, "ทุกอย่างใน Pro"],
     ],
-    footnote: "คิดราคาต่อสาขา · หมดอายุแล้วกลับเป็น Starter (ข้อมูลไม่หาย)",
+    footnote: "คิดราคาต่อสาขา · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
   },
 };
 
@@ -121,7 +125,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
   const [loading, setLoading] = useState(false);
   const [branchId, setBranchId] = useState("");
   const [period, setPeriod] = useState<Period>("monthly");
-  const [checkout, setCheckout] = useState<{ plan: "pro" | "elite"; amount: number; qr: string } | null>(null);
+  const [checkout, setCheckout] = useState<{ plan: Plan; amount: number; qr: string } | null>(null);
   const [slip, setSlip] = useState<string>("");
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState("");
@@ -150,7 +154,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
 
   const branch = status?.branches.find((b) => b.id === branchId);
 
-  const startCheckout = async (plan: "pro" | "elite") => {
+  const startCheckout = async (plan: Plan) => {
     if (!status) return;
     const amount = status.prices[plan][period];
     const qr = await generatePromptPayQRCode(status.promptpayNumber, amount);
@@ -197,7 +201,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
     );
   }
 
-  const yearlySave = (p: "pro" | "elite") => {
+  const yearlySave = (p: Plan) => {
     const m = status.prices[p].monthly * 12;
     const y = status.prices[p].yearly;
     return m > 0 && y > 0 && y < m ? Math.round(((m - y) / m) * 100) : 0;
@@ -217,7 +221,26 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
         </button>
         <h1 className="text-2xl md:text-3xl font-bold text-[var(--foreground)]">อัปเกรดแพ็กเกจของคุณ</h1>
 
-        <div className="text-sm text-[var(--muted)]">จ่ายเดือนต่อเดือน · ไม่ผูกมัด · ผูก LINE แล้วต่ออายุง่ายด้วยการส่งสลิปในแชต</div>
+        <div className="inline-flex p-1 rounded-full bg-[var(--subtle)] border border-[var(--border)]">
+          {(["monthly", "yearly"] as Period[]).map((p) => (
+            <button
+              key={p}
+              onClick={() => {
+                setPeriod(p);
+                setCheckout(null);
+              }}
+              className={`px-5 py-2 rounded-full text-sm font-semibold transition cursor-pointer ${
+                period === p ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)]"
+              }`}
+            >
+              {p === "monthly" ? "รายเดือน" : "รายปี"}
+              {p === "yearly" && maxSave > 0 && (
+                <span className="ml-1.5 text-[10px] font-bold text-emerald-600">ประหยัด {maxSave}%</span>
+              )}
+            </button>
+          ))}
+        </div>
+        <div className="text-xs text-[var(--muted)]">ไม่ผูกมัด · ผูก LINE แล้วต่ออายุง่ายด้วยการส่งสลิปในแชต</div>
 
         {/* ซื้อให้สาขาที่เปิดอยู่เท่านั้น (เปลี่ยนสาขาที่ปุ่ม "เลือกสาขา" ด้านบนของแอป) */}
         {branch ? (
@@ -239,10 +262,20 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
       <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-5">
         {(["starter", "pro", "elite"] as Plan[]).map((p) => {
           const info = PLAN_INFO[p];
-          const current = branch?.plan === p;
-          const paid = p !== "starter";
-          const price = paid ? status.prices[p][period] : 0;
-          const recommended = p === "pro";
+          // รอบที่สาขาใช้อยู่จริง (ซื้อรายปี = yearly · รายเดือน / dev ตั้งให้ / ของเดิม = monthly)
+          const branchPeriod: Period = branch?.period === "yearly" ? "yearly" : "monthly";
+          const samePlan = branch?.plan === p;
+          // "แพ็กเกจปัจจุบัน" = แพ็กเกจเดียวกัน + รอบเดียวกับที่ดูอยู่ (Starter ไม่มีรอบ)
+          const current = samePlan && branchPeriod === period;
+          // แพ็กเกจเดียวกันแต่ดูอีกรอบ → ปุ่ม "เปลี่ยนเป็นรายปี/รายเดือน"
+          const switchPeriod = samePlan && !current;
+          const paid = true; // ทุกแพ็กเกจต้องจ่าย (Starter มีทดลองฟรีครั้งแรก)
+          const price = status.prices[p][period];
+          // การ์ดสีเขียว = แพ็กเกจที่ใช้อยู่ในรอบนี้ · ถ้าไม่มีแพ็กเกจเสียเงินที่ใช้อยู่ในรอบนี้ → เน้น Pro (แนะนำ)
+          const hasCurrentPaid = (["starter", "pro", "elite"] as Plan[]).some(
+            (x) => branch?.plan === x && branchPeriod === period
+          );
+          const recommended = hasCurrentPaid ? current && paid : p === "pro";
           return (
             <div
               key={p}
@@ -258,49 +291,72 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
             >
               <div className="flex items-center justify-between">
                 <div className="text-base font-bold text-[var(--foreground)]">{info.name}</div>
-                {recommended && (
+                {samePlan && branch?.locked ? (
+                  <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-bold tracking-wide">
+                    {branch?.period === "unpaid" ? "ยังไม่ชำระ" : branch?.period === "trial" ? "หมดทดลองฟรี" : "หมดอายุ"}
+                  </span>
+                ) : samePlan && branch?.trial ? (
+                  <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold tracking-wide">
+                    ทดลองฟรี
+                  </span>
+                ) : current && paid ? (
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold tracking-wide">
+                    ใช้อยู่ · {branchPeriod === "yearly" ? "รายปี" : "รายเดือน"}
+                  </span>
+                ) : switchPeriod && paid ? (
+                  <span className="px-2.5 py-1 rounded-full bg-[var(--subtle)] text-[var(--muted)] text-[10px] font-bold tracking-wide">
+                    ใช้อยู่แบบ{branchPeriod === "yearly" ? "รายปี" : "รายเดือน"}
+                  </span>
+                ) : p === "pro" ? (
                   <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold tracking-wide">
                     แนะนำ
                   </span>
-                )}
+                ) : null}
               </div>
               <div className="mt-5 text-2xl font-bold text-[var(--foreground)] leading-tight">{info.headline}</div>
               <div className="mt-1 text-sm text-[var(--muted)]">{info.tagline}</div>
 
               {/* ปุ่ม */}
               <div className="mt-5">
-                {current ? (
+                {current && !branch?.trial && !branch?.locked ? (
                   paid && price > 0 && status.ready ? (
                     <button
-                      onClick={() => startCheckout(p as "pro" | "elite")}
+                      onClick={() => startCheckout(p as Plan)}
                       className="w-full py-2.5 rounded-full border border-[var(--border)] text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--subtle)] cursor-pointer"
                     >
-                      แพ็กเกจปัจจุบัน · ต่ออายุอีก 1 เดือน
+                      แพ็กเกจปัจจุบัน · ต่ออายุอีก {period === "monthly" ? "1 เดือน" : "1 ปี"}
                     </button>
                   ) : (
                     <div className="w-full py-2.5 rounded-full border border-[var(--border)] text-center text-sm text-[var(--muted)]">
                       แพ็กเกจปัจจุบัน
                     </div>
                   )
-                ) : !paid ? (
-                  <div className="w-full py-2.5 rounded-full border border-[var(--border)] text-center text-sm text-[var(--muted)]">
-                    ใช้ฟรี
-                  </div>
                 ) : (
                   <button
                     disabled={!status.ready || !(price > 0) || !branch}
-                    onClick={() => startCheckout(p as "pro" | "elite")}
+                    onClick={() => startCheckout(p as Plan)}
                     className={`w-full py-2.5 rounded-full text-sm font-bold transition cursor-pointer disabled:opacity-40 inline-flex items-center justify-center gap-1.5 ${
                       recommended
                         ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                         : "bg-[var(--foreground)] text-[var(--background)] hover:opacity-90"
                     }`}
                   >
-                    <Sparkles className="w-4 h-4 transition-transform duration-500 group-hover:rotate-12 group-hover:scale-125" /> อัปเกรดเป็น {info.name}
+                    <Sparkles className="w-4 h-4 transition-transform duration-500 group-hover:rotate-12 group-hover:scale-125" />{" "}
+                    {samePlan && (branch?.trial || branch?.locked)
+                      ? `ซื้อ ${info.name} ${period === "yearly" ? "รายปี" : "รายเดือน"}`
+                      : switchPeriod
+                      ? `เปลี่ยนเป็น ${info.name} ${period === "yearly" ? "รายปี" : "รายเดือน"}`
+                      : `อัปเกรดเป็น ${info.name}`}
                   </button>
                 )}
                 <div className="mt-2 text-center text-[11px] text-[var(--muted)] min-h-[16px]">
-                  {current && paid
+                  {samePlan && branch?.trial && branch?.expiresAt
+                    ? `ทดลองฟรีถึง ${thaiDate(branch.expiresAt)} · ซื้อตอนนี้ วันทดลองที่เหลือไม่หาย`
+                    : samePlan && branch?.locked
+                    ? `${branch?.period === "unpaid" ? "ยังไม่ได้ชำระ" : `หมดอายุ ${branch?.expiresAt ? thaiDate(branch.expiresAt) : ""}`} — ชำระเพื่อปลดล็อก`
+                    : switchPeriod && paid
+                    ? `ตอนนี้ใช้แบบ${branchPeriod === "yearly" ? "รายปี" : "รายเดือน"}${branch?.expiresAt ? ` ถึง ${thaiDate(branch.expiresAt)}` : ""}`
+                    : current && paid
                     ? branch?.expiresAt
                       ? `ใช้ได้ถึง ${thaiDate(branch.expiresAt)}`
                       : "ไม่มีวันหมดอายุ"
@@ -322,6 +378,9 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
                   </>
                 )}
               </div>
+              {paid && period === "yearly" && yearlySave(p as Plan) > 0 && (
+                <div className="text-[11px] text-emerald-600 font-semibold">ประหยัด {yearlySave(p as Plan)}% เทียบจ่ายรายเดือน</div>
+              )}
 
               {/* ฟีเจอร์ */}
               <ul className="mt-5 space-y-3 text-sm flex-1">

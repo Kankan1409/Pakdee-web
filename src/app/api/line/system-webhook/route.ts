@@ -17,7 +17,7 @@ export const runtime = "nodejs";
  * - เพิ่มเพื่อน → บอกวิธีผูกบัญชี
  * - ส่งรหัส 6 หลัก (จากหน้า แพ็กเกจ & อัปเกรด) → ผูก LINE กับบัญชีเจ้าของหอ
  * - พิมพ์อะไรก็ได้ → ดูแพ็กเกจ/วันหมดอายุทุกสาขา + QR ต่ออายุสาขาที่ใกล้หมดที่สุด
- * - ส่งรูปสลิป → ตรวจ (Slip2Go) → ต่ออายุสาขาที่ใกล้หมดที่สุด 1 เดือน (src/lib/billing-pay.ts)
+ * - ส่งรูปสลิป → ตรวจ (Slip2Go) → ต่ออายุสาขาที่ใกล้หมดที่สุด ตามรอบเดิม (รายเดือน/รายปี) (src/lib/billing-pay.ts)
  */
 
 const thaiDate = (iso: string) =>
@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
       // ส่งสลิป → ต่ออายุ
       if (ev.message?.type === "image") {
         if (!target) {
-          await reply([{ type: "text", text: "ยังไม่มีสาขาที่ใช้แพ็กเกจแบบเสียเงิน\nอัปเกรดได้ที่เมนู \"แพ็กเกจ & อัปเกรด\" ในเว็บ PAKDEE" }]);
+          await reply([{ type: "text", text: "ยังไม่มีสาขาที่ต้องต่ออายุ\nซื้อ/อัปเกรดได้ที่เมนู \"แพ็กเกจ & อัปเกรด\" ในเว็บ PAKDEE" }]);
           continue;
         }
         const image = await getLineMessageContent(line.token, ev.message.id);
@@ -86,8 +86,8 @@ export async function POST(req: NextRequest) {
         const r = await payPlanWithSlip({
           owner,
           branch: { id: target.id, name: target.name },
-          plan: target.plan as "pro" | "elite",
-          period: "monthly",
+          plan: target.plan as "starter" | "pro" | "elite",
+          period: target.period === "yearly" ? "yearly" : "monthly",
           image,
           via: "line",
         });

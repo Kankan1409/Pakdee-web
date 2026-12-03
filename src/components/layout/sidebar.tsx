@@ -46,6 +46,8 @@ interface SidebarProps {
   onLogout?: () => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
+  /** แพ็กเกจหมดอายุ = เหลือแค่เมนู "แพ็กเกจ & อัปเกรด" (เจ้าของ) */
+  planLocked?: boolean;
 }
 
 interface NavItemConfig {
@@ -73,6 +75,7 @@ export function Sidebar({
   onLogout,
   isCollapsed = false,
   onToggleCollapse,
+  planLocked = false,
 }: SidebarProps) {
   const { currentUser, logout } = useAuth();
 
@@ -353,6 +356,8 @@ export function Sidebar({
         {navGroups
           // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นเมนูการเงิน (src/lib/dev-privacy.ts)
           .map((g) => (isFinanceHidden(currentUser) ? { ...g, items: g.items.filter((i) => !FINANCE_TABS.includes(i.id)) } : g))
+          // แพ็กเกจหมดอายุ: ซ่อนทุกเมนู ยกเว้น "แพ็กเกจ & อัปเกรด"
+          .map((g) => (planLocked ? { ...g, items: g.items.filter((i) => i.id === "billing") } : g))
           .filter((g) => g.items.length > 0)
           .map((group, gIdx) => (
           <div key={group.title}>
