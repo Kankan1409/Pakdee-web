@@ -314,7 +314,7 @@ export default function DeveloperConsolePage() {
 
   // modals
   const [lineEdit, setLineEdit] = useState<{ db: string; branch: BranchRow } | null>(null);
-  const [lineForm, setLineForm] = useState({ token: "", secret: "" });
+  const [lineForm, setLineForm] = useState({ token: "", secret: "", applyToAll: false });
   const [pwdEdit, setPwdEdit] = useState<AccountRow | null>(null);
   const [pwdForm, setPwdForm] = useState({ pwd: "", confirm: "" });
   const [busy, setBusy] = useState(false);
@@ -469,7 +469,14 @@ export default function DeveloperConsolePage() {
     setBusy(true);
     setModalError("");
     try {
-      const body: Record<string, unknown> = { code, action: "save", db: lineEdit.db, propertyId: lineEdit.branch.propertyId };
+      // ค่าปกติ = เฉพาะสาขานี้ (แต่ละสาขามี OA ของตัวเองได้) · ติ๊ก = ใช้ OA เดียวกันทุกสาขาของเจ้าของ
+      const body: Record<string, unknown> = {
+        code,
+        action: "save",
+        db: lineEdit.db,
+        propertyId: lineEdit.branch.propertyId,
+        applyToAll: lineForm.applyToAll,
+      };
       if (clear) {
         body.lineChannelAccessToken = "";
         body.lineChannelSecret = "";
@@ -1130,7 +1137,7 @@ export default function DeveloperConsolePage() {
                               <button
                                 onClick={() => {
                                   setLineEdit({ db: db.key, branch: b });
-                                  setLineForm({ token: "", secret: "" });
+                                  setLineForm({ token: "", secret: "", applyToAll: false });
                                   setModalError("");
                                 }}
                                 className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold cursor-pointer"
@@ -1966,7 +1973,7 @@ export default function DeveloperConsolePage() {
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-base font-bold">LINE OA — {lineEdit.branch.name}</h2>
-                <p className="text-[11px] text-[var(--muted)] mt-1">ฐาน {lineEdit.db} · ช่องว่าง = ไม่เปลี่ยน · ตั้งให้ทุกสาขาของเจ้าของเดียวกัน · 1 OA ใช้ได้กับ 1 บัญชี</p>
+                <p className="text-[11px] text-[var(--muted)] mt-1">ฐาน {lineEdit.db} · สาขา {lineEdit.branch.propertyId} · ช่องว่าง = ไม่เปลี่ยน · 1 OA ใช้ได้กับ 1 บัญชี</p>
               </div>
               <button onClick={() => setLineEdit(null)} className="p-1 rounded-lg hover:bg-[var(--subtle)] cursor-pointer"><X className="w-4 h-4" /></button>
             </div>
@@ -1978,10 +1985,24 @@ export default function DeveloperConsolePage() {
               <span className="text-xs font-semibold">Channel Secret {lineEdit.branch.secretTail && <span className="text-[var(--muted)] font-normal">ปัจจุบัน {lineEdit.branch.secretTail}</span>}</span>
               <input value={lineForm.secret} onChange={(e) => setLineForm({ ...lineForm, secret: e.target.value })} className={input + " font-mono"} autoComplete="off" />
             </label>
+            <label className="flex items-start gap-2 p-3 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lineForm.applyToAll}
+                onChange={(e) => setLineForm({ ...lineForm, applyToAll: e.target.checked })}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-semibold">ใช้ OA นี้กับทุกสาขาของเจ้าของคนนี้</span>
+                <span className="block text-[var(--muted)]">
+                  ไม่ติ๊ก = ตั้งเฉพาะสาขา "{lineEdit.branch.name}" (แต่ละสาขามี OA ของตัวเอง) · ติ๊ก = OA เดียว ผู้เช่าเลือกอาคารในแชต
+                </span>
+              </span>
+            </label>
             {modalError && <div className="text-xs text-rose-600">{modalError}</div>}
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
               {lineEdit.branch.tokenTail || lineEdit.branch.secretTail ? (
-                <button disabled={busy} onClick={() => window.confirm("ลบ LINE OA ของบัญชีนี้ (ทุกสาขาของเจ้าของเดียวกัน)?") && saveLine(true)} className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 text-xs font-semibold cursor-pointer">
+                <button disabled={busy} onClick={() => window.confirm(lineForm.applyToAll ? "ลบ LINE OA ของทุกสาขาของเจ้าของคนนี้?" : `ลบ LINE OA ของสาขา ${lineEdit.branch.name}?`) && saveLine(true)} className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 text-xs font-semibold cursor-pointer">
                   ลบ LINE OA
                 </button>
               ) : <span />}

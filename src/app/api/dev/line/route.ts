@@ -218,10 +218,13 @@ async function saveBranch(body: any) {
     }
   }
 
-  // เจ้าของเดียวกันใช้ OA เดียวกันทุกสาขา → ตั้งให้ทุกสาขาของบัญชีนี้ในฐานนี้
-  const { data: siblings } = prop.owner_id
-    ? await db.from("properties").select("id").eq("owner_id", prop.owner_id)
-    : { data: [{ id: prop.id }] };
+  // แต่ละสาขาตั้ง LINE OA ของตัวเองได้ (ผู้ใช้ขอ 2026-12-03) — ค่าปกติ = เฉพาะสาขานี้
+  // ติ๊ก "ใช้กับทุกสาขาของเจ้าของ" (applyToAll) = ตั้งให้ทุกสาขาของบัญชีนี้ในฐานนี้ (OA เดียว → ผู้เช่าเลือกอาคารในแชต)
+  // สาขาที่ยังไม่ตั้ง OA เลย ยังยืม OA ของสาขาอื่นของเจ้าของเดียวกันได้เหมือนเดิม (DatabaseService.getBranchSettings)
+  const { data: siblings } =
+    body.applyToAll && prop.owner_id
+      ? await db.from("properties").select("id").eq("owner_id", prop.owner_id)
+      : { data: [{ id: prop.id }] };
   const targetIds: string[] = Array.from(new Set([prop.id, ...(siblings || []).map((s: any) => s.id)]));
 
   const patch: Record<string, any> = {};

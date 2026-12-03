@@ -9,6 +9,7 @@ import { Invoice } from "@/types/dormitory";
 import { formatDateThai } from "@/lib/utils";
 import { numberToThaiBahtText } from "@/components/contracts/contract-print-view";
 import { CheckCircle2, Printer, X } from "lucide-react";
+import { displayItemName } from "@/lib/invoice-labels";
 
 interface ReceiptPreviewModalProps {
   invoice: Invoice | null;
@@ -199,7 +200,7 @@ export function ReceiptPreviewModal({
                   {invoice.items.map((item, idx) => (
                     <tr key={idx} className="align-top">
                       <td className="border-x border-slate-800 py-2 px-2 text-center">{idx + 1}</td>
-                      <td className="border-x border-slate-800 py-2 px-2">{item.name}</td>
+                      <td className="border-x border-slate-800 py-2 px-2">{displayItemName(item.name)}</td>
                       <td className="border-x border-slate-800 py-2 px-2 text-center">{item.units !== undefined ? item.units : "-"}</td>
                       <td className="border-x border-slate-800 py-2 px-2 text-right">
                         {item.rate !== undefined && item.rate > 0 ? item.rate.toFixed(2) : "-"}

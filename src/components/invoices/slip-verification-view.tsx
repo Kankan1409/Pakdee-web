@@ -22,6 +22,7 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import { formatCurrency, formatDateThai } from "@/lib/utils";
+import { displayItemName } from "@/lib/invoice-labels";
 
 export interface SlipVerificationViewProps {
   invoices?: Invoice[];
@@ -692,7 +693,7 @@ export function SlipVerificationView({
                   <div className="divide-y divide-[var(--border)] text-xs">
                     {selectedSlipInvoice.items.map((it, idx) => (
                       <div key={idx} className="py-1.5 flex items-center justify-between text-[11px]">
-                        <span className="text-[var(--muted)]">{it.name}</span>
+                        <span className="text-[var(--muted)]">{displayItemName(it.name)}</span>
                         <span className="font-mono font-semibold">{formatCurrency(it.amount)}</span>
                       </div>
                     ))}

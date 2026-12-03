@@ -6,6 +6,7 @@ import { amountInThaiWords } from "@/lib/thai-baht-text";
 
 import { Invoice, Property, RepairItem, BranchSettingsDetail } from "@/types/dormitory";
 import { formatCurrency, formatDateThai } from "@/lib/utils";
+import { displayItemName } from "@/lib/invoice-labels";
 
 /** LINE Flex text nodes forbid empty strings and control characters. */
 function safeFlexText(value: unknown, fallback: string): string {
@@ -74,7 +75,7 @@ export function buildInvoiceFlexMessage(
 
   // Build items rows (4 คอลัมน์เหมือนหน้าเว็บ: รายการ | หน่วยที่ใช้ | ราคา/หน่วย | จำนวนเงิน)
   const itemRows = (invoice.items || []).map((item) => {
-    const itemName = safeFlexText(item.name || (item as any).description, "รายการ");
+    const itemName = safeFlexText(displayItemName(item.name || (item as any).description), "รายการ");
     const unitsStr = item.units !== undefined && item.units !== null ? `${item.units}` : "-";
     const rateVal = item.rate ?? (item as any).ratePerUnit;
     const rateStr = rateVal !== undefined && rateVal > 0 ? Number(rateVal).toFixed(2) : "-";
@@ -585,7 +586,7 @@ export function buildReceiptFlexMessage(
     paddingBottom: "4px",
     contents: [
       cell(String(idx + 1), 1, "center"),
-      cell(item.name, 6),
+      cell(displayItemName(item.name), 6),
       cell(item.units !== undefined ? String(item.units) : "-", 2, "center"),
       cell(item.rate !== undefined && item.rate > 0 ? item.rate.toFixed(2) : "-", 2, "end"),
       cell(money(item.amount), 3, "end"),

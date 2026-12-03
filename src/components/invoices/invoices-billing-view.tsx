@@ -40,6 +40,13 @@ interface InvoicesBillingViewProps {
   onDeferInvoice?: (invoiceId: string) => void;
 }
 
+/** สถานะบิลสำหรับตัวกรอง: ค้างชำระ = ยังไม่จ่ายครบ (รวมเกินกำหนด / จ่ายบางส่วน / ผ่อนผัน) ไม่นับที่ยกไปบิลใหม่ / ยกเลิก */
+function matchesStatus(inv: Invoice, f: string): boolean {
+  if (f === "all") return true;
+  if (f === "unpaid") return !["paid", "carried_forward", "cancelled", "pending_review"].includes(inv.status);
+  return inv.status === f;
+}
+
 export function InvoicesBillingView({
   invoices,
   isSendingLineBatch = false,
@@ -55,6 +62,8 @@ export function InvoicesBillingView({
 }: InvoicesBillingViewProps) {
   const [monthFilter, setMonthFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  // กรองสถานะบิล (ผู้ใช้ขอ 2026-12-03): ค้างชำระ = ยังไม่จ่ายครบ (ไม่นับที่ยกไปบิลใหม่ / ยกเลิก)
+  const [statusFilter, setStatusFilter] = useState<"all" | "unpaid" | "pending_review" | "paid" | "carried_forward">("all");
   const [selectedSlipInvoice, setSelectedSlipInvoice] = useState<Invoice | null>(null);
 
   // Latest failed Slip2Go check per bill (fake, duplicate, wrong amount, ...). Display only.
@@ -80,7 +89,7 @@ export function InvoicesBillingView({
         i.invoiceNumber.toLowerCase().includes(q) ||
         i.roomNumber.toLowerCase().includes(q) ||
         i.tenantName.toLowerCase().includes(q);
-      return matchMonth && matchSearch;
+      return matchMonth && matchSearch && matchesStatus(i, statusFilter);
     })
       // บิลใหม่สุดอยู่บนเสมอ (ข้อมูลที่โหลดจากฐานข้อมูลไม่เรียงลำดับ บิลที่เพิ่งออกเลยไปจมอยู่ล่าง ๆ)
       .sort((a, b) => {
@@ -89,7 +98,7 @@ export function InvoicesBillingView({
         if (ma !== mb) return mb.localeCompare(ma);
         return String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
       });
-  }, [invoices, monthFilter, searchQuery]);
+  }, [invoices, monthFilter, searchQuery, statusFilter]);
 
   const invBilled = displayedInvoices.reduce((acc, i) => acc + i.totalAmount, 0);
   const invPaid = displayedInvoices
@@ -224,6 +233,40 @@ export function InvoicesBillingView({
                   return (
                     <option key={ym} value={ym}>
                       {formatMonthThai(ym)} {monthCount > 0 ? `(${monthCount} บิล)` : ""} {isCurrent ? "★ เดือนปัจจุบัน" : ""}
+                    </option>
+                  );
+                })}
+              </select>
+              <ChevronRight className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 rotate-90 text-[var(--muted)] pointer-events-none" />
+            </div>
+
+            <div className="relative">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+                aria-label="กรองสถานะบิล"
+                className={`border text-xs font-semibold rounded-xl px-3 py-1.5 pr-8 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 transition cursor-pointer appearance-none ${
+                  statusFilter === "unpaid"
+                    ? "bg-rose-500/10 border-rose-400/60 text-rose-700 dark:text-rose-300"
+                    : statusFilter !== "all"
+                    ? "bg-emerald-500/10 border-emerald-400/60 text-emerald-700 dark:text-emerald-300"
+                    : "bg-[var(--subtle)] border-[var(--border)] text-[var(--foreground)]"
+                }`}
+              >
+                {(
+                  [
+                    ["all", "ทุกสถานะ"],
+                    ["unpaid", "ค้างชำระ"],
+                    ["pending_review", "รอตรวจสลิป"],
+                    ["paid", "ชำระแล้ว"],
+                    ["carried_forward", "ยกไปบิลใหม่"],
+                  ] as const
+                ).map(([v, label]) => {
+                  const n = invoices.filter((i) => matchesStatus(i, v)).length;
+                  return (
+                    <option key={v} value={v}>
+                      {label}
+                      {v !== "all" ? ` (${n})` : ""}
                     </option>
                   );
                 })}

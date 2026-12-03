@@ -13,6 +13,7 @@ import { toUuid } from "@/lib/supabase-relational";
 import { Invoice } from "@/types/dormitory";
 import { runWithDb } from "@/lib/db-context-server";
 import { normalizeDbKey } from "@/lib/db-registry";
+import { displayItemName } from "@/lib/invoice-labels";
 
 export const runtime = "nodejs";
 
@@ -168,7 +169,7 @@ async function renderReceipt(req: NextRequest, db: string) {
       await row(
         [
           String(idx + 1),
-          it.name || "-",
+          displayItemName(it.name) || "-",
           it.units !== undefined ? String(it.units) : "-",
           it.rate !== undefined && it.rate > 0 ? it.rate.toFixed(2) : "-",
           money(it.amount),

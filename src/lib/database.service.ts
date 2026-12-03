@@ -2793,21 +2793,10 @@ export const DatabaseService = {
     const updated = { ...current, ...updates };
     setLocal(branchSettingsKey, updated);
 
-    // เปลี่ยน LINE OA ของสาขาหนึ่ง → ใช้กับทุกสาขาของเจ้าของเดียวกัน
-    const lineChanged =
-      (updates.lineChannelAccessToken !== undefined &&
-        String(updates.lineChannelAccessToken || "").trim() !== String(current.lineChannelAccessToken || "").trim()) ||
-      (updates.lineChannelSecret !== undefined &&
-        String(updates.lineChannelSecret || "").trim() !== String(current.lineChannelSecret || "").trim());
-    if (lineChanged && !skipLineShare) {
-      for (const sibId of this.sameOwnerBranchIds(propId)) {
-        await this.updateBranchSettings(
-          { lineChannelAccessToken: updated.lineChannelAccessToken, lineChannelSecret: updated.lineChannelSecret },
-          sibId,
-          true
-        );
-      }
-    }
+    // LINE OA เป็นของแต่ละสาขา (ผู้ใช้ขอ 2026-12-03) — ไม่คัดลอกไปสาขาอื่นของเจ้าของเดียวกันแล้ว
+    // (ตั้ง OA ที่หน้าผู้ดูแลระบบ: เลือกได้ว่าเฉพาะสาขานี้ หรือทุกสาขาของเจ้าของ)
+    // สาขาที่ยังไม่ตั้ง OA ยังยืม OA ของสาขาอื่นของเจ้าของเดียวกันตอนอ่าน (getBranchSettings) เหมือนเดิม
+    void skipLineShare;
 
     // Synchronize to the corresponding branch in KEYS.PROPERTIES
     const propUpdates: Partial<Property> = {};

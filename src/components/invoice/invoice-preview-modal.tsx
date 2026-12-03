@@ -6,6 +6,7 @@ import { formatCurrency } from "@/lib/utils";
 import { generatePromptPayQRCode } from "@/lib/promptpay";
 import { globalPopup } from "@/lib/popup-context";
 import { X, Printer, Share2, CheckCircle2, Sparkles } from "lucide-react";
+import { displayItemName } from "@/lib/invoice-labels";
 
 interface InvoicePreviewModalProps {
   invoice: Invoice | null;
@@ -182,7 +183,7 @@ export function InvoicePreviewModal({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {invoice.items.map((item, idx) => (
                 <tr key={idx}>
-                  <td className="py-3 pl-3 pr-2 font-medium">{item.name}</td>
+                  <td className="py-3 pl-3 pr-2 font-medium">{displayItemName(item.name)}</td>
                   <td className="py-2.5 text-center text-slate-500">
                     {item.units !== undefined ? `${item.units}` : "-"}
                   </td>

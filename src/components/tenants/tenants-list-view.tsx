@@ -376,8 +376,9 @@ export function TenantsListView({
                   <td className="py-3 px-3 font-mono">{t.phone}</td>
                   <td className="py-3 px-3">
                     {t.lineAcc ? (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#06C755]/10 text-[#06C755] font-semibold text-[11px] border border-[#06C755]/20">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#06C755]" />
+                      // ข้อความธรรมดา (เดิมเป็นป้ายเขียวเด่นเกิน — ผู้ใช้ขอ) · จุดเขียวเล็ก ๆ บอกว่าผูก LINE แล้ว
+                      <span className="inline-flex items-center gap-1.5 text-[var(--foreground)]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#06C755] shrink-0" />
                         {t.lineAcc}
                       </span>
                     ) : (
