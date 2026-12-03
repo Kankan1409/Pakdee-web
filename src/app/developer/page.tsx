@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
+import { expandChange } from "@/lib/audit-log";
 
 /**
  * หน้าผู้ดูแลระบบ PAKDEE (Developer Console) — /developer
@@ -123,6 +124,21 @@ const CUSTOMER_ENTITY_TH: Record<string, string> = {
   SYSTEM: "ทั้งระบบ",
 };
 
+/** ค่าใน "ดูค่าที่เปลี่ยน": ว่าง → (ว่าง) · JSON แบบเก่าที่ถูกตัดท้าย (อ่านไม่ออก) → ข้อความแทน */
+const showChangeValue = (v: unknown) => {
+  const s = String(v ?? "").trim();
+  if (!s) return "(ว่าง)";
+  if (/^[[{]/.test(s) && /"\w+":/.test(s)) return "(บันทึกแบบเก่า — ดูรายละเอียดไม่ได้)";
+  return s;
+};
+
+/** วันที่ (เวลาไทย) ของ log เป็น yyyy-mm-dd */
+const bkkDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+const inDateRange = (iso: string, from: string, to: string) => {
+  const d = bkkDay(iso);
+  return (!from || d >= from) && (!to || d <= to);
+};
+
 /** ชื่อการกระทำใน log (ภาษาไทย) */
 const ACTION_LABELS: Record<string, string> = {
   login: "เข้าสู่ระบบ",
@@ -207,6 +223,9 @@ export default function DeveloperConsolePage() {
   const [logDevFilter, setLogDevFilter] = useState("all");
   const [logSearch, setLogSearch] = useState("");
   const [logKind, setLogKind] = useState<"dev" | "customer">("dev");
+  // กรองวันที่ (yyyy-mm-dd ตามเวลาไทย) — ว่าง = ไม่จำกัด
+  const [logFrom, setLogFrom] = useState("");
+  const [logTo, setLogTo] = useState("");
   const [custLogs, setCustLogs] = useState<CustomerLogRow[]>([]);
   const [custMissing, setCustMissing] = useState<string[]>([]);
   const [custRoleFilter, setCustRoleFilter] = useState("all");
@@ -262,12 +281,12 @@ export default function DeveloperConsolePage() {
     setLogsError("");
     try {
       if (logKind === "customer") {
-        const r = await callDev({ code, action: "customerLogs" });
+        const r = await callDev({ code, action: "customerLogs", from: logFrom, to: logTo });
         setCustLogs(r.logs || []);
         setCustMissing(r.missingDbs || []);
         if (r.errors?.length) setLogsError(r.errors.join(" · "));
       } else {
-        const r = await callDev({ code, action: "logs" });
+        const r = await callDev({ code, action: "logs", from: logFrom, to: logTo });
         setLogs(r.logs || []);
         setLogDevs(r.devs || []);
         setLogsNeedSql(Boolean(r.needsSql));
@@ -278,7 +297,7 @@ export default function DeveloperConsolePage() {
     } finally {
       setLogsLoading(false);
     }
-  }, [code, logKind]);
+  }, [code, logKind, logFrom, logTo]);
   useEffect(() => {
     if (tab === "logs") void loadLogs();
   }, [tab, loadLogs]);
@@ -790,7 +809,7 @@ export default function DeveloperConsolePage() {
                     {filteredAccounts.map((a) => (
                       <tr key={a.id} className="hover:bg-[var(--subtle)]/60">
                         <td className="px-4 py-3">
-                          <div className="font-semibold">{a.name}</div>
+                          <div className="font-semibold">{a.name}{a.role === "manager" && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 text-[10px] font-semibold">ลูกน้อง</span>}</div>
                           <div className="text-[10px] text-[var(--muted)] font-mono">{a.id} · สมัคร {thaiDate(a.createdAt)}</div>
                         </td>
                         <td className="px-4 py-3">
@@ -916,7 +935,7 @@ export default function DeveloperConsolePage() {
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
                   {data.databases.map((d) => {
-                    const owners = data.accounts.filter((a) => a.db === d.key);
+                    const owners = data.accounts.filter((a) => a.db === d.key && a.role !== "manager"); // ไม่นับลูกน้อง (src/lib/staff.ts)
                     const orphanBranches = d.branches.filter((b) => !owners.some((a) => String(a.id) === String(b.ownerId)));
                     const editing = dbNameEdit?.key === d.key && dbNameEdit.field === "name";
                     const editingAccount = dbNameEdit?.key === d.key && dbNameEdit.field === "account";
@@ -1142,6 +1161,56 @@ export default function DeveloperConsolePage() {
                     </button>
                   ))}
                 </div>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="text-[var(--muted)]">วันที่</span>
+                  <input
+                    type="date"
+                    value={logFrom}
+                    max={logTo || undefined}
+                    onChange={(e) => setLogFrom(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs"
+                  />
+                  <span className="text-[var(--muted)]">ถึง</span>
+                  <input
+                    type="date"
+                    value={logTo}
+                    min={logFrom || undefined}
+                    onChange={(e) => setLogTo(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs"
+                  />
+                  {[
+                    ["วันนี้", 0],
+                    ["7 วัน", 6],
+                    ["30 วัน", 29],
+                  ].map(([label, back]) => (
+                    <button
+                      key={String(label)}
+                      type="button"
+                      onClick={() => {
+                        const today = bkkDay(new Date().toISOString());
+                        const start = new Date(`${today}T00:00:00Z`);
+                        start.setUTCDate(start.getUTCDate() - Number(back));
+                        setLogFrom(start.toISOString().slice(0, 10));
+                        setLogTo(today);
+                      }}
+                      className="px-2 py-1.5 rounded-lg border border-[var(--border)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--subtle)]"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  {(logFrom || logTo) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogFrom("");
+                        setLogTo("");
+                      }}
+                      className="px-2 py-1.5 rounded-lg text-[11px] text-rose-600 cursor-pointer"
+                    >
+                      ล้าง
+                    </button>
+                  )}
+                </div>
                 {logKind === "customer" ? (
                   <select
                     value={custRoleFilter}
@@ -1197,6 +1266,7 @@ export default function DeveloperConsolePage() {
                   {(() => {
                     const q = logSearch.trim().toLowerCase();
                     const rows = custLogs.filter((l) => {
+                      if (!inDateRange(l.created_at, logFrom, logTo)) return false;
                       if (custRoleFilter !== "all" && l.user_role !== custRoleFilter) return false;
                       if (!q) return true;
                       return [l.user_name, l.user_id, l.user_role_title, l.branch_name, l.db, l.description, l.entity_id, JSON.stringify(l.changes || "")]
@@ -1268,7 +1338,7 @@ export default function DeveloperConsolePage() {
                                           onClick={() => setOpenChanges(openChanges === key ? null : key)}
                                           className="mt-1 text-[11px] text-emerald-600 hover:underline cursor-pointer"
                                         >
-                                          {openChanges === key ? "ซ่อน" : `ดูค่าที่เปลี่ยน (${l.changes!.length})`}
+                                          {openChanges === key ? "ซ่อน" : `ดูค่าที่เปลี่ยน (${l.changes!.flatMap(expandChange).length})`}
                                         </button>
                                         {openChanges === key && (
                                           <table className="mt-2 w-full text-[11px] border border-[var(--border)] rounded-lg overflow-hidden">
@@ -1280,11 +1350,11 @@ export default function DeveloperConsolePage() {
                                               </tr>
                                             </thead>
                                             <tbody className="divide-y divide-[var(--border)]">
-                                              {l.changes!.map((c, i) => (
+                                              {l.changes!.flatMap(expandChange).map((c, i) => (
                                                 <tr key={i}>
-                                                  <td className="px-2 py-1.5 font-semibold whitespace-nowrap">{c.field}</td>
-                                                  <td className="px-2 py-1.5 text-rose-600 break-all">{String(c.from ?? "") || "(ว่าง)"}</td>
-                                                  <td className="px-2 py-1.5 text-emerald-600 break-all">{String(c.to ?? "") || "(ว่าง)"}</td>
+                                                  <td className="px-2 py-1.5 font-semibold ">{c.field}</td>
+                                                  <td className="px-2 py-1.5 text-rose-600 break-all">{showChangeValue(c.from)}</td>
+                                                  <td className="px-2 py-1.5 text-emerald-600 break-all">{showChangeValue(c.to)}</td>
                                                 </tr>
                                               ))}
                                             </tbody>
@@ -1315,6 +1385,7 @@ export default function DeveloperConsolePage() {
                 (() => {
                   const q = logSearch.trim().toLowerCase();
                   const rows = logs.filter((l) => {
+                    if (!inDateRange(l.created_at, logFrom, logTo)) return false;
                     if (logDevFilter === "__unknown" ? l.dev_name : logDevFilter !== "all" && l.dev_name !== logDevFilter) return false;
                     if (!q) return true;
                     return [l.dev_name, ACTION_LABELS[l.action] || l.action, l.target, describeLogDetail(l), l.error, l.ip]

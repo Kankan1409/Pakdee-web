@@ -89,14 +89,16 @@ export async function writeDevLog(entry: DevLogEntry): Promise<void> {
 }
 
 /** อ่าน log ล่าสุด — ตารางยังไม่มี = needsSql */
-export async function readDevLogs(limit = 500): Promise<{ logs: any[]; needsSql: boolean; error?: string }> {
+export async function readDevLogs(
+  limit = 500,
+  range: { from?: string; to?: string } = {}
+): Promise<{ logs: any[]; needsSql: boolean; error?: string }> {
   const db = mainClient();
   if (!db) return { logs: [], needsSql: false, error: "ไม่มี service key ของฐานหลัก" };
-  const { data, error } = await db
-    .from("dev_audit_logs")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(Math.min(Math.max(limit, 1), 2000));
+  let q = db.from("dev_audit_logs").select("*");
+  if (range.from) q = q.gte("created_at", range.from);
+  if (range.to) q = q.lte("created_at", range.to);
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(Math.min(Math.max(limit, 1), 2000));
   if (error) {
     const needsSql = /dev_audit_logs/.test(error.message);
     return { logs: [], needsSql, error: needsSql ? undefined : error.message };

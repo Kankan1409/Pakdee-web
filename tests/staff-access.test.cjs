@@ -1,0 +1,55 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+function load(file) {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports });
+  return exports;
+}
+const own = load('src/lib/branch-ownership.ts');
+const staff = load('src/lib/staff.ts');
+
+const P1 = { id: 'P0001', ownerId: 'U0001' };
+const P2 = { id: 'P0002', ownerId: 'U0001' };
+const OTHER = { id: 'P0009', ownerId: 'U0002' };
+const owner = { id: 'U0001', role: 'owner' };
+const staffAll = { id: 'U0005', role: 'manager', ownerId: 'U0001', assignedBranches: ['all'] };
+const staffP1 = { id: 'U0006', role: 'manager', ownerId: 'U0001', assignedBranches: ['P0001'] };
+
+test('owner sees own branches only', () => {
+  assert.equal(own.userOwnsBranch(P1, owner), true);
+  assert.equal(own.userOwnsBranch(OTHER, owner), false);
+});
+
+test('staff with "all" sees every branch of their owner, never another owner', () => {
+  assert.equal(own.userOwnsBranch(P1, staffAll), true);
+  assert.equal(own.userOwnsBranch(P2, staffAll), true);
+  assert.equal(own.userOwnsBranch(OTHER, staffAll), false);
+});
+
+test('staff with a branch list sees only those branches', () => {
+  assert.equal(own.userOwnsBranch(P1, staffP1), true);
+  assert.equal(own.userOwnsBranch(P2, staffP1), false);
+});
+
+test('staff never gets unclaimed legacy branches in the prune scope', () => {
+  const ids = own.accountBranchIds([P1, P2, { id: 'P0003' }], staffP1);
+  assert.deepEqual([...ids], ['P0001']);
+});
+
+test('new branch created by staff belongs to the owner', () => {
+  assert.equal(own.effectiveOwner(staffAll).id, 'U0001');
+  assert.equal(own.effectiveOwner(owner).id, 'U0001');
+});
+
+test('staff tags round-trip and keep the password', () => {
+  const tags = staff.buildStaffTags({ ownerId: 'U0001', password: 'secret1', branches: ['P0001', 'P0001', 'P0002'] });
+  const back = staff.parseStaffTags(tags);
+  assert.equal(back.password, 'secret1');
+  assert.equal(back.ownerId, 'U0001');
+  assert.deepEqual([...back.branches], ['P0001', 'P0002']);
+  assert.deepEqual([...staff.parseStaffTags(staff.buildStaffTags({ ownerId: 'U1', password: 'x', branches: ['all', 'P0001'] })).branches], ['all']);
+});

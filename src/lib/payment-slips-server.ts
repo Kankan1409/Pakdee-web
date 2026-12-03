@@ -3,6 +3,7 @@ import { timingSafeEqual, createHash } from "node:crypto";
 import { toUuid } from "@/lib/supabase-relational";
 import { validateImageSignature } from "@/lib/slip-verification";
 import { isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
+import { parseStaffTags } from "@/lib/staff";
 import { MAIN_DB_KEY, currentDbKey, getDbConfig, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
 
 export class SlipError extends Error {
@@ -65,8 +66,18 @@ export async function authorizeSlipRequest(request: Request, propertyId: string)
     : null;
   const owned = Boolean(property) && user.role === "owner" &&
     (userOwnsBranch(branchOwner, { id: String(user.id), phone: user.phone }) || isUnclaimedBranch(branchOwner));
-  const assigned = property && user.role === "manager" &&
-    (tags.includes(propertyId) || tags.includes(toUuid(propertyId)));
+  // ลูกน้อง (src/lib/staff.ts): สาขาต้องเป็นของเจ้าของที่สร้างบัญชีลูกน้อง + อยู่ในรายการที่ดูแล ("all" = ทุกสาขา)
+  let assigned = false;
+  if (property && user.role === "manager") {
+    const staff = parseStaffTags(tags);
+    const { data: owner } = staff.ownerId
+      ? await accountsDatabase().from("user_profiles").select("id, phone, is_active").eq("id", staff.ownerId).maybeSingle()
+      : { data: null as any };
+    assigned =
+      Boolean(owner?.is_active) &&
+      userOwnsBranch(branchOwner, { id: String(owner.id), phone: owner.phone }) &&
+      (staff.branches.includes("all") || staff.branches.includes(propertyId) || staff.branches.includes(toUuid(propertyId)));
+  }
   if (!owned && !assigned) throw new SlipError("ไม่มีสิทธิ์เข้าถึงสลิปของสาขานี้", 403);
   return { db, propertyUuid: toUuid(propertyId) };
 }

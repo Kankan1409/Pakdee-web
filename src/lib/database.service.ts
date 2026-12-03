@@ -41,7 +41,8 @@ import {
   isColumnMissing,
   getRemoteShortIds,
 } from "@/lib/supabase-relational";
-import { branchOwnerKey, getSessionUser, isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
+import { branchOwnerKey, effectiveOwner, getSessionUser, isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
+import { addBranchToStaffSession } from "@/lib/staff-client";
 
 /**
  * PAKDEE LOCAL-FIRST DATABASE ENGINE
@@ -704,6 +705,12 @@ export const DatabaseService = {
   },
 
   async updateProperty(propertyId: string, updates: Partial<Property>): Promise<boolean> {
+    // ลูกน้องแก้พร้อมเพย์ไม่ได้ (src/lib/staff.ts)
+    if (getCurrentSessionUser()?.role === "manager") {
+      updates = { ...updates };
+      delete (updates as any).promptpayNumber;
+      delete (updates as any).promptpayName;
+    }
     const rawProps = getLocal<BranchItem[]>(KEYS.PROPERTIES, []);
     let matched = false;
     const updated = rawProps.map((p) => {
@@ -768,6 +775,8 @@ export const DatabaseService = {
     } catch {}
     const newId = nextShortId("P", [...rawProps.map((p) => p.id), ...remoteIds]);
     const sessionUser = getCurrentSessionUser();
+    // ลูกน้องสร้างสาขา = สาขาของเจ้าของ (src/lib/staff.ts)
+    const branchOwner = effectiveOwner(sessionUser);
     const newBranch: BranchItem & { ownerId?: string; ownerPhone?: string } = {
       id: newId,
       name: branchData.name,
@@ -782,8 +791,8 @@ export const DatabaseService = {
       totalRooms: 0,
       buildingName: "อาคาร 1",
       imageUrl: branchData.imageUrl || undefined,
-      ownerId: sessionUser?.id || undefined,
-      ownerPhone: sessionUser?.phone,
+      ownerId: branchOwner?.id || undefined,
+      ownerPhone: branchOwner?.phone,
     };
 
     const updatedProps = [...rawProps, newBranch];
@@ -813,6 +822,11 @@ export const DatabaseService = {
       [KEYS.ROOMS]: existingRooms,
     });
 
+    // ลูกน้องที่ดูแลเฉพาะบางสาขา: เพิ่มสาขาที่เพิ่งสร้างเข้ารายการของตัวเอง (บันทึกที่เซิร์ฟเวอร์ด้วย)
+    if (sessionUser?.role === "manager" && !(sessionUser.assignedBranches || []).includes("all")) {
+      await addBranchToStaffSession(newId);
+    }
+
     await this.logActivity(
       "CREATE",
       "SETTINGS",
@@ -831,7 +845,7 @@ export const DatabaseService = {
   /** ผูกสาขาที่ยังไม่มีเจ้าของเข้ากับบัญชีที่ล็อกอินอยู่ (บันทึก owner_id + owner_phone ลง Supabase) */
   async claimBranch(propertyId: string): Promise<{ ok: boolean; ownerColumnMissing?: boolean }> {
     const sessionUser = getCurrentSessionUser();
-    if (!sessionUser?.id) return { ok: false };
+    if (!sessionUser?.id || sessionUser.role === "manager") return { ok: false };
     const rawProps = getLocal<BranchItem[]>(KEYS.PROPERTIES, []);
     const target = rawProps.find((p) => p.id === propertyId);
     if (!target || !isUnclaimedBranch(target)) return { ok: false }; // มีเจ้าของแล้ว ห้ามแย่ง
@@ -2769,6 +2783,13 @@ export const DatabaseService = {
     const propId = propertyId || this.getActivePropertyId();
     const branchSettingsKey = this.getBranchSettingsKey(propId);
     const current = await this.getOwnBranchSettings(null, propId);
+    // ลูกน้องแก้บัญชีธนาคาร/พร้อมเพย์ไม่ได้ (src/lib/staff.ts) — ใช้ค่าเดิมเสมอ
+    if (getCurrentSessionUser()?.role === "manager") {
+      updates = { ...updates };
+      for (const k of ["bankName", "bankAccountNumber", "bankAccountName", "promptpayNumber", "promptpayName"] as const) {
+        delete (updates as any)[k];
+      }
+    }
     const updated = { ...current, ...updates };
     setLocal(branchSettingsKey, updated);
 

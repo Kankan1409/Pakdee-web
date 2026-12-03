@@ -8,6 +8,8 @@ import { isValidPromptPayTarget } from "@/lib/promptpay";
 import { isValidHttpsUrl, isValidBankAccount } from "@/lib/validators";
 import { globalPopup } from "@/lib/popup-context";
 import { SignaturePadModal } from "@/components/settings/signature-pad-modal";
+import { StaffManager } from "@/components/settings/staff-manager";
+import { useAuth } from "@/lib/auth-context";
 import {
   Settings,
   Building,
@@ -72,6 +74,10 @@ export function BranchSettingsView({
   propertyId,
 }: BranchSettingsViewProps) {
   const [activeTab, setActiveTab] = useState<string>("building");
+  // ลูกน้อง (src/lib/staff.ts): แก้บัญชีธนาคาร/พร้อมเพย์ไม่ได้ · จัดการลูกน้องไม่ได้
+  const { currentUser } = useAuth();
+  const isOwner = (currentUser?.role || "owner") === "owner";
+  const canEditBank = currentUser?.permissions?.canEditBankSettings ?? isOwner;
   const [formData, setFormData] = useState<BranchSettingsDetail>(settings);
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const prevBranchIdRef = useRef<string>(settings?.id || "");
@@ -115,7 +121,7 @@ export function BranchSettingsView({
     { id: "contract", label: "สัญญาเช่า & ข้อตกลง", icon: FileText },
     { id: "signature", label: "ลายเซ็น & ตราประทับ", icon: FileSignature },
     { id: "notifications", label: "ระบบแจ้งเตือน", icon: Bell },
-    { id: "permissions", label: "สิทธิ์การใช้งาน", icon: ShieldCheck },
+    { id: "permissions", label: "ลูกน้อง & สิทธิ์", icon: ShieldCheck },
   ];
 
   const signatureInputRef = useRef<HTMLInputElement>(null);
@@ -771,10 +777,15 @@ export function BranchSettingsView({
 
         {/* Tab 4: Banking & QR */}
         {activeTab === "banking" && (
-          <div className="space-y-4 max-w-2xl">
+          <fieldset disabled={!canEditBank} className="space-y-4 max-w-2xl disabled:opacity-70">
             <h3 className="text-sm font-bold text-[var(--foreground)] border-b border-[var(--border)] pb-2">
               บัญชีธนาคารรับเงิน & PromptPay QR
             </h3>
+            {!canEditBank && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-400">
+                🔒 บัญชีธนาคาร / พร้อมเพย์ แก้ได้เฉพาะเจ้าของหอ — ดูได้อย่างเดียว
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-[var(--muted)] mb-1">ธนาคาร *</label>
@@ -844,7 +855,7 @@ export function BranchSettingsView({
                 />
               </div>
             </div>
-          </div>
+          </fieldset>
         )}
 
         {/* Tab 5: LINE OA */}
@@ -1220,29 +1231,7 @@ export function BranchSettingsView({
         )}
 
         {/* Tab 9: Permissions */}
-        {activeTab === "permissions" && (
-          <div className="space-y-3 max-w-2xl">
-            <h3 className="text-sm font-bold text-[var(--foreground)] border-b border-[var(--border)] pb-2">
-              สิทธิ์การเข้าถึงของผู้ดูแลระบบ (Roles & Permissions)
-            </h3>
-            <div className="space-y-2 text-xs">
-              <div className="p-3 rounded-xl bg-[var(--subtle)] border border-[var(--border)] flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-[var(--foreground)]">เจ้าของหอพัก (Owner)</div>
-                  <div className="text-[11px] text-[var(--muted)]">สิทธิ์สูงสุด จัดการการเงิน ดูสรุปบัญชี แก้ไขผังห้อง</div>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 font-bold text-[10px]">Active</span>
-              </div>
-              <div className="p-3 rounded-xl bg-[var(--subtle)] border border-[var(--border)] flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-[var(--foreground)]">ผู้จัดการ / แอดมิน (Manager)</div>
-                  <div className="text-[11px] text-[var(--muted)]">จดมิเตอร์ ออกบิล รับสลิป ตรวจพัสดุ แจ้งซ่อม</div>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 font-bold text-[10px]">Active</span>
-              </div>
-            </div>
-          </div>
-        )}
+        {activeTab === "permissions" && <StaffManager isOwner={isOwner} />}
 
 
         <div className="mt-8 border-t border-[var(--border)] pt-5 flex justify-end">

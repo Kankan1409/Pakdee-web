@@ -1071,6 +1071,10 @@ export default function HomePage() {
 
   // Handler: Clear all data (Reset completely for fresh testing)
   const handleClearAllData = async () => {
+    if (currentUser?.permissions?.canResetSystem === false) {
+      showToast("รีเซ็ตระบบได้เฉพาะเจ้าของหอ", "warning");
+      return;
+    }
     setConfirmDialog({
       isOpen: true,
       title: "ยืนยันการรีเซ็ตระบบ (Clean Slate)",
@@ -3315,7 +3319,8 @@ export default function HomePage() {
             handleTabChange("tenant-new");
           }}
           onOpenAddRoom={() => setIsAddRoomOpen(true)}
-          onClearAllData={handleClearAllData}
+          // ลูกน้องกดรีเซ็ตระบบไม่ได้ (src/lib/staff.ts)
+          onClearAllData={currentUser?.permissions?.canResetSystem === false ? undefined : handleClearAllData}
           activeViewTitle={getActiveViewTitle()}
           totalRooms={rooms.length}
           propertyPlan={property.plan}

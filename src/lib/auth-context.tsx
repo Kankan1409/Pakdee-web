@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, Rea
 // บัญชีผู้ใช้ทุกคนอยู่ในฐานหลักเสมอ (ข้อมูลหอของแต่ละบัญชีอาจอยู่คนละฐาน — ดู user_profiles.data_db)
 import { supabaseMain as supabase } from "@/lib/supabase";
 import { isReleasedDb, listDatabases, MAIN_DB_KEY } from "@/lib/db-registry";
+import { parseStaffTags, STAFF_ROLE_TITLE } from "@/lib/staff";
 import { toUuid } from "@/lib/supabase-relational";
 
 export type UserRole = "owner" | "manager";
@@ -16,7 +17,11 @@ export interface AuthUser {
   roleTitle: string;
   avatarText: string;
   phone?: string;
-  assignedBranches?: string[]; // สาขาที่ได้รับอนุญาตให้ดูแล
+  assignedBranches?: string[]; // สาขาที่ได้รับอนุญาตให้ดูแล (ลูกน้อง: ["all"] หรือ ["P0001", ...])
+  /** ลูกน้อง: เจ้าของที่สร้างบัญชีนี้ (สาขาเป็นของเจ้าของ) */
+  ownerId?: string;
+  ownerPhone?: string;
+  ownerName?: string;
   /** ฐานข้อมูลหอของบัญชีนี้ (user_profiles.data_db) — ว่าง = ฐานหลัก */
   dataDb?: string;
   permissions?: {
@@ -220,22 +225,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             };
           }
           const isOwner = (matchedSb.role || "owner") === "owner";
+          // ลูกน้อง (src/lib/staff.ts): ใช้สาขา/ฐานข้อมูลของเจ้าของ · เจ้าของถูกปิดบัญชี = ลูกน้องเข้าไม่ได้ด้วย
+          const staff = parseStaffTags(matchedSb.assigned_branch_ids);
+          const owner = isOwner ? null : sbUsers.find((u: any) => String(u.id) === staff.ownerId);
+          if (!isOwner) {
+            if (!owner) {
+              return { success: false, error: "ไม่พบบัญชีเจ้าของหอของบัญชีนี้ กรุณาติดต่อเจ้าของหอ" };
+            }
+            if (owner.is_active !== true || isReleasedDb(owner.data_db)) {
+              return { success: false, error: "บัญชีเจ้าของหอถูกปิดใช้งาน ลูกน้องจึงเข้าใช้งานไม่ได้ กรุณาติดต่อเจ้าของหอ" };
+            }
+          }
+          const dataDb = isOwner ? matchedSb.data_db : owner?.data_db;
           const sbAuthUser: AuthUser = {
             id: matchedSb.id,
             name: matchedSb.full_name,
             email: matchedSb.email || `${cleanPhone}@pakdee.com`,
             phone: matchedSb.phone,
             role: isOwner ? "owner" : "manager",
-            roleTitle: isOwner
-              ? "เจ้าของหอพัก (Owner / Super Admin)"
-              : "ผู้จัดการหอพัก (Manager / Branch Admin)",
+            roleTitle: isOwner ? "เจ้าของหอพัก (Owner / Super Admin)" : STAFF_ROLE_TITLE,
             avatarText: getAvatarInitials(matchedSb.full_name || "พด"),
-            assignedBranches: isOwner ? ["all"] : ["branch-1"],
-            dataDb: matchedSb.data_db ? String(matchedSb.data_db) : undefined,
+            assignedBranches: isOwner ? ["all"] : staff.branches,
+            ownerId: isOwner ? undefined : String(owner.id),
+            ownerPhone: isOwner ? undefined : String(owner.phone || ""),
+            ownerName: isOwner ? undefined : String(owner.full_name || ""),
+            dataDb: dataDb ? String(dataDb) : undefined,
+            // สิทธิ์ลูกน้อง (เจ้าของเลือก 2026-12-02): ห้ามรีเซ็ตระบบ + ห้ามแก้บัญชีธนาคาร/พร้อมเพย์ + ห้ามจัดการลูกน้อง
             permissions: {
-              canDeleteBranch: isOwner,
+              canDeleteBranch: true,
               canEditBankSettings: isOwner,
-              canViewExecutivePL: isOwner,
+              canViewExecutivePL: true,
               canResetSystem: isOwner,
               canManageManagers: isOwner,
             },

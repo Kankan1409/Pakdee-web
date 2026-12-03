@@ -389,9 +389,9 @@ async function resetDatabase(body: any) {
   if (!mainDb || !db) return NextResponse.json({ ok: false, error: "ไม่มี service key ของฐาน" }, { status: 500, headers: noStore });
 
   // บัญชีที่ใช้ฐานนี้ต้องถูกปิดทั้งหมด
-  const { data: owners, error: ownErr } = await mainDb.from("user_profiles").select("id, full_name, is_active, data_db").eq("data_db", dbKey);
+  const { data: owners, error: ownErr } = await mainDb.from("user_profiles").select("id, full_name, is_active, data_db, role").eq("data_db", dbKey);
   if (ownErr) return NextResponse.json({ ok: false, error: ownErr.message }, { status: 500, headers: noStore });
-  const stillActive = (owners || []).filter((a: any) => a.is_active === true);
+  const stillActive = (owners || []).filter((a: any) => a.is_active === true && a.role !== "manager");
   if (stillActive.length) {
     return NextResponse.json(
       { ok: false, error: `ต้องปิดบัญชีก่อน: ${stillActive.map((a: any) => `${a.full_name} (${a.id})`).join(", ")}` },
@@ -658,18 +658,26 @@ export async function POST(req: NextRequest) {
 }
 
 /** log ฝั่งลูกค้า (audit_logs) ของทุกฐาน รวมกัน ล่าสุดก่อน — ฐานที่ยังไม่ได้รัน SQL บอกใน missingDbs */
-async function customerLogs(limitPerDb: number) {
+/** ช่วงวันที่ (yyyy-mm-dd เวลาไทย) → เวลาเริ่ม/จบสำหรับกรอง created_at */
+function dateRange(body: any): { from?: string; to?: string } {
+  const ok = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+  return {
+    from: ok(body.from) ? `${body.from}T00:00:00+07:00` : undefined,
+    to: ok(body.to) ? `${body.to}T23:59:59.999+07:00` : undefined,
+  };
+}
+
+async function customerLogs(limitPerDb: number, range: { from?: string; to?: string } = {}) {
   const logs: any[] = [];
   const missingDbs: string[] = [];
   const errors: string[] = [];
   for (const cfg of listDatabases()) {
     const db = serviceClient(cfg.key);
     if (!db) continue;
-    const { data, error } = await db
-      .from("audit_logs")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(Math.min(Math.max(limitPerDb, 1), 1000));
+    let q = db.from("audit_logs").select("*");
+    if (range.from) q = q.gte("created_at", range.from);
+    if (range.to) q = q.lte("created_at", range.to);
+    const { data, error } = await q.order("created_at", { ascending: false }).limit(Math.min(Math.max(limitPerDb, 1), 1000));
     if (error) {
       if (/audit_logs/.test(error.message)) missingDbs.push(cfg.key);
       else errors.push(`${cfg.key}: ${error.message}`);
@@ -687,10 +695,10 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
   try {
     if (body.action === "whoami") return NextResponse.json({ ok: true, dev: body.__dev }, { headers: noStore });
     if (body.action === "logs") {
-      const r = await readDevLogs(Number(body.limit) || 500);
+      const r = await readDevLogs(Number(body.limit) || 500, dateRange(body));
       return NextResponse.json({ ok: true, ...r, devs: devUsers().map((u) => u.name) }, { headers: noStore });
     }
-    if (body.action === "customerLogs") return await customerLogs(Number(body.limit) || 300);
+    if (body.action === "customerLogs") return await customerLogs(Number(body.limit) || 500, dateRange(body));
     if (body.action === "list") return await listAll(req);
     if (body.action === "save") return await saveBranch(body);
     if (body.action === "setPassword") return await setPassword(body);

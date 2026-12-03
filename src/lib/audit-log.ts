@@ -67,12 +67,161 @@ export function diffFields(
     if (a === b) continue;
     if (secretFields.includes(key)) {
       out.push({ field: labels[key], from: a ? "(มีค่า)" : "(ว่าง)", to: b ? "(ตั้งค่าใหม่)" : "(ลบ)" });
-    } else {
-      const clip = (s: string) => (s.length > 300 ? `${s.slice(0, 300)}…` : s);
-      out.push({ field: labels[key], from: clip(a), to: clip(b) });
+      continue;
     }
+    // รายการ / ชุดค่า (ประเภทห้อง, ข้อสัญญา, ค่าใช้จ่ายเพิ่ม, ตั้งค่าแจ้งเตือน ...) → แยกเป็นทีละช่อง อ่านง่าย ไม่โชว์ JSON
+    const structured = describeStructuredChange(labels[key], before?.[key], after[key]);
+    if (structured) {
+      out.push(...structured);
+      continue;
+    }
+    out.push({ field: labels[key], from: clip(readableValue(before?.[key])), to: clip(readableValue(after[key])) });
   }
   return out;
+}
+
+const clip = (s: string) => (s.length > 300 ? `${s.slice(0, 300)}…` : s);
+
+/** ชื่อช่องย่อยในรายการ (ประเภทห้อง, ข้อสัญญา, ค่าใช้จ่ายเพิ่ม, ตั้งค่าแจ้งเตือน) */
+const SUB_LABELS: Record<string, string> = {
+  name: "ชื่อ",
+  monthlyRate: "ค่าเช่า/เดือน",
+  dailyRate: "ค่าเช่า/วัน",
+  description: "รายละเอียด",
+  isDefault: "เป็นค่าเริ่มต้น",
+  amount: "จำนวนเงิน",
+  isEnabled: "เปิดใช้",
+  title: "หัวข้อ",
+  content: "เนื้อหา",
+  sendNewBill: "ส่งบิลเข้า LINE ทันที",
+  remindBeforeEnabled: "เตือนก่อนครบกำหนด",
+  remindBeforeDays: "เตือนก่อนกี่วัน",
+  remindOverdueEnabled: "เตือนหลังเลยกำหนด",
+  remindOverdueEveryDays: "เตือนซ้ำทุกกี่วัน",
+  remindOverdueMaxTimes: "เตือนสูงสุดกี่ครั้ง",
+  sendTime: "เวลาส่ง",
+  notifyRepairUpdates: "แจ้งความคืบหน้างานซ่อม",
+};
+
+/** ค่าที่คนอ่านเข้าใจ: ใช่/ไม่ใช่, ตัวเลขมีคอมมา, รายการคั่นด้วยจุลภาค (ไม่โชว์ JSON) */
+export function readableValue(v: any): string {
+  if (v === undefined || v === null || v === "") return "";
+  if (typeof v === "boolean") return v ? "ใช่" : "ไม่ใช่";
+  if (typeof v === "number") return v.toLocaleString("th-TH");
+  if (Array.isArray(v)) {
+    if (v.every((x) => x === null || typeof x !== "object")) return v.map(readableValue).join(", ");
+    return v.map((x) => itemName(x)).join(", ");
+  }
+  if (typeof v === "object") {
+    return Object.entries(v)
+      .map(([k, x]) => `${SUB_LABELS[k] || k}: ${readableValue(x)}`)
+      .join(" · ");
+  }
+  return String(v);
+}
+
+const itemName = (x: any) => String(x?.name || x?.title || x?.label || x?.id || readableValue(x));
+const itemKey = (x: any, i: number) => String(x?.id ?? x?.name ?? x?.title ?? i);
+
+function describeStructuredChange(label: string, before: any, after: any): AuditChange[] | null {
+  const isObjArray = (v: any) => Array.isArray(v) && v.some((x) => x && typeof x === "object");
+  // รายการของออบเจกต์ เช่น ประเภทห้อง: เพิ่ม / ลบ / แก้ทีละช่องของแต่ละรายการ
+  if (isObjArray(before) || isObjArray(after)) {
+    const a: any[] = Array.isArray(before) ? before : [];
+    const b: any[] = Array.isArray(after) ? after : [];
+    const out: AuditChange[] = [];
+    const aMap = new Map(a.map((x, i) => [itemKey(x, i), x]));
+    const bMap = new Map(b.map((x, i) => [itemKey(x, i), x]));
+    for (const [k, x] of bMap) {
+      const old = aMap.get(k);
+      if (!old) {
+        out.push({ field: `${label} · เพิ่ม "${itemName(x)}"`, from: "", to: summarizeItem(x) });
+        continue;
+      }
+      for (const sub of Array.from(new Set([...Object.keys(old), ...Object.keys(x)]))) {
+        if (sub === "id") continue;
+        if (JSON.stringify(old[sub] ?? null) === JSON.stringify(x[sub] ?? null)) continue;
+        out.push({
+          field: `${label} · ${itemName(old)} · ${SUB_LABELS[sub] || sub}`,
+          from: clip(readableValue(old[sub])),
+          to: clip(readableValue(x[sub])),
+        });
+      }
+    }
+    for (const [k, x] of aMap) {
+      if (!bMap.has(k)) out.push({ field: `${label} · ลบ "${itemName(x)}"`, from: summarizeItem(x), to: "" });
+    }
+    return out;
+  }
+  // ชุดค่า เช่น ตั้งค่าแจ้งเตือน: บอกเฉพาะช่องย่อยที่เปลี่ยน
+  const isObj = (v: any) => v && typeof v === "object" && !Array.isArray(v);
+  if (isObj(before) || isObj(after)) {
+    const a = isObj(before) ? before : {};
+    const b = isObj(after) ? after : {};
+    const out: AuditChange[] = [];
+    for (const sub of Array.from(new Set([...Object.keys(a), ...Object.keys(b)]))) {
+      if (JSON.stringify(a[sub] ?? null) === JSON.stringify(b[sub] ?? null)) continue;
+      out.push({ field: `${label} · ${SUB_LABELS[sub] || sub}`, from: clip(readableValue(a[sub])), to: clip(readableValue(b[sub])) });
+    }
+    return out;
+  }
+  // รายการข้อความ เช่น กฎเพิ่มเติม: บอกว่าเพิ่ม/ลบข้อไหน
+  if (Array.isArray(before) || Array.isArray(after)) {
+    const a = (Array.isArray(before) ? before : []).map(String);
+    const b = (Array.isArray(after) ? after : []).map(String);
+    const out: AuditChange[] = [];
+    for (const x of b) if (!a.includes(x)) out.push({ field: `${label} · เพิ่ม`, from: "", to: clip(x) });
+    for (const x of a) if (!b.includes(x)) out.push({ field: `${label} · ลบ`, from: clip(x), to: "" });
+    return out;
+  }
+  return null;
+}
+
+/** log เก่าที่เก็บค่าเป็น JSON → แตกเป็นช่องที่อ่านง่ายตอนแสดง (log ใหม่แตกไว้แล้วตั้งแต่ตอนบันทึก) */
+export function expandChange(c: AuditChange): AuditChange[] {
+  let truncated = false;
+  const parse = (v: unknown) => {
+    const s = typeof v === "string" ? v.trim() : "";
+    if (!s || !/^[[{]/.test(s)) return undefined;
+    try {
+      return JSON.parse(s);
+    } catch {
+      // log เก่าถูกตัดท้ายที่ 300 ตัว → ดึงเฉพาะรายการ {...} ที่ยังครบ
+      if (!s.startsWith("[")) return undefined;
+      truncated = true;
+      const items: any[] = [];
+      for (const m of s.match(/\{[^{}]*\}/g) || []) {
+        try {
+          items.push(JSON.parse(m));
+        } catch {}
+      }
+      return items.length ? items : undefined;
+    }
+  };
+  const a = parse(c.from);
+  const b = parse(c.to);
+  if (a === undefined && b === undefined) return [c];
+  if (truncated && Array.isArray(a) && Array.isArray(b)) {
+    // ข้อมูลไม่ครบ: เทียบเฉพาะรายการที่มีทั้งก่อน/หลัง (ไม่สรุปว่าเพิ่ม/ลบ เพราะส่วนที่ถูกตัดไม่รู้)
+    const keys = new Set(b.map((x, i) => itemKey(x, i)));
+    const both = a.filter((x, i) => keys.has(itemKey(x, i)));
+    const bothKeys = new Set(both.map((x, i) => itemKey(x, i)));
+    const changes = describeStructuredChange(
+      c.field,
+      both,
+      b.filter((x, i) => bothKeys.has(itemKey(x, i)))
+    );
+    return changes && changes.length ? changes : [c];
+  }
+  return describeStructuredChange(c.field, a, b) || [c];
+}
+
+function summarizeItem(x: any): string {
+  if (!x || typeof x !== "object") return readableValue(x);
+  return Object.entries(x)
+    .filter(([k, v]) => k !== "id" && k !== "name" && k !== "title" && v !== undefined && v !== null && v !== "")
+    .map(([k, v]) => `${SUB_LABELS[k] || k}: ${readableValue(v)}`)
+    .join(" · ");
 }
 
 /** ชื่อช่องในหน้าตั้งค่าหอพักสาขา (Branch Settings) */

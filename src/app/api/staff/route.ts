@@ -1,0 +1,182 @@
+import { NextRequest, NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import { getDbConfig, isReleasedDb, MAIN_DB_KEY, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
+import { ALL_BRANCHES, buildStaffTags, parseStaffTags, STAFF_ROLE } from "@/lib/staff";
+
+export const runtime = "nodejs";
+
+/**
+ * บัญชีลูกน้อง (src/lib/staff.ts) — เจ้าของหอสร้าง/แก้/ปิดบัญชีลูกน้องของตัวเอง
+ * ยืนยันตัวตนด้วย Basic <รหัสบัญชี>:<รหัสผ่าน> แบบเดียวกับ /api/payment-slips (ไม่เชื่อ role จากเบราว์เซอร์)
+ * - list / create / update : เจ้าของเท่านั้น
+ * - addMyBranch            : ลูกน้องเพิ่มสาขาที่ตัวเองเพิ่งสร้าง (ต้องเป็นสาขาของเจ้าของ)
+ * ไม่ส่งรหัสผ่านลูกน้องกลับไปที่เบราว์เซอร์เด็ดขาด
+ */
+
+const noStore = { "Cache-Control": "no-store" };
+const fail = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status, headers: noStore });
+
+function service(dbKey: string) {
+  const url = getDbConfig(dbKey).url;
+  const key = serviceKeyFor(dbKey);
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+const cleanPhone = (v: unknown) => String(v || "").replace(/[-\s]/g, "").trim();
+
+async function authenticate(req: NextRequest) {
+  const header = req.headers.get("authorization") || "";
+  if (!header.startsWith("Basic ")) return null;
+  const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
+  const split = decoded.indexOf(":");
+  if (split < 1) return null;
+  const userId = decoded.slice(0, split);
+  const password = decoded.slice(split + 1);
+  const main = service(MAIN_DB_KEY);
+  if (!main) return null;
+  const { data: user } = await main.from("user_profiles").select("*").eq("id", userId).maybeSingle();
+  if (!user || user.is_active !== true || isReleasedDb(user.data_db)) return null;
+  const expected = parseStaffTags(user.assigned_branch_ids).password;
+  const a = Buffer.from(password);
+  const b = Buffer.from(expected || "");
+  if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  return { user, main };
+}
+
+/** สาขาของเจ้าของในฐานข้อมูลของเจ้าของ */
+async function ownerBranches(owner: any): Promise<{ id: string; name: string }[]> {
+  const db = service(normalizeDbKey(owner.data_db));
+  if (!db) return [];
+  const { data } = await db.from("properties").select("id, name, owner_id").eq("owner_id", owner.id);
+  return (data || []).map((p: any) => ({ id: String(p.id), name: String(p.name || "") }));
+}
+
+function publicStaff(row: any) {
+  const t = parseStaffTags(row.assigned_branch_ids);
+  return {
+    id: row.id,
+    name: row.full_name,
+    phone: row.phone || "",
+    active: row.is_active === true,
+    branches: t.branches,
+    createdAt: row.created_at || "",
+  };
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await authenticate(req);
+  if (!auth) {
+    await new Promise((r) => setTimeout(r, 500));
+    return fail("กรุณาเข้าสู่ระบบใหม่", 401);
+  }
+  const { user, main } = auth;
+  const body = await req.json().catch(() => ({}));
+  const action = String(body.action || "");
+
+  try {
+    // ---------- ลูกน้อง: เพิ่มสาขาที่เพิ่งสร้างเข้ารายการของตัวเอง ----------
+    if (action === "addMyBranch") {
+      if (user.role !== STAFF_ROLE) return fail("ใช้ได้เฉพาะบัญชีลูกน้อง", 403);
+      const tags = parseStaffTags(user.assigned_branch_ids);
+      const { data: owner } = await main.from("user_profiles").select("*").eq("id", tags.ownerId).maybeSingle();
+      if (!owner) return fail("ไม่พบบัญชีเจ้าของ", 404);
+      const propertyId = String(body.propertyId || "").trim();
+      const mine = await ownerBranches(owner);
+      if (!mine.some((b) => b.id === propertyId)) return fail("สาขานี้ไม่ใช่ของเจ้าของบัญชีนี้", 403);
+      if (tags.branches.includes(ALL_BRANCHES) || tags.branches.includes(propertyId)) {
+        return NextResponse.json({ ok: true, branches: tags.branches }, { headers: noStore });
+      }
+      const next = { ...tags, branches: [...tags.branches, propertyId] };
+      const { error } = await main
+        .from("user_profiles")
+        .update({ assigned_branch_ids: buildStaffTags(next), updated_at: new Date().toISOString() })
+        .eq("id", user.id);
+      if (error) return fail(error.message, 500);
+      return NextResponse.json({ ok: true, branches: next.branches }, { headers: noStore });
+    }
+
+    // ---------- ด้านล่าง: เจ้าของเท่านั้น ----------
+    if ((user.role || "owner") !== "owner") return fail("จัดการบัญชีลูกน้องได้เฉพาะเจ้าของหอ", 403);
+    const branches = await ownerBranches(user);
+
+    const { data: rows } = await main.from("user_profiles").select("*").eq("role", STAFF_ROLE);
+    const myStaff = (rows || []).filter((r: any) => parseStaffTags(r.assigned_branch_ids).ownerId === user.id);
+
+    if (action === "list") {
+      return NextResponse.json({ ok: true, staff: myStaff.map(publicStaff), branches }, { headers: noStore });
+    }
+
+    const pickBranches = (v: unknown): string[] | string => {
+      const list = Array.isArray(v) ? v.map((x) => String(x)) : [];
+      if (list.includes(ALL_BRANCHES)) return [ALL_BRANCHES];
+      if (list.length === 0) return "เลือกสาขาที่ให้ลูกน้องดูแลอย่างน้อย 1 สาขา";
+      const bad = list.filter((id) => !branches.some((b) => b.id === id));
+      if (bad.length) return `สาขาไม่ถูกต้อง: ${bad.join(", ")}`;
+      return list;
+    };
+
+    if (action === "create") {
+      const name = String(body.name || "").trim();
+      const phone = cleanPhone(body.phone);
+      const password = String(body.password || "");
+      if (!name) return fail("กรุณากรอกชื่อลูกน้อง");
+      if (!/^0\d{8,9}$/.test(phone)) return fail("เบอร์โทรต้องเป็นตัวเลข 9–10 หลัก ขึ้นต้นด้วย 0");
+      if (password.length < 6) return fail("รหัสผ่านต้องยาวอย่างน้อย 6 ตัว");
+      const picked = pickBranches(body.branches);
+      if (typeof picked === "string") return fail(picked);
+
+      const { data: all } = await main.from("user_profiles").select("id, phone, email");
+      const email = `${phone}@pakdee.com`;
+      if ((all || []).some((u: any) => cleanPhone(u.phone) === phone || String(u.email || "").toLowerCase() === email)) {
+        return fail("เบอร์นี้มีบัญชีในระบบแล้ว ใช้เบอร์อื่น");
+      }
+      const nums = (all || []).map((u: any) => parseInt(String(u.id || "").match(/^U(\d+)$/i)?.[1] || "0", 10));
+      const id = `U${String(Math.max(0, ...nums) + 1).padStart(4, "0")}`;
+      const { error } = await main.from("user_profiles").insert({
+        id,
+        full_name: name,
+        phone,
+        email,
+        role: STAFF_ROLE,
+        is_active: true,
+        assigned_branch_ids: buildStaffTags({ ownerId: user.id, password, branches: picked }),
+        // ลูกน้องใช้ฐานข้อมูลเดียวกับเจ้าของ
+        data_db: user.data_db || null,
+      });
+      if (error) return fail(error.message, 500);
+      return NextResponse.json({ ok: true, id }, { headers: noStore });
+    }
+
+    if (action === "update") {
+      const target = myStaff.find((r: any) => String(r.id) === String(body.staffId));
+      if (!target) return fail("ไม่พบบัญชีลูกน้องนี้", 404);
+      const tags = parseStaffTags(target.assigned_branch_ids);
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (body.name !== undefined) {
+        const name = String(body.name || "").trim();
+        if (!name) return fail("กรุณากรอกชื่อลูกน้อง");
+        patch.full_name = name;
+      }
+      if (body.branches !== undefined) {
+        const picked = pickBranches(body.branches);
+        if (typeof picked === "string") return fail(picked);
+        tags.branches = picked;
+      }
+      if (body.password !== undefined && String(body.password) !== "") {
+        if (String(body.password).length < 6) return fail("รหัสผ่านต้องยาวอย่างน้อย 6 ตัว");
+        tags.password = String(body.password);
+      }
+      patch.assigned_branch_ids = buildStaffTags(tags);
+      if (body.active !== undefined) patch.is_active = Boolean(body.active);
+      const { error } = await main.from("user_profiles").update(patch).eq("id", target.id);
+      if (error) return fail(error.message, 500);
+      return NextResponse.json({ ok: true }, { headers: noStore });
+    }
+
+    return fail("action ไม่ถูกต้อง");
+  } catch (e: any) {
+    return fail(e?.message || "เกิดข้อผิดพลาด", 500);
+  }
+}

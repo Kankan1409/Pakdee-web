@@ -11,6 +11,22 @@ export interface SessionUserLike {
   name?: string;
   phone?: string;
   email?: string;
+  /** "owner" = เจ้าของ · "manager" = ลูกน้อง (src/lib/staff.ts) */
+  role?: string;
+  /** ลูกน้อง: รหัส/เบอร์ของเจ้าของ (สาขาเป็นของเจ้าของ ไม่ใช่ของลูกน้อง) */
+  ownerId?: string;
+  ownerPhone?: string;
+  /** ลูกน้อง: สาขาที่ดูแล ["all"] หรือ ["P0001", ...] */
+  assignedBranches?: string[];
+}
+
+const isStaff = (user: SessionUserLike | null | undefined) => user?.role === "manager" && Boolean(user?.ownerId);
+
+/** บัญชีที่เป็นเจ้าของสาขาจริง: เจ้าของ = ตัวเอง · ลูกน้อง = เจ้าของที่สร้างบัญชีลูกน้องนี้ */
+export function effectiveOwner(user: SessionUserLike | null): { id: string; phone?: string } | null {
+  if (!user?.id) return null;
+  if (isStaff(user)) return { id: String(user.ownerId), phone: user.ownerPhone };
+  return { id: user.id, phone: user.phone };
 }
 
 /** รหัสบัญชีตัวอย่างเดิม (ลบไปแล้ว) — สาขาที่ผูกกับรหัสเหล่านี้ถือว่า "ยังไม่มีเจ้าของ" */
@@ -42,6 +58,12 @@ function realOwnerIdOf(p: { ownerId?: string } | null | undefined): string {
  */
 export function userOwnsBranch(p: any, user: SessionUserLike | null): boolean {
   if (!user?.id) return false;
+  // ลูกน้อง: สาขาต้องเป็นของเจ้าของ + อยู่ในรายการสาขาที่ดูแล
+  if (isStaff(user)) {
+    const list = user.assignedBranches || [];
+    if (!list.includes("all") && !list.includes(String(p?.id))) return false;
+    return userOwnsBranch(p, { id: String(user.ownerId), phone: user.ownerPhone });
+  }
   const ownerId = realOwnerIdOf(p);
   if (ownerId) return ownerId === user.id;
   const userPhone = digitsOf(user.phone);
@@ -68,7 +90,8 @@ export function isUnclaimedBranch(p: any): boolean {
 export function accountBranchIds(properties: any[], user: SessionUserLike | null): Set<string> {
   const ids = new Set<string>();
   for (const p of properties || []) {
-    if (p?.id && (userOwnsBranch(p, user) || isUnclaimedBranch(p))) ids.add(String(p.id));
+    // ลูกน้องไม่ได้สาขาเก่าที่ยังไม่มีเจ้าของ (กดรับเป็นของตัวเองได้เฉพาะเจ้าของ)
+    if (p?.id && (userOwnsBranch(p, user) || (!isStaff(user) && isUnclaimedBranch(p)))) ids.add(String(p.id));
   }
   return ids;
 }
