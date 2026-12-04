@@ -54,15 +54,26 @@ export function CheckoutManagementView({
   const [damageFee, setDamageFee] = useState<number | "">(0);
   const [depositAmount, setDepositAmount] = useState<number | "">(0);
 
-  // Sync external selectedRoomId prop if changed
+  // ดึงเลขมิเตอร์ล่าสุด + เงินประกันของห้องที่ถูกเลือกมาจากหน้าอื่น (กด "แจ้งย้ายออก" ในหน้าต่างห้อง)
+  // เดิมดึงเฉพาะตอน "เปลี่ยนห้อง" → เปิดหน้ามาพร้อมห้องที่เลือกไว้แล้ว ค่าค้างเป็น 0 (ผู้ใช้แจ้ง 2026-12-03)
+  // + รอข้อมูลห้อง/สัญญาโหลดเสร็จก่อน แล้วดึงครั้งเดียวต่อห้อง (ไม่ทับเลขที่ผู้ใช้พิมพ์ไปแล้ว)
+  const prefilledFor = React.useRef<string>("");
   useEffect(() => {
-    if (selectedRoomId !== roomId) {
-      handleSelectRoom(selectedRoomId);
+    if (!selectedRoomId) {
+      if (roomId) handleSelectRoom("");
+      prefilledFor.current = "";
+      return;
     }
-  }, [selectedRoomId]);
+    if (prefilledFor.current === selectedRoomId) return;
+    if (!rooms.some((rm) => rm.id === selectedRoomId)) return; // ข้อมูลห้องยังไม่มา
+    prefilledFor.current = selectedRoomId;
+    handleSelectRoom(selectedRoomId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRoomId, rooms, contracts]);
 
   const handleSelectRoom = (selId: string) => {
     setRoomId(selId);
+    prefilledFor.current = selId;
     if (onSelectRoomId) {
       onSelectRoomId(selId);
     }

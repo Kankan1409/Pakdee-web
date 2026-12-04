@@ -100,15 +100,18 @@ export function InvoicesBillingView({
       });
   }, [invoices, monthFilter, searchQuery, statusFilter]);
 
-  const invBilled = displayedInvoices.reduce((acc, i) => acc + i.totalAmount, 0);
-  const invPaid = displayedInvoices
+  // บิลที่ "ยกไปบิลใหม่" แล้ว ยอดของมันอยู่ในบิลใหม่ (รายการ "ยอดค้างชำระเดือนที่แล้ว") — ถ้านับด้วยจะซ้ำ
+  // บิลที่ยกเลิกก็ไม่นับ · ใช้ countable สำหรับยอดเรียกเก็บรวม / ค้างชำระ / % จัดเก็บ (ผู้ใช้แจ้ง 2026-12-03)
+  const countable = displayedInvoices.filter((i) => i.status !== "carried_forward" && i.status !== "cancelled");
+  const invBilled = countable.reduce((acc, i) => acc + i.totalAmount, 0);
+  const invPaid = countable
     .filter((i) => i.status === "paid")
     .reduce((acc, i) => acc + i.totalAmount, 0);
-  const invOverdue = displayedInvoices
-    .filter((i) => i.status !== "paid" && i.status !== "carried_forward")
+  const invOverdue = countable
+    .filter((i) => i.status !== "paid")
     .reduce((acc, i) => acc + i.totalAmount, 0);
-  const invPaidCount = displayedInvoices.filter((i) => i.status === "paid").length;
-  const invOverdueCount = displayedInvoices.filter((i) => i.status !== "paid" && i.status !== "carried_forward").length;
+  const invPaidCount = countable.filter((i) => i.status === "paid").length;
+  const invOverdueCount = countable.filter((i) => i.status !== "paid").length;
   const invCollectionRate = invBilled > 0 ? Math.round((invPaid / invBilled) * 100) : 0;
 
   return (
@@ -161,7 +164,7 @@ export function InvoicesBillingView({
               <span>ยอดเรียกเก็บรวมรอบบิล (Billed)</span>
             </span>
             <span className="text-[10px] font-bold bg-indigo-500/15 text-indigo-600 px-2 py-0.5 rounded-full">
-              {displayedInvoices.length} บิล
+              {countable.length} บิล
             </span>
           </div>
           <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-2">

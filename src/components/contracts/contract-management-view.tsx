@@ -156,6 +156,24 @@ export function ContractManagementView({
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [previewContract, setPreviewContract] = useState<ContractItem | null>(null);
 
+  // หน้าต่างสัญญาที่เปิดค้างไว้: ผู้เช่าเซ็นผ่าน LINE แล้ว → อัปเดตทันที (ลายเซ็นผู้เช่าขึ้น + ปิดปุ่ม/ข้อความ "ส่งลิงก์เซ็น")
+  // เดิม previewContract เป็นข้อมูลชุดตอนเปิด จึงยังขึ้น "ส่งลิงก์เซ็นอีกครั้ง" ทั้งที่เซ็นแล้ว (ผู้ใช้แจ้ง 2026-12-03)
+  useEffect(() => {
+    if (!previewContract) return;
+    const latest = contracts.find((c) => c.id === previewContract.id);
+    const r = signRequests.get(previewContract.contractNumber);
+    const signedUrl = latest?.signatureUrl || (r?.status === "signed" ? r.tenant_signature_url : "") || "";
+    if (signedUrl && previewContract.signatureUrl !== signedUrl) {
+      setPreviewContract({
+        ...previewContract,
+        ...(latest || {}),
+        signatureUrl: signedUrl,
+        landlordSignatureUrl: latest?.landlordSignatureUrl || previewContract.landlordSignatureUrl || r?.landlord_signature_url || undefined,
+        status: latest?.status && latest.status !== "pending_signature" ? latest.status : "active",
+      });
+    }
+  }, [contracts, signRequests, previewContract]);
+
   // เปิดสัญญาที่ถูกขอจากหน้าอื่น (รายละเอียดผู้เช่า → ดูสัญญา)
   useEffect(() => {
     if (!openContractId) return;
@@ -1318,6 +1336,14 @@ export function ContractManagementView({
                   )}
                   {!previewContract.signatureUrl && propertyId && !(previewContract.landlordSignatureUrl || landlordSignatureUrl) && (
                     <span className="text-[11px] text-rose-600">ผู้ให้เช่าต้องเซ็นก่อน (กด &quot;คลิกเพื่อเซ็น&quot; ในช่องผู้ให้เช่า)</span>
+                  )}
+                  {previewContract.signatureUrl && previewContract.status !== "superseded" && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 text-[11px] font-semibold">
+                      ✓ ผู้เช่าเซ็นสัญญาแล้ว
+                      {signRequests.get(previewContract.contractNumber)?.signed_at
+                        ? ` (${new Date(signRequests.get(previewContract.contractNumber)!.signed_at!).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })} น.)`
+                        : ""}
+                    </span>
                   )}
                   {!previewContract.signatureUrl && signRequests.get(previewContract.contractNumber)?.status === "pending" && (
                     <span className="text-[11px] text-amber-600">

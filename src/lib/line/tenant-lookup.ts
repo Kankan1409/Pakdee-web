@@ -45,3 +45,33 @@ export async function findLinkedTenantsByLineId(lineUserId?: string): Promise<Li
     return [];
   }
 }
+
+/**
+ * LINE ของผู้เช่าห้องนี้ "จากฐานข้อมูลโดยตรง" — ใช้ตอนส่งบิล/สัญญาเข้า LINE
+ * (เดิมหาจากข้อมูลในหน่วยความจำเซิร์ฟเวอร์ด้วยเลขห้องอย่างเดียว ซึ่งบางครั้งยังไม่อัปเดต
+ *  → ขึ้น "ผู้เช่ายังไม่ได้ผูก LINE" ทั้งที่ผูกแล้ว — ผู้ใช้แจ้ง 2026-12-03)
+ * ลำดับ: ผู้เช่าของบิล (tenantId) → ผู้เช่าปัจจุบันของห้อง (rooms.current_tenant_id)
+ */
+export async function findRoomTenantLineId(propertyId: string, roomNumber: string, tenantId?: string): Promise<string> {
+  try {
+    const db = slipDatabase();
+    const ids: string[] = [];
+    if (tenantId) ids.push(String(tenantId));
+    const { data: rooms } = await db
+      .from("rooms")
+      .select("current_tenant_id, property_id, room_number")
+      .eq("room_number", roomNumber)
+      .eq("property_id", propertyId); // รหัสสาขาในฐาน = รหัสสั้น (P0001) อยู่แล้ว
+    for (const r of rooms || []) if (r.current_tenant_id) ids.push(String(r.current_tenant_id));
+    if (!ids.length) return "";
+    const { data: tenants } = await db.from("tenants").select("id, line_id").in("id", Array.from(new Set(ids)));
+    for (const id of ids) {
+      const line = String((tenants || []).find((t: any) => String(t.id) === id)?.line_id || "");
+      if (line.startsWith("U")) return line;
+    }
+    return "";
+  } catch (err: any) {
+    console.warn("[LINE] direct room tenant lookup failed:", err?.message);
+    return "";
+  }
+}

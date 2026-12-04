@@ -14,7 +14,16 @@ const sameBranch = (a?: string, b?: string) => !a || !b || a === b;
 export function roomOfTenant(tenant: Tenant, rooms: Room[]): Room | undefined {
   return (
     rooms.find((r) => r.currentTenant?.id === tenant.id) ||
-    rooms.find((r) => tenant.roomId && r.id === tenant.roomId && r.currentTenant && norm(r.currentTenant.fullName) === norm(tenant.fullName))
+    // สำรองสำหรับข้อมูลเก่าที่ไม่มีรหัส — ข้ามแถวที่ย้ายออกแล้ว (คนชื่อเดิมย้ายห้อง: แถวห้องเก่าต้องไม่กลายเป็นห้องใหม่)
+    rooms.find(
+      (r) =>
+        !tenant.moveOutDate &&
+        tenant.roomId &&
+        r.id === tenant.roomId &&
+        r.currentTenant &&
+        !r.currentTenant.id &&
+        norm(r.currentTenant.fullName) === norm(tenant.fullName)
+    )
   );
 }
 

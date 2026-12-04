@@ -45,6 +45,7 @@ import {
 } from "@/lib/validators";
 import { globalPopup } from "@/lib/popup-context";
 import { numberToThaiBahtText } from "@/components/contracts/contract-print-view";
+import { DatabaseService } from "@/lib/database.service";
 
 // Standard 14 Legal Clauses (ข้อสัญญามาตรฐาน 14 ข้อ)
 const DEFAULT_CONTRACT_CLAUSES: ContractClause[] = [
@@ -1750,7 +1751,7 @@ export function TenantRegistrationView({
                 onClick={() => {
                   try {
                     const draft = {
-                      contractNumber: `CT-${new Date().getFullYear()}-${selectedRoom?.roomNumber || "103"}-01`,
+                      contractNumber: DatabaseService.nextContractNumber(selectedRoom?.roomNumber || "103"),
                       contractDate: new Date().toISOString().split("T")[0],
                       roomNumber: selectedRoom?.roomNumber || "103",
                       floor: selectedRoom?.floor || 1,

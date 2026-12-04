@@ -101,9 +101,12 @@ export function ExecutiveDashboard({
 
   // Real database values calculated directly from filtered invoices
   const currentOcc = occupancyRate;
-  const currentBilled = filteredInvoices.reduce((acc, i) => acc + i.totalAmount, 0);
+  // ไม่นับบิลที่ยกไปบิลใหม่แล้ว (ยอดอยู่ในบิลใหม่ — นับซ้ำ) และบิลที่ยกเลิก
+  const currentBilled = filteredInvoices
+    .filter((i) => i.status !== "carried_forward" && i.status !== "cancelled")
+    .reduce((acc, i) => acc + i.totalAmount, 0);
   const currentPaid = filteredInvoices.filter((i) => i.status === "paid").reduce((acc, i) => acc + i.totalAmount, 0);
-  const currentOverdue = filteredInvoices.filter((i) => i.status !== "paid" && i.status !== "carried_forward").reduce((acc, i) => acc + i.totalAmount, 0);
+  const currentOverdue = filteredInvoices.filter((i) => i.status !== "paid" && i.status !== "carried_forward" && i.status !== "cancelled").reduce((acc, i) => acc + i.totalAmount, 0);
   const collectionRate = currentBilled > 0 ? Math.round((currentPaid / currentBilled) * 100) : 0;
 
   // Previous Month for MoM Comparison
@@ -124,7 +127,9 @@ export function ExecutiveDashboard({
   const prevMonthPaid = prevMonthInvoices
     .filter((i) => i.status === "paid")
     .reduce((acc, i) => acc + i.totalAmount, 0);
-  const prevMonthBilled = prevMonthInvoices.reduce((acc, i) => acc + i.totalAmount, 0);
+  const prevMonthBilled = prevMonthInvoices
+    .filter((i) => i.status !== "carried_forward" && i.status !== "cancelled")
+    .reduce((acc, i) => acc + i.totalAmount, 0);
 
   const paidGrowthMoM =
     prevMonthPaid > 0

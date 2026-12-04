@@ -45,6 +45,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
 import { BillingView } from "@/components/billing/billing-view";
+import { isInvoiceSeries } from "@/lib/invoice-number";
 import { LoginView } from "@/components/auth/login-view";
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import {
@@ -820,12 +821,13 @@ export default function HomePage() {
         isOpen: true,
         title: "ครบขีดจำกัด 30 ห้องของแพ็กเกจ Starter",
         description: `แพ็กเกจ Starter ออกแบบมาสำหรับหอพักขนาดเริ่มต้นสูงสุด 30 ห้อง (ปัจจุบันมี ${rooms.length} ห้องแล้ว) หากต้องการเพิ่มห้องพักไม่จำกัด พร้อมฟีเจอร์ส่งบิลทาง LINE อัตโนมัติ กรุณาอัปเกรดเป็นแพ็กเกจ Pro`,
-        confirmText: "อัปเกรดเป็น Pro",
+        confirmText: "ไปหน้าอัปเกรดแพ็กเกจ",
         cancelText: "เข้าใจแล้ว",
         variant: "warning",
         iconType: "question",
         onConfirm: () => {
-          handleChangePlan("pro");
+          // ไปหน้าซื้อแพ็กเกจ (เดิมอัปเกรดเป็น Pro ให้ฟรี — แพ็กเกจเสียเงินแล้ว 2026-12-03)
+          handleTabChange("billing");
         },
       });
       return;
@@ -889,12 +891,13 @@ export default function HomePage() {
         isOpen: true,
         title: "ครบขีดจำกัด 30 ห้องของแพ็กเกจ Starter",
         description: `แพ็กเกจ Starter รองรับสูงสุด 30 ห้อง (ปัจจุบันมี ${rooms.length} ห้อง และกำลังเพิ่มอีก ${roomsDataList.length} ห้อง รวมเป็น ${rooms.length + roomsDataList.length} ห้อง) หากต้องการเพิ่มห้องพักไม่จำกัด กรุณาอัปเกรดเป็นแพ็กเกจ Pro`,
-        confirmText: "อัปเกรดเป็น Pro",
+        confirmText: "ไปหน้าอัปเกรดแพ็กเกจ",
         cancelText: "เข้าใจแล้ว",
         variant: "warning",
         iconType: "question",
         onConfirm: () => {
-          handleChangePlan("pro");
+          // ไปหน้าซื้อแพ็กเกจ (เดิมอัปเกรดเป็น Pro ให้ฟรี — แพ็กเกจเสียเงินแล้ว 2026-12-03)
+          handleTabChange("billing");
         },
       });
       return;
@@ -1384,8 +1387,7 @@ export default function HomePage() {
       const roomBills = invList.filter(
         (inv) =>
           inv.status !== "cancelled" &&
-          (inv.invoiceNumber === `${prefix}${room.roomNumber}` ||
-            (inv.invoiceNumber || "").startsWith(`${prefix}${room.roomNumber}-`))
+          isInvoiceSeries(inv.invoiceNumber, `${prefix}${room.roomNumber}`)
       );
       const alreadyUsed = roomBills.some((inv) => {
         const elec = (inv.items || []).find((it) => it.name.startsWith("ค่าไฟ"));
@@ -1554,7 +1556,7 @@ export default function HomePage() {
       // ถ้าคำนวณบิลเดือนนี้ซ้ำ (บันทึกมิเตอร์ใหม่) ให้คงรายการยกยอดเดิมไว้ ไม่ให้หายตอนเขียนทับ
       const sameMonthBill = existingInvoices.find(
         (inv) =>
-          inv.invoiceNumber === `INV-${currentMonth.replace("-", "")}-${room.roomNumber}` &&
+          isInvoiceSeries(inv.invoiceNumber, `INV-${currentMonth.replace("-", "")}-${room.roomNumber}`) &&
           inv.tenantName === tenantNameForBill &&
           inv.status !== "paid" &&
           inv.status !== "partial" &&
@@ -1665,7 +1667,7 @@ export default function HomePage() {
             .filter(
               (inv) =>
                 inv.roomNumber === roomNo &&
-                (inv.invoiceNumber === `${monthPrefix}${roomNo}` || inv.invoiceNumber.startsWith(`${monthPrefix}${roomNo}-`)) &&
+                isInvoiceSeries(inv.invoiceNumber, `${monthPrefix}${roomNo}`) &&
                 inv.status === "unpaid"
             )
             .sort((a, b) => String(b.id).localeCompare(String(a.id), undefined, { numeric: true }))[0]
@@ -2642,7 +2644,8 @@ export default function HomePage() {
         id: `ct-${Date.now()}`,
         propertyId: property.id,
         tenantId: finalTenant.id,
-        contractNumber: `CT-2026-${targetRoom?.roomNumber || "00"}-${String(contracts.length + 1).padStart(2, "0")}`,
+        // เดิม: ปี 2026 ตายตัว + ลำดับจากจำนวนสัญญาทั้งหมด → ลำดับต่อห้องต่อปี (src/lib/contract-number.ts)
+        contractNumber: DatabaseService.nextContractNumber(targetRoom?.roomNumber || "00"),
         roomNumber: targetRoom?.roomNumber || "",
         tenantName: finalTenant.fullName,
         tenantPhone: finalTenant.phone,
@@ -2703,7 +2706,8 @@ export default function HomePage() {
         const moveInInvoice: Invoice = {
           id: `inv-movein-${Date.now()}-${targetRoom?.roomNumber || ""}`,
           propertyId: property.id,
-          invoiceNumber: `INV-M-${today.replace(/-/g, "")}-${targetRoom?.roomNumber || ""}`,
+          // บิลแรกเข้า: INV-M-<วันที่>-<ห้อง>-001 (ลำดับแบบเดียวกับบิลรายเดือน)
+          invoiceNumber: DatabaseService.nextInvoiceNumber(`INV-M-${today.replace(/-/g, "")}-${targetRoom?.roomNumber || ""}`, property.id),
           roomNumber: targetRoom?.roomNumber || "",
           tenantId: finalTenant.id,
           tenantName: finalTenant.fullName,
@@ -2833,7 +2837,8 @@ export default function HomePage() {
           const closingInvoice: Invoice = {
             id: `inv-checkout-${Date.now()}-${targetRoom.roomNumber}`,
             propertyId: targetRoom.propertyId || property.id,
-            invoiceNumber: `INV-OUT-${targetRoom.roomNumber}-${Date.now().toString().slice(-4)}`,
+            // บิลย้ายออก: INV-OUT-ห้อง / -2 / -3 … (เดิมเลขเวลา 4 หลัก)
+            invoiceNumber: DatabaseService.nextInvoiceNumber(`INV-OUT-${targetRoom.roomNumber}`, targetRoom.propertyId || property.id),
             roomNumber: targetRoom.roomNumber,
             tenantName: targetRoom.currentTenant?.fullName || "ผู้เช่าย้ายออก",
             tenantPhone: targetRoom.currentTenant?.phone || "-",
@@ -3154,35 +3159,8 @@ export default function HomePage() {
     initialRoomCount: number;
     imageUrl?: string;
   }) => {
-    // Enforce Starter limits: 1 branch max
-    if (property.plan === "starter" && branches.length >= 1) {
-      setConfirmDialog({
-        isOpen: true,
-        title: "แพ็กเกจ Starter รองรับ 1 สาขา",
-        description: "แพ็กเกจ Starter ออกแบบมาสำหรับการบริหารหอพัก 1 สาขา (ไม่เกิน 30 ห้อง) หากต้องการเปิดใช้งานหลายสาขาพร้อมกันและสลับจัดการได้อย่างราบรื่น ระบบจะอัปเกรดเป็นแพ็กเกจ Pro และสร้างสาขานี้ให้ทันที",
-        confirmText: "อัปเกรดเป็น Pro & สร้างสาขา",
-        cancelText: "ยกเลิก",
-        variant: "warning",
-        iconType: "question",
-        onConfirm: async () => {
-          await handleChangePlan("pro");
-          const created = await DatabaseService.createBranch(branchData);
-          if (created) {
-            // Save the new branch to Supabase, then reload fresh data (incl. other devices' changes)
-            await DatabaseService.refreshFromServer();
-            const allProps = await DatabaseService.getAllProperties();
-            setBranches(allProps);
-            const found = allProps.find((b) => b.id === created.id);
-            if (found) {
-              await handleSelectBranch(found);
-            }
-            showToast(`อัปเกรดเป็น Pro และสร้างสาขา "${branchData.name}" สำเร็จเรียบร้อยแล้ว ✓`, "success");
-          }
-        },
-      });
-      return false;
-    }
-
+    // (เอากล่อง "Starter 1 สาขา → อัปเกรดเป็น Pro ฟรีแล้วสร้างสาขา" ออก 2026-12-03 — แพ็กเกจเสียเงินต่อสาขาแล้ว
+    //  สาขาใหม่: บัญชีใหม่ได้ทดลองฟรี 30 วัน (สาขาแรก) / ที่เหลือซื้อแพ็กเกจที่หน้า "แพ็กเกจ & อัปเกรด" — src/lib/billing.ts)
     const created = await DatabaseService.createBranch(branchData);
     if (created) {
       // Save the new branch to Supabase, then reload fresh data (incl. other devices' changes)
@@ -3191,9 +3169,10 @@ export default function HomePage() {
       setBranches(allProps);
       const found = allProps.find((b) => b.id === created.id);
       if (found) {
-        await handleSelectBranch(found);
+        // สร้างเสร็จ → ไปหน้า "ตั้งค่าหอพักสาขานี้" ก่อน (ผู้ใช้ขอ 2026-12-03) ให้ตั้งข้อมูลหอ/ค่าน้ำไฟ/บัญชีรับเงินให้ครบ
+        await handleSelectBranch(found, "settings");
       }
-      showToast(`สร้างสาขาหอพัก "${branchData.name}" สำเร็จและเปิดใช้งานแล้ว`, "success");
+      showToast(`สร้างสาขาหอพัก "${branchData.name}" สำเร็จ — ตั้งค่าข้อมูลสาขาให้ครบก่อนเริ่มใช้งาน`, "success");
       return true;
     }
     showToast("เกิดข้อผิดพลาดในการสร้างสาขาหอพัก", "error");

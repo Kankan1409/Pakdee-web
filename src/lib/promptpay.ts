@@ -70,6 +70,8 @@ export function generatePromptPayPayload(target: string, amount?: number): strin
 
 export async function generatePromptPayQRCode(target: string, amount?: number): Promise<string> {
   const payload = generatePromptPayPayload(target, amount);
+  // ยังไม่ได้ตั้งพร้อมเพย์ของสาขา (เลขว่าง) = ไม่มี QR — เดิมส่งข้อความว่างให้ตัวสร้าง QR → error "No input text" เด้งขึ้นจอ
+  if (!payload) return "";
   try {
     return await QRCode.toDataURL(payload, {
       margin: 1,
@@ -80,7 +82,7 @@ export async function generatePromptPayQRCode(target: string, amount?: number): 
       },
     });
   } catch (err) {
-    console.error("Failed to generate QR code", err);
+    console.warn("Failed to generate QR code", err);
     return "";
   }
 }

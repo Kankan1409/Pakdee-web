@@ -6,8 +6,18 @@ import { pushLineMessage } from "@/lib/line/line-client";
 import { buildInvoiceMessages } from "@/lib/line/flex-templates";
 import { generatePromptPayQRCodeUrl } from "@/lib/promptpay";
 import { Invoice } from "@/types/dormitory";
+import { findRoomTenantLineId } from "@/lib/line/tenant-lookup";
 
 export const runtime = "nodejs";
+
+/** LINE ของผู้รับบิล — เดิมใช้แค่ข้อมูลในหน่วยความจำด้วยเลขห้อง → ขึ้น "ยังไม่ได้ผูก LINE" ทั้งที่ผูกแล้ว (ผู้ใช้แจ้ง 2026-12-03) */
+async function resolveRecipient(invoice: Invoice, tenants: any[], propertyId: string): Promise<string> {
+  const byId = invoice.tenantId ? tenants.find((t) => t.id === invoice.tenantId) : null;
+  const byRoom = tenants.find((t) => t.roomNumber === invoice.roomNumber && String(t.lineUserId || "").startsWith("U"));
+  const cached = String(byId?.lineUserId || byRoom?.lineUserId || "");
+  if (cached.startsWith("U")) return cached;
+  return findRoomTenantLineId(invoice.propertyId || propertyId, invoice.roomNumber, invoice.tenantId);
+}
 
 async function handlePOST(req: NextRequest) {
   try {
@@ -37,9 +47,8 @@ async function handlePOST(req: NextRequest) {
         return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
       }
 
-      // หาผู้เช่าของห้องนี้
-      const tenant = allTenants.find((t) => t.roomNumber === invoice.roomNumber);
-      const recipientUserId = tenant?.lineUserId;
+      // หา LINE ผู้เช่า: ผู้เช่าของบิล → ผู้เช่าของห้อง (ข้อมูลในหน่วยความจำ) → ถามฐานข้อมูลตรง (กันข้อมูลค้าง)
+      const recipientUserId = await resolveRecipient(invoice, allTenants, activePropId);
 
       // สร้าง Dynamic PromptPay QR Code (HTTPS URL ตามมาตรฐาน LINE Flex Message)
       let qrCodeUrl = "";
@@ -103,8 +112,7 @@ async function handlePOST(req: NextRequest) {
     const deliveredRooms: string[] = [];
 
     for (const inv of unpaidInvoices) {
-      const tenant = allTenants.find((t) => t.roomNumber === inv.roomNumber);
-      const recipientUserId = tenant?.lineUserId;
+      const recipientUserId = await resolveRecipient(inv, allTenants, activePropId);
 
       let qrCodeUrl = "";
       try {

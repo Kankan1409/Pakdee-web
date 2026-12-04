@@ -27,6 +27,8 @@ import {
 import { BranchItem } from "@/components/branch/branch-selector-view";
 import { supabase } from "@/lib/supabase";
 import { formatMeterTimestampThai } from "@/lib/utils";
+import { nextContractNumber } from "@/lib/contract-number";
+import { isInvoiceSeries, nextInvoiceNumber } from "@/lib/invoice-number";
 import { AuditChange, BRANCH_SECRET_FIELDS, BRANCH_SETTING_LABELS, CONTRACT_LABELS, diffFields, REPAIR_LABELS, writeAuditLog } from "@/lib/audit-log";
 import { currentDbKey } from "@/lib/db-registry";
 import {
@@ -1597,69 +1599,37 @@ export const DatabaseService = {
       return null; // ไม่มีห้องนี้ในระบบ
     }
 
-    // 2. หากห้องในหน้าแผนผังว่าง (vacant) หรือกำลังทำความสะอาด (cleaning) โดยไม่มีผู้เช่าลงทะเบียน
-    if ((roomMatch.status === "vacant" || roomMatch.status === "cleaning") && !roomMatch.currentTenant) {
-      // ปลดสิทธิ์ผู้เช่าคนเก่าทั้งหมดที่เคยผูกกับห้องนี้ เพื่อป้องกันไม่ให้ข้อมูลคนเก่ายังค้างในห้อง
-      const detached = allTenants.map((t) => {
-        if ((t.propertyId || "prop-1") === (roomMatch!.propertyId || "prop-1") && (t.roomNumber || "").trim() === cleanRoom) {
-          return { ...t, roomNumber: undefined, roomId: undefined, lineUserId: undefined };
-        }
-        return t;
-      });
-      setLocal(KEYS.TENANTS, detached);
+    // 2. ห้องไม่มีผู้เช่าปัจจุบัน → ผูกไม่ได้ (ไม่แตะแถวประวัติของผู้เช่าเก่า)
+    //    เดิม: ล้างเลขห้อง/LINE ของทุกคนที่เคยอยู่ห้องนี้ → ประวัติการเข้าพักหาย
+    if (!roomMatch.currentTenant) {
       return null;
     }
 
-    // 3. ยึดข้อมูลผู้เช่าจากหน้าแผนผัง (currentTenant) และทะเบียนผู้เช่าเดิมเป็นหลัก (อัปเดตตัวเดิม ไม่สร้างซ้ำ)
-    const activeName = roomMatch.currentTenant?.fullName || lineDisplayName || `ผู้เช่าห้อง ${cleanRoom}`;
+    // 3. ผูกกับ "ผู้เช่าปัจจุบันของห้องนี้" ด้วยรหัสเท่านั้น
+    //    เดิมจับคู่ด้วยชื่อ/เลขห้องด้วย → คนเดิมย้าย 203 → 102 แล้วผูก LINE ใหม่ ระบบไปหยิบแถวห้อง 203
+    //    มาเปลี่ยนเป็น 102 (ประวัติห้อง 203 หาย — ผู้ใช้แจ้ง 2026-12-03)
+    const current = roomMatch.currentTenant;
+    const activeName = current.fullName || lineDisplayName || `ผู้เช่าห้อง ${cleanRoom}`;
     const isPlaceholderLineName = (v?: string) => !v || /^ผู้เช่าห้อง\s/.test(v.trim());
-    const existingTenantRecord = allTenants.find(
-      (t) =>
-        (t.propertyId || "prop-1") === (roomMatch!.propertyId || "prop-1") &&
-        ((roomMatch!.currentTenant?.id && t.id === roomMatch!.currentTenant.id) ||
-          (t.roomNumber || "").trim() === cleanRoom ||
-          t.roomId === roomMatch!.id ||
-          t.fullName.trim() === activeName.trim())
-    );
-
+    const updatedTenants = [...allTenants];
+    let currentTenantIdx = current.id ? updatedTenants.findIndex((t) => t.id === current.id) : -1;
+    if (currentTenantIdx === -1) {
+      // ข้อมูลเก่าที่ห้องไม่มีรหัสผู้เช่า: ใช้แถวที่ผูกกับห้องนี้ (roomId) และยังไม่ย้ายออกเท่านั้น
+      currentTenantIdx = updatedTenants.findIndex(
+        (t) => (t.propertyId || "prop-1") === (roomMatch!.propertyId || "prop-1") && t.roomId === roomMatch!.id && !t.moveOutDate
+      );
+    }
+    const previousRecord = currentTenantIdx !== -1 ? updatedTenants[currentTenantIdx] : undefined;
+    const tenantId = previousRecord?.id || current.id || `t-${roomMatch.propertyId || "prop-1"}-${cleanRoom}`;
     const activePhone =
-      (existingTenantRecord?.phone && existingTenantRecord.phone !== "-" ? existingTenantRecord.phone : undefined) ||
-      (roomMatch.currentTenant?.phone && roomMatch.currentTenant.phone !== "-" ? roomMatch.currentTenant.phone : undefined) ||
+      (previousRecord?.phone && previousRecord.phone !== "-" ? previousRecord.phone : undefined) ||
+      (current.phone && current.phone !== "-" ? current.phone : undefined) ||
       "-";
     const activeIdCard =
-      (existingTenantRecord?.idCard && existingTenantRecord.idCard !== "-" ? existingTenantRecord.idCard : undefined) ||
-      (roomMatch.currentTenant?.idCard && roomMatch.currentTenant.idCard !== "-" ? roomMatch.currentTenant.idCard : undefined) ||
+      (previousRecord?.idCard && previousRecord.idCard !== "-" ? previousRecord.idCard : undefined) ||
+      (current.idCard && current.idCard !== "-" ? current.idCard : undefined) ||
       "-";
-    const tenantId =
-      existingTenantRecord?.id ||
-      roomMatch.currentTenant?.id ||
-      `t-${roomMatch.propertyId || "prop-1"}-${cleanRoom}`;
 
-    // 4. แทนสิทธิ์ (Replace Rights): ปลดสิทธิ์ผู้เช่าคนเดิมที่มีชื่อไม่ตรงกันออกจากห้องนี้
-    const updatedTenants = allTenants.map((t) => {
-      if (
-        (t.propertyId || "prop-1") === (roomMatch!.propertyId || "prop-1") &&
-        (t.roomNumber || "").trim() === cleanRoom &&
-        t.id !== tenantId &&
-        t.fullName.trim() !== activeName.trim()
-      ) {
-        // คนเก่าถูกปลดสิทธิ์ออกจากห้องนี้
-        return { ...t, roomNumber: undefined, roomId: undefined, lineUserId: undefined };
-      }
-      return t;
-    });
-
-    // 5. บันทึก / อัปเดตข้อมูลผู้เช่าคนปัจจุบันที่ผูกกับห้องนี้ (อัปเดตแถวเดิม ไม่สร้างแถวซ้ำ)
-    const currentTenantIdx = updatedTenants.findIndex(
-      (t) =>
-        (t.propertyId || "prop-1") === (roomMatch!.propertyId || "prop-1") &&
-        (t.id === tenantId ||
-          (t.roomNumber || "").trim() === cleanRoom ||
-          t.roomId === roomMatch!.id ||
-          t.fullName.trim() === activeName.trim())
-    );
-
-    const previousRecord = currentTenantIdx !== -1 ? updatedTenants[currentTenantIdx] : undefined;
     // Line_Acc = the tenant's LINE display name. If the LINE profile could not be fetched,
     // keep the previously stored real name instead of writing a placeholder.
     const previousLineName = [previousRecord?.Line_Acc, previousRecord?.lineDisplayName].find(
@@ -1668,12 +1638,12 @@ export const DatabaseService = {
     const lineAccName = (!isPlaceholderLineName(lineDisplayName) ? lineDisplayName : undefined) || previousLineName;
 
     const targetTenant: Tenant = {
-      ...(roomMatch.currentTenant || {}),
+      ...current,
       ...(previousRecord || {}),
       id: tenantId,
       propertyId: roomMatch.propertyId || propId,
       roomId: roomMatch.id,
-      roomNumber: cleanRoom,
+      roomNumber: roomMatch.roomNumber.trim() || cleanRoom,
       fullName: activeName,
       phone: activePhone,
       idCard: activeIdCard,
@@ -1690,19 +1660,8 @@ export const DatabaseService = {
     } else {
       updatedTenants.push(targetTenant);
     }
-
-    // ลบรายการซ้ำของคนเดียวกันในห้องเดียวกัน (ถ้าเคยเกิดซ้ำมาก่อน) ให้เหลือแถวเดียว
-    const dedupedTenants = updatedTenants.filter(
-      (t, idx) =>
-        idx === currentTenantIdx ||
-        t.id === tenantId ||
-        !(
-          (t.propertyId || "prop-1") === (roomMatch!.propertyId || "prop-1") &&
-          t.fullName.trim() === activeName.trim() &&
-          t.id !== tenantId
-        )
-    );
-    setLocal(KEYS.TENANTS, dedupedTenants);
+    // ไม่ลบ/ไม่ปลดแถวอื่น — แถวประวัติผู้เช่าเก่าห้ามเปลี่ยนหรือหาย
+    setLocal(KEYS.TENANTS, updatedTenants);
 
     // 6. อัปเดตสถานะห้องในหน้าแผนผัง (Room Matrix) ให้มี currentTenant ที่ผูก LINE สำเร็จ
     const updatedRooms = allRooms.map((r) => {
@@ -1730,21 +1689,30 @@ export const DatabaseService = {
     if (!lineUserId) return null;
     const propId = propertyId || this.getActivePropertyId() || "prop-1";
     const allTenants = getLocal<Tenant[]>(KEYS.TENANTS, []);
-    const directMatch = allTenants.find((t) => (t.propertyId || "prop-1") === propId && t.lineUserId === lineUserId);
-    if (directMatch) return directMatch;
-
+    // ห้องที่ยังพักอยู่ก่อน (คนเดียวกันอาจมีแถวประวัติห้องเก่าที่ผูก LINE เดียวกันไว้ — ห้ามหยิบแถวเก่า)
     const allRooms = this.getAllRawRooms();
     const roomMatch = allRooms.find(
-      (r) => (r.propertyId || "prop-1") === propId && r.currentTenant?.lineUserId === lineUserId
+      (r) =>
+        (r.propertyId || "prop-1") === propId &&
+        r.currentTenant &&
+        (r.currentTenant.lineUserId === lineUserId ||
+          allTenants.find((t) => t.id === r.currentTenant!.id)?.lineUserId === lineUserId)
     );
     if (roomMatch && roomMatch.currentTenant) {
+      const row = allTenants.find((t) => t.id === roomMatch.currentTenant!.id);
       return {
         ...roomMatch.currentTenant,
+        ...(row || {}),
         propertyId: propId,
+        roomId: roomMatch.id,
         roomNumber: roomMatch.roomNumber,
       };
     }
-    return null;
+    // ไม่มีห้องที่พักอยู่ → แถวที่ยังไม่ย้ายออก
+    const directMatch = allTenants.find(
+      (t) => (t.propertyId || "prop-1") === propId && t.lineUserId === lineUserId && !t.moveOutDate
+    );
+    return directMatch || null;
   },
 
   async updateInvoiceLineStatus(
@@ -1878,33 +1846,29 @@ export const DatabaseService = {
     }[];
   }): Promise<boolean> {
     const propId = invoiceData.propertyId || this.getActivePropertyId();
-    const invoiceNumber = `INV-${invoiceData.billingMonth.replace("-", "")}-${invoiceData.roomNumber}`;
+    // ชุดเลขบิลของห้องนี้เดือนนี้: INV-<ปีเดือน>-<ห้อง>-001, -002 … (src/lib/invoice-number.ts)
+    const seriesBase = `INV-${invoiceData.billingMonth.replace("-", "")}-${invoiceData.roomNumber}`;
     const allInvoices = this.getAllRawInvoices();
+    const branchInvoices = allInvoices.filter((i) => (i.propertyId || "prop-1") === propId);
 
-    const existingIdx = allInvoices.findIndex(
-      (i) => (i.propertyId || "prop-1") === propId && i.invoiceNumber === invoiceNumber
-    );
+    // บิลเดิมของชุดนี้ที่ "ทับได้" (คำนวณซ้ำหลังบันทึกมิเตอร์ใหม่) — ใบล่าสุดของผู้เช่าคนเดิมที่ยังไม่จ่าย
+    // กฎการเงิน: บิลที่ชำระแล้ว / จ่ายบางส่วน / ขอค้างชำระ / ยกยอดไปแล้ว / คนละผู้เช่า ห้ามทับเด็ดขาด → ออกใบใหม่ (ลำดับถัดไป)
+    const overwritable = allInvoices
+      .map((inv, idx) => ({ inv, idx }))
+      .filter(
+        ({ inv }) =>
+          (inv.propertyId || "prop-1") === propId &&
+          isInvoiceSeries(inv.invoiceNumber, seriesBase) &&
+          !["paid", "partial", "deferred", "carried_forward", "cancelled"].includes(inv.status) &&
+          inv.tenantName === invoiceData.tenantName
+      )
+      .sort((a, b) => String(b.inv.invoiceNumber).localeCompare(String(a.inv.invoiceNumber), undefined, { numeric: true }))[0];
 
-    let isOverwrite = false;
-    let finalInvoiceNumber = invoiceNumber;
-
-    if (existingIdx >= 0) {
-      const existing = allInvoices[existingIdx];
-      // กฎการเงิน: หากบิลเดิมชำระแล้ว หรือเป็นของผู้เช่าคนละคน ให้เก็บรักษาไว้ (LOG) ไม่ลบ/ไม่ทับเด็ดขาด
-      // บิลที่ขอค้างชำระ / ยกยอดไปแล้ว ก็ห้ามทับ เพราะต้องถูกยกเข้าบิลใหม่ (ทับแล้วยอดค้างจะหาย)
-      if (
-        existing.status === "paid" ||
-        existing.status === "partial" ||
-        existing.status === "deferred" ||
-        existing.status === "carried_forward" ||
-        existing.tenantName !== invoiceData.tenantName
-      ) {
-        finalInvoiceNumber = `INV-${invoiceData.billingMonth.replace("-", "")}-${invoiceData.roomNumber}-${Date.now().toString().slice(-4)}`;
-        isOverwrite = false;
-      } else {
-        isOverwrite = true;
-      }
-    }
+    const existingIdx = overwritable ? overwritable.idx : -1;
+    const isOverwrite = existingIdx >= 0;
+    const finalInvoiceNumber = isOverwrite
+      ? allInvoices[existingIdx].invoiceNumber
+      : nextInvoiceNumber(branchInvoices.map((i) => i.invoiceNumber), seriesBase);
 
     // Newly generated or recalculated bills MUST start as "unpaid" so tenants can pay!
     const targetStatus = invoiceData.status || "unpaid";
@@ -1937,7 +1901,7 @@ export const DatabaseService = {
     await this.logActivity(
       "CREATE",
       "INVOICE",
-      `ออกใบแจ้งหนี้ ${invoiceNumber} ห้อง ${invoiceData.roomNumber} (฿${invoiceData.totalAmount.toLocaleString()})`,
+      `ออกใบแจ้งหนี้ ${finalInvoiceNumber} ห้อง ${invoiceData.roomNumber} (฿${invoiceData.totalAmount.toLocaleString()})`,
       propId
     );
     return true;
@@ -2081,6 +2045,22 @@ export const DatabaseService = {
   // -------------------------------------------------------------
   // 6. CONTRACTS (BRANCH-ISOLATED)
   // -------------------------------------------------------------
+  /** เลขบิลถัดไปที่ไม่ซ้ำในสาขา (base-001 / base-002 …) */
+  nextInvoiceNumber(base: string, propertyId?: string): string {
+    const propId = propertyId || this.getActivePropertyId();
+    return nextInvoiceNumber(
+      this.getAllRawInvoices()
+        .filter((i) => (i.propertyId || "prop-1") === propId)
+        .map((i) => i.invoiceNumber),
+      base
+    );
+  },
+
+  /** เลขที่สัญญาถัดไปของห้อง (CT-ปี-ห้อง-ลำดับ) — ไม่ซ้ำกับสัญญาทุกสาขาที่โหลดอยู่ */
+  nextContractNumber(roomNumber: string): string {
+    return nextContractNumber(getLocal<ContractItem[]>(KEYS.CONTRACTS, []), roomNumber);
+  },
+
   async getContracts(propertyId?: string): Promise<ContractItem[]> {
     const targetPropId = propertyId || this.getActivePropertyId();
     const all = getLocal<ContractItem[]>(KEYS.CONTRACTS, []);
@@ -2113,7 +2093,8 @@ export const DatabaseService = {
       id: nextShortId("C", all.map((c) => c.id)),
       propertyId: propId,
       tenantId: contractTenantId,
-      contractNumber: `CT-${new Date().getFullYear()}-${item.roomNumber}-${Math.floor(100 + Math.random() * 900)}`,
+      // เดิมสุ่ม 3 หลัก (เช่น -295) → ลำดับต่อห้องต่อปี -01, -02 (src/lib/contract-number.ts)
+      contractNumber: this.nextContractNumber(item.roomNumber),
       createdAt: new Date().toISOString().slice(0, 10),
     };
     setLocal(KEYS.CONTRACTS, [newContract, ...all]);
