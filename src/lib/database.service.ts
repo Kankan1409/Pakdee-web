@@ -1687,6 +1687,43 @@ export const DatabaseService = {
     return targetTenant;
   },
 
+  /**
+   * ยกเลิกการผูก LINE ของผู้เช่า ("เตะ LINE ออก" — ผู้ใช้ขอ 2026-12-04)
+   * ล้าง LINE ที่แถวผู้เช่า + ผู้เช่าปัจจุบันของห้อง → ระบบไม่ส่งบิล/สัญญาเข้า LINE นั้นอีก บอทถือว่ายังไม่ผูก
+   * ผู้เช่าผูกใหม่ได้ (พิมพ์เลขห้องใน LINE OA) · แถวผู้เช่ายังอยู่ครบ เปลี่ยนแค่ช่อง LINE
+   */
+  async unbindTenantLine(tenantId: string): Promise<Tenant | null> {
+    const allTenants = getLocal<Tenant[]>(KEYS.TENANTS, []);
+    const target = allTenants.find((t) => t.id === tenantId);
+    if (!target) return null;
+    const clearLine = <T extends Partial<Tenant>>(t: T): T => ({
+      ...t,
+      lineId: "",
+      lineUserId: undefined,
+      lineDisplayName: undefined,
+      Line_Acc: "",
+      lineAcc: "",
+      lineLinkedAt: undefined,
+    });
+    const updated = clearLine(target) as Tenant;
+    setLocal(KEYS.TENANTS, allTenants.map((t) => (t.id === tenantId ? updated : t)));
+    const allRooms = this.getAllRawRooms();
+    setLocal(
+      KEYS.ROOMS,
+      allRooms.map((r) => (r.currentTenant?.id === tenantId ? { ...r, currentTenant: clearLine(r.currentTenant) } : r))
+    );
+    await flushPendingServerSync("tenants");
+    await flushPendingServerSync("rooms");
+    const lineName = target.Line_Acc || target.lineAcc || target.lineDisplayName || "";
+    await this.logActivity(
+      "UPDATE",
+      "TENANT",
+      `ยกเลิกการผูก LINE ผู้เช่า ${target.fullName}${target.roomNumber ? ` ห้อง ${target.roomNumber}` : ""}${lineName ? ` (LINE: ${lineName})` : ""}`,
+      target.propertyId
+    );
+    return updated;
+  },
+
   async getTenantByLineUser(lineUserId: string, propertyId?: string): Promise<Tenant | null> {
     if (!lineUserId) return null;
     const propId = propertyId || this.getActivePropertyId() || "prop-1";

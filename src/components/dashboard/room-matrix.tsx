@@ -174,16 +174,18 @@ export function RoomMatrix({
     { label: string; badgeBg: string; textClass: string; dotClass: string }
   > = {
     vacant: {
+      // ห้องว่าง = สีเทา (ผู้ใช้ขอ 2026-12-04 — เดิมสีเขียว)
       label: "ว่าง (พร้อมเข้าพัก)",
-      badgeBg: "border-emerald-500/30 hover:border-emerald-400",
-      textClass: "text-emerald-600 dark:text-emerald-400",
-      dotClass: "bg-emerald-500",
+      badgeBg: "border-slate-300 dark:border-slate-600 hover:border-slate-400",
+      textClass: "text-slate-500 dark:text-slate-400",
+      dotClass: "bg-slate-400",
     },
     occupied: {
       label: "มีผู้เช่า (รายเดือน)",
-      badgeBg: "border-indigo-500/30 hover:border-indigo-400",
-      textClass: "text-indigo-600 dark:text-indigo-400",
-      dotClass: "bg-indigo-500",
+      // มีผู้เช่ารายเดือน = สีเขียวเด่น (ผู้ใช้ขอ 2026-12-04 — เดิมสีม่วง)
+      badgeBg: "border-emerald-500/60 hover:border-emerald-500 bg-emerald-500/10",
+      textClass: "text-emerald-700 dark:text-emerald-400",
+      dotClass: "bg-emerald-500",
     },
     daily: {
       label: "รายวัน (จอง/เข้าพัก)",
@@ -534,7 +536,7 @@ export function RoomMatrix({
                               "text-xs font-semibold",
                               isOverdue
                                 ? "text-rose-600 dark:text-rose-400"
-                                : "text-emerald-600 dark:text-emerald-400"
+                                : "text-slate-500 dark:text-slate-400"
                             )}
                           >
                             {isOverdue ? "ห้องว่าง (มียอดค้างชำระ)" : "ห้องว่างพร้อมเช่า"}
@@ -699,7 +701,7 @@ export function RoomMatrix({
                           </span>
                         </div>
                       ) : room.status === "vacant" ? (
-                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                        <span className="text-slate-500 dark:text-slate-400 font-semibold">
                           + จอง
                         </span>
                       ) : room.status === "occupied" ? (

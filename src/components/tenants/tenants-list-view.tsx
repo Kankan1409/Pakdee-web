@@ -33,6 +33,8 @@ interface TenantsListViewProps {
   onOpenNewTenant: () => void;
   /** ปุ่ม "ดูสัญญา" ในรายละเอียดผู้เช่า: ไปหน้าสัญญาเช่าแล้วเปิดสัญญานี้ */
   onViewContract?: (contract: ContractItem) => void;
+  /** ยกเลิกการผูก LINE ของผู้เช่า → คืนแถวผู้เช่าที่อัปเดตแล้ว */
+  onUnlinkLine?: (tenant: Tenant) => Promise<Tenant | null>;
 }
 
 export function TenantsListView({
@@ -43,6 +45,7 @@ export function TenantsListView({
   dailyBookings,
   onOpenNewTenant,
   onViewContract,
+  onUnlinkLine,
 }: TenantsListViewProps) {
   const [filterTab, setFilterTab] = useState<"all" | "monthly" | "daily">("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -434,6 +437,14 @@ export function TenantsListView({
         rooms={rooms}
         contracts={contracts}
         legacyClaims={legacyClaimsForModal}
+        onUnlinkLine={
+          onUnlinkLine
+            ? async (t) => {
+                const updated = await onUnlinkLine(t);
+                if (updated) setDetailTarget((d) => (d ? { ...d, tenant: updated } : d));
+              }
+            : undefined
+        }
         onViewContract={
           onViewContract
             ? (c) => {

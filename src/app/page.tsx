@@ -3747,6 +3747,23 @@ export default function HomePage() {
                 setInitialAddTenantRoomId(undefined);
                 handleTabChange("tenant-new");
               }}
+              onUnlinkLine={async (t) => {
+                const updated = await DatabaseService.unbindTenantLine(t.id);
+                if (!updated) {
+                  showToast("ไม่พบข้อมูลผู้เช่า", "error");
+                  return null;
+                }
+                setTenants((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+                setRooms((prev) =>
+                  prev.map((r) =>
+                    r.currentTenant?.id === updated.id
+                      ? { ...r, currentTenant: { ...r.currentTenant, lineId: "", lineUserId: undefined, lineDisplayName: undefined, Line_Acc: "", lineAcc: "", lineLinkedAt: undefined } }
+                      : r
+                  )
+                );
+                showToast(`ยกเลิกการผูก LINE ของ ${updated.fullName} แล้ว — ผู้เช่าผูกใหม่ได้โดยพิมพ์เลขห้องใน LINE OA`, "success");
+                return updated;
+              }}
               onViewContract={(c) => {
                 setContractToOpen(c.id);
                 handleTabChange("leases");

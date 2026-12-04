@@ -4,7 +4,7 @@
  * รายละเอียดผู้เช่า / ผู้เข้าพัก (เปิดจากหน้าทะเบียนผู้เช่า)
  * แสดงข้อมูลทั้งหมดที่กรอกตอนลงทะเบียน + สัญญา/การจอง ในรูปแบบตารางทางการ
  */
-import React from "react";
+import React, { useState } from "react";
 import { ContractItem, DailyBooking, Room, Tenant } from "@/types/dormitory";
 import { formatCurrency, formatDateThai } from "@/lib/utils";
 import { contractsOfTenant, roomOfTenant } from "@/lib/tenant-links";
@@ -32,6 +32,61 @@ interface Props {
   legacyClaims?: Map<string, string>;
   /** เปิดดูสัญญาฉบับปัจจุบัน (ไปหน้าสัญญาเช่าแล้วเปิดสัญญานี้) */
   onViewContract?: (contract: ContractItem) => void;
+  /** ยกเลิกการผูก LINE ของผู้เช่าคนนี้ ("เตะ LINE ออก") */
+  onUnlinkLine?: (tenant: Tenant) => Promise<void>;
+}
+
+/** สถานะบัญชี LINE + ปุ่มยกเลิกการผูก (ถามยืนยันก่อน) */
+function LineStatusCell({ tenant, onUnlink }: { tenant?: Tenant; onUnlink?: (t: Tenant) => Promise<void> }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const linked = Boolean(tenant?.lineUserId || tenant?.lineId);
+  if (!linked || !tenant) return <span className="text-[var(--muted)]">ยังไม่ผูก</span>;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-emerald-600">
+        ผูกแล้ว{tenant.lineLinkedAt ? ` (${dateText(tenant.lineLinkedAt)})` : ""}
+      </span>
+      {onUnlink &&
+        (confirming ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="text-[11px] text-rose-600 font-medium">ยกเลิกการผูก LINE นี้?</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onUnlink(tenant);
+                  setConfirming(false);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="px-2 py-0.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+            >
+              {busy ? "กำลังยกเลิก…" : "ยืนยัน"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirming(false)}
+              className="px-2 py-0.5 rounded-md border border-[var(--border)] text-[11px] cursor-pointer"
+            >
+              ไม่
+            </button>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            className="px-2 py-0.5 rounded-md border border-rose-500/40 text-rose-600 hover:bg-rose-500/10 text-[11px] font-semibold cursor-pointer"
+          >
+            ยกเลิกการผูก
+          </button>
+        ))}
+    </div>
+  );
 }
 
 const GENDER: Record<string, string> = { MALE: "ชาย", FEMALE: "หญิง", OTHER: "อื่น ๆ" };
@@ -82,7 +137,7 @@ function SectionTitle({ no, children }: { no: number; children: React.ReactNode 
   );
 }
 
-export function TenantDetailModal({ target, onClose, rooms, contracts, legacyClaims, onViewContract }: Props) {
+export function TenantDetailModal({ target, onClose, rooms, contracts, legacyClaims, onViewContract, onUnlinkLine }: Props) {
   if (!target) return null;
   const t = target.tenant;
   const b = target.booking;
@@ -222,11 +277,7 @@ export function TenantDetailModal({ target, onClose, rooms, contracts, legacyCla
                 ["ชื่อ LINE", t?.Line_Acc || t?.lineAcc || t?.lineDisplayName],
                 [
                   "บัญชี LINE",
-                  t?.lineUserId || t?.lineId ? (
-                    <span className="text-emerald-600">ผูกแล้ว{t?.lineLinkedAt ? ` (${dateText(t.lineLinkedAt)})` : ""}</span>
-                  ) : (
-                    <span className="text-[var(--muted)]">ยังไม่ผูก</span>
-                  ),
+                  <LineStatusCell tenant={t} onUnlink={onUnlinkLine} />,
                 ],
                 ["ที่อยู่", t?.address],
               ]}
