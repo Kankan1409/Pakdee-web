@@ -23,6 +23,8 @@ import {
 
 interface RoomMatrixProps {
   rooms: Room[];
+  /** ประเภทการเช่าของสาขา: monthly/daily → ราคาบนการ์ดแสดงตามแบบที่ใช้ */
+  rentalMode?: "both" | "monthly" | "daily";
   dailyBookings?: DailyBooking[];
   invoices?: Invoice[];
   onSelectRoom: (room: Room) => void;
@@ -39,6 +41,7 @@ interface RoomMatrixProps {
 
 export function RoomMatrix({
   rooms,
+  rentalMode,
   dailyBookings = [],
   invoices = [],
   onSelectRoom,
@@ -686,7 +689,7 @@ export function RoomMatrix({
                     {/* Footer: Price & Quick Action/Status */}
                     <div className="mt-3 pt-2.5 border-t border-[var(--border)] flex items-center justify-between text-[11px]">
                       <span className="text-[var(--muted)] font-medium">
-                        {room.rentalType === "daily"
+                        {rentalMode === "daily" || (rentalMode !== "monthly" && room.rentalType === "daily")
                           ? `${formatCurrency(room.dailyRate)}/คืน`
                           : `${formatCurrency(room.monthlyRate)}/ด.`}
                       </span>

@@ -501,6 +501,8 @@ export async function syncBranchSettingsToSupabase(
     // JSONB (docs/supabase_branch_room_types.sql): ประเภทห้อง + ราคา — เดิมเก็บแค่ในเบราว์เซอร์
     // รีเฟรชแล้วราคากลับเป็นค่าเริ่มต้น; ถ้ายังไม่ได้รัน SQL safeUpsert จะตัดคอลัมน์นี้ทิ้งเอง
     room_types: Array.isArray(settings.roomTypes) && settings.roomTypes.length > 0 ? settings.roomTypes : null,
+    // docs/supabase_branch_rental_mode.sql — ยังไม่รัน SQL = safeUpsert ตัดทิ้ง (เก็บในเครื่องไปก่อน)
+    rental_mode: settings.rentalMode || "both",
     updated_at: new Date().toISOString(),
   };
 
@@ -1331,6 +1333,10 @@ export async function loadFromRelationalTables(
               : existingSetting.notificationSettings,
           roomTypes:
             Array.isArray(sRow.room_types) && sRow.room_types.length > 0 ? sRow.room_types : existingSetting.roomTypes,
+          rentalMode:
+            sRow.rental_mode === "monthly" || sRow.rental_mode === "daily" || sRow.rental_mode === "both"
+              ? sRow.rental_mode
+              : existingSetting.rentalMode,
         } satisfies BranchSettingsDetail;
       }
     }

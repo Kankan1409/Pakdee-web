@@ -47,6 +47,7 @@ import { useAuth } from "@/lib/auth-context";
 import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
 import { firstIncompleteStep } from "@/lib/branch-setup";
 import { staffCanOpenTab } from "@/lib/staff";
+import { rentalHiddenTabs, hasDaily, hasMonthly } from "@/lib/rental-mode";
 import { BillingView } from "@/components/billing/billing-view";
 import { isInvoiceSeries } from "@/lib/invoice-number";
 import { LoginView } from "@/components/auth/login-view";
@@ -767,16 +768,19 @@ export default function HomePage() {
   const setupRequireBank =
     (currentUser?.permissions?.canEditBankSettings ?? (currentUser?.role || "owner") === "owner") && !financeHidden;
   const allowedTabs = currentUser?.allowedTabs;
-  const canOpenTab = (tab: string) => staffCanOpenTab(allowedTabs, tab);
+  // ประเภทการเช่าของสาขา: เมนูของแบบที่ไม่ได้ใช้ถูกซ่อน (ผู้ใช้ขอ 2026-12-04)
+  const rentalHidden = rentalHiddenTabs(branchSettings.rentalMode);
+  const canOpenTab = (tab: string) => staffCanOpenTab(allowedTabs, tab) && !rentalHidden.includes(tab);
   // ลูกน้องที่ไม่มีสิทธิ์หน้าตั้งค่า → ไม่บังคับตั้งค่าให้ครบ (เจ้าของต้องทำเอง)
   const setupIncompleteStep =
     isLoading || planLocked || !canOpenTab("settings") ? null : firstIncompleteStep(branchSettings, setupRequireBank);
   // ลูกน้อง: อยู่หน้าที่ไม่ได้รับสิทธิ์ → ย้ายไปหน้าแรกที่เข้าได้ (ผู้ใช้ขอ 2026-12-04)
   useEffect(() => {
-    if (!allowedTabs || planLocked || isBranchSelectorOpen) return;
+    if (planLocked || isBranchSelectorOpen || isLoading) return;
     if (!staffCanOpenTab(allowedTabs, currentTab)) syncNavigation(staffHomeTab(), false, false);
+    else if (rentalHidden.includes(currentTab)) syncNavigation("room-grid", false, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allowedTabs, planLocked, isBranchSelectorOpen, currentTab, syncNavigation]);
+  }, [allowedTabs, planLocked, isBranchSelectorOpen, isLoading, currentTab, syncNavigation, rentalHidden.join(",")]);
   useEffect(() => {
     // หน้าเลือกสาขายังเปิดได้ (สลับไปสาขาอื่น)
     if (setupIncompleteStep && !isBranchSelectorOpen && currentTab !== "settings") syncNavigation("settings", false, false);
@@ -796,6 +800,10 @@ export default function HomePage() {
 
   const handleTabChange = useCallback(
     (tab: string) => {
+      if (rentalHidden.includes(tab)) {
+        showToast("สาขานี้ปิดการเช่าแบบนี้ไว้ — เปิดได้ที่ ตั้งค่าหอพัก → อาคาร & ทั่วไป → ประเภทการเช่า", "warning");
+        return;
+      }
       if (!staffCanOpenTab(allowedTabs, tab)) {
         showToast("บัญชีของคุณไม่มีสิทธิ์เข้าหน้านี้ — ติดต่อเจ้าของหอเพื่อขอสิทธิ์", "warning");
         return;
@@ -806,7 +814,7 @@ export default function HomePage() {
       }
       syncNavigation(tab, false, true);
     },
-    [syncNavigation, setupIncompleteStep, allowedTabs]
+    [syncNavigation, setupIncompleteStep, allowedTabs, rentalHidden.join(",")]
   );
 
   const handleOpenBranchSelector = useCallback(async () => {
@@ -3368,6 +3376,7 @@ export default function HomePage() {
     waterRate: number;
     initialRoomCount: number;
     imageUrl?: string;
+    rentalMode?: "both" | "monthly" | "daily";
   }) => {
     // (เอากล่อง "Starter 1 สาขา → อัปเกรดเป็น Pro ฟรีแล้วสร้างสาขา" ออก 2026-12-03 — แพ็กเกจเสียเงินต่อสาขาแล้ว
     //  สาขาใหม่: บัญชีใหม่ได้ทดลองฟรี 30 วัน (สาขาแรก) / ที่เหลือซื้อแพ็กเกจที่หน้า "แพ็กเกจ & อัปเกรด" — src/lib/billing.ts)
@@ -3534,6 +3543,7 @@ export default function HomePage() {
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={handleToggleSidebar}
         planLocked={planLocked}
+        hiddenTabs={rentalHiddenTabs(branchSettings.rentalMode)}
       />
 
       {/* 2. Main Viewport */}
@@ -3683,6 +3693,7 @@ export default function HomePage() {
               />
               <RoomMatrix
                 rooms={rooms}
+                rentalMode={branchSettings.rentalMode}
                 dailyBookings={dailyBookings}
                 invoices={invoices}
                 onSelectRoom={(room) => setSelectedRoom(room)}
@@ -4021,6 +4032,7 @@ export default function HomePage() {
       {/* Modals */}
       <RoomDetailModal
         room={selectedRoom}
+        rentalMode={branchSettings.rentalMode}
         tenantDocs={(() => {
           // เอกสารจริงของผู้เช่าล่าสุดของห้อง (ผู้ใช้ขอ 2026-12-04) — ไม่มีผู้เช่า = ไม่มีเอกสาร
           const t = selectedRoom?.currentTenant;
@@ -4266,6 +4278,7 @@ export default function HomePage() {
       {/* Add Room Modal (Single & Batch) */}
       <AddRoomModal
         isOpen={isAddRoomOpen}
+        rentalMode={branchSettings.rentalMode}
         onClose={() => setIsAddRoomOpen(false)}
         onAddRoom={handleAddRoom}
         onAddBatchRooms={handleAddBatchRooms}

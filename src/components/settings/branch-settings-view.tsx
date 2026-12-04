@@ -14,6 +14,7 @@ import { isFinanceHidden } from "@/lib/dev-privacy";
 import QRCodeLib from "qrcode";
 import { copyText } from "@/lib/copy-text";
 import { setupSteps, branchStepIssues } from "@/lib/branch-setup";
+import { RENTAL_MODES, normalizeRentalMode, hasDaily } from "@/lib/rental-mode";
 import {
   Settings,
   ChevronLeft,
@@ -617,6 +618,29 @@ export function BranchSettingsView({
                     className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] ${bad("ownerName")}`}
                   />
                 </div>
+              </div>
+
+              {/* ประเภทการเช่า (ผู้ใช้ขอ 2026-12-04) */}
+              <div>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ประเภทการเช่า</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {RENTAL_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleChange("rentalMode", m.id)}
+                      className={`p-2 rounded-xl border text-center transition cursor-pointer ${
+                        normalizeRentalMode(formData.rentalMode) === m.id
+                          ? "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                          : "border-[var(--border)] text-[var(--muted)] hover:border-emerald-400"
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold">{m.label}</div>
+                      <div className="text-[9px] opacity-70">{m.hint}</div>
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-[var(--muted)] mt-1">มีผลหลังกด "บันทึกการตั้งค่า" — ซ่อนเมนูและปุ่มของแบบที่ไม่ได้ใช้ (ข้อมูลเดิมไม่หาย)</p>
               </div>
             </div>
           </div>
@@ -1565,6 +1589,7 @@ export function BranchSettingsView({
               </div>
 
               {/* รายวัน: ค่าจอง + มัดจำคีย์การ์ด (ผู้ใช้ขอ 2026-12-04) → ค่าเริ่มต้นตอนจอง / เช็คอิน */}
+              {hasDaily(formData.rentalMode) && (
               <div className="rounded-xl border border-teal-500/30 bg-teal-500/5 p-3 space-y-2">
                 <div className="text-[11px] font-bold text-teal-700 dark:text-teal-400">ห้องรายวัน</div>
                 <div className="grid grid-cols-2 gap-3">
@@ -1592,6 +1617,7 @@ export function BranchSettingsView({
                   </div>
                 </div>
               </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--foreground)] mb-1">

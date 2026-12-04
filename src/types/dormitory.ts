@@ -369,6 +369,8 @@ export interface ActivityLogItem {
 // 6. Branch Settings 10 Tabs
 export interface BranchSettingsDetail {
   id?: string;
+  /** ประเภทการเช่า: both (ค่าเริ่มต้น) / monthly / daily — src/lib/rental-mode.ts */
+  rentalMode?: "both" | "monthly" | "daily";
   branchName: string;
   address: string;
   phone: string;

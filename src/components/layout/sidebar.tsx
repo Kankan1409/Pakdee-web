@@ -49,6 +49,8 @@ interface SidebarProps {
   onToggleCollapse?: () => void;
   /** แพ็กเกจหมดอายุ = เหลือแค่เมนู "แพ็กเกจ & อัปเกรด" (เจ้าของ) */
   planLocked?: boolean;
+  /** เมนูที่ซ่อนตามประเภทการเช่าของสาขา (src/lib/rental-mode.ts) */
+  hiddenTabs?: string[];
 }
 
 interface NavItemConfig {
@@ -77,6 +79,7 @@ export function Sidebar({
   isCollapsed = false,
   onToggleCollapse,
   planLocked = false,
+  hiddenTabs = [],
 }: SidebarProps) {
   const { currentUser, logout } = useAuth();
 
@@ -358,7 +361,7 @@ export function Sidebar({
           // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นเมนูการเงิน (src/lib/dev-privacy.ts)
           .map((g) => (isFinanceHidden(currentUser) ? { ...g, items: g.items.filter((i) => !FINANCE_TABS.includes(i.id)) } : g))
           // ลูกน้อง: เห็นเฉพาะหน้าที่เจ้าของเลือกให้ (src/lib/staff.ts)
-          .map((g) => ({ ...g, items: g.items.filter((i) => staffCanOpenTab(currentUser?.allowedTabs, i.id)) }))
+          .map((g) => ({ ...g, items: g.items.filter((i) => staffCanOpenTab(currentUser?.allowedTabs, i.id) && !hiddenTabs.includes(i.id)) }))
           // แพ็กเกจหมดอายุ: ซ่อนทุกเมนู ยกเว้น "แพ็กเกจ & อัปเกรด"
           .map((g) => (planLocked ? { ...g, items: g.items.filter((i) => i.id === "billing") } : g))
           .filter((g) => g.items.length > 0)

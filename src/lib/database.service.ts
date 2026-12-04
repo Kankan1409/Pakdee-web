@@ -765,6 +765,7 @@ export const DatabaseService = {
     waterRate: number;
     initialRoomCount: number;
     imageUrl?: string;
+    rentalMode?: "both" | "monthly" | "daily";
   }): Promise<BranchItem | null> {
     const rawProps = getLocal<BranchItem[]>(KEYS.PROPERTIES, []);
     // Include ids already in Supabase: another device may have created a branch this
@@ -812,6 +813,7 @@ export const DatabaseService = {
       electricRate: Number(branchData.electricRate),
       waterRate: Number(branchData.waterRate),
       imageUrl: branchData.imageUrl || undefined,
+      rentalMode: branchData.rentalMode || "both",
     };
 
     // สาขาใหม่เริ่มต้นด้วย 0 ห้องเสมอ (ไม่สร้างห้องอัตโนมัติ ให้ผู้ใช้กดเพิ่มห้องเอง)

@@ -7,6 +7,7 @@ import { Plus, Building, Layers, DollarSign, Zap, Droplets } from "lucide-react"
 interface AddRoomModalProps {
   isOpen: boolean;
   onClose: () => void;
+  rentalMode?: "both" | "monthly" | "daily";
   onAddRoom: (roomData: {
     roomNumber: string;
     floor: number;
@@ -60,7 +61,10 @@ export function buildBatchRoomNumbers(opts: {
   return out;
 }
 
-export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, roomTypes= defaultRoomTypes, existingRoomNumbers = [] }: AddRoomModalProps) {
+export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, roomTypes= defaultRoomTypes, existingRoomNumbers = [], rentalMode }: AddRoomModalProps) {
+  // ประเภทการเช่าของสาขา: ซ่อนช่องราคาของแบบที่ไม่ได้ใช้ (ผู้ใช้ขอ 2026-12-04)
+  const showMonthly = rentalMode !== "daily";
+  const showDaily = rentalMode !== "monthly";
   const activeRoomTypes = roomTypes && roomTypes.length > 0 ? roomTypes : defaultRoomTypes;
   const defaultTypeObj = activeRoomTypes.find((r) => r.isDefault) || activeRoomTypes[0];
   const [mode, setMode] = useState<"single" | "batch">("single");
@@ -467,6 +471,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                           </option>
                         ))}
                       </select>
+                      {showMonthly && (<>
                       <span className="text-[var(--muted)] shrink-0 font-medium">ค่าเช่ารายเดือน ฿</span>
                       <input
                         type="number"
@@ -478,6 +483,8 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                           Number(monthlyOfFloor(fl.floor)) !== Number(monthlyRate) ? "border-emerald-500" : "border-[var(--border)]"
                         }`}
                       />
+                      </>)}
+                      {showDaily && (<>
                       <span className="text-[var(--muted)] shrink-0 font-medium">ค่าห้องรายวัน ฿</span>
                       <input
                         type="number"
@@ -489,6 +496,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                           Number(dailyOfFloor(fl.floor)) !== Number(dailyRate) ? "border-emerald-500" : "border-[var(--border)]"
                         }`}
                       />
+                      </>)}
                       {floorRoomEdited(fl.floor) && (
                         <button
                           type="button"
@@ -539,7 +547,8 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className={showMonthly && showDaily ? "grid grid-cols-2 gap-3" : "grid grid-cols-1 gap-3"}>
+              {showMonthly && (
               <div>
                 <label className="block text-xs font-medium text-[var(--muted)] mb-1">ค่าเช่ารายเดือน (บาท) *</label>
                 <input
@@ -552,7 +561,9 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                   className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-bold text-emerald-600 dark:text-emerald-400"
                 />
               </div>
+              )}
 
+              {showDaily && (
               <div>
                 <label className="block text-xs font-medium text-[var(--muted)] mb-1">ค่าเช่ารายวัน (บาท)</label>
                 <input
@@ -564,6 +575,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                   className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
                 />
               </div>
+              )}
             </div>
 
           </>

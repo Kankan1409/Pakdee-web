@@ -6,6 +6,7 @@ import { DatabaseService } from "@/lib/database.service";
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { useAuth } from "@/lib/auth-context";
 import { globalPopup } from "@/lib/popup-context";
+import { RENTAL_MODES, RentalMode } from "@/lib/rental-mode";
 import {
   Building2,
   Plus,
@@ -130,6 +131,7 @@ export function BranchSelectorView({
     waterRate: 18,
     initialRoomCount: 0,
     imageUrl: "",
+    rentalMode: "both" as RentalMode,
   });
 
   const [editForm, setEditForm] = useState({
@@ -297,6 +299,7 @@ export function BranchSelectorView({
           waterRate: 18,
           initialRoomCount: 0,
           imageUrl: "",
+          rentalMode: "both",
         });
       } else {
         setFormError("ไม่สามารถสร้างสาขาได้ กรุณาลองใหม่อีกครั้ง");
@@ -719,6 +722,31 @@ export function BranchSelectorView({
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-500 text-slate-900 dark:text-white"
                 />
+              </div>
+
+              {/* ประเภทการเช่า (ผู้ใช้ขอ 2026-12-04) — มีแค่รายเดือน = ซ่อนรายวัน ฯลฯ */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  ประเภทการเช่า <span className="text-rose-500">*</span>
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {RENTAL_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setForm({ ...form, rentalMode: m.id })}
+                      className={`p-2 rounded-xl border text-center transition cursor-pointer ${
+                        form.rentalMode === m.id
+                          ? "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                          : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-400"
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold">{m.label}</div>
+                      <div className="text-[9px] opacity-70">{m.hint}</div>
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-500 mt-1">เปลี่ยนภายหลังได้ที่ ตั้งค่าหอพัก → อาคาร & ทั่วไป</p>
               </div>
 
               <div>

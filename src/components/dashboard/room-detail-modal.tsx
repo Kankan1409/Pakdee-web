@@ -6,6 +6,7 @@ import { formatCurrency } from "@/lib/utils";
 import { initialProperty } from "@/lib/defaults";
 import type { DocumentType } from "@/components/documents/document-viewer-modal";
 import { globalPopup } from "@/lib/popup-context";
+import { hasDaily, hasMonthly } from "@/lib/rental-mode";
 import {
   X,
   User,
@@ -53,6 +54,8 @@ interface RoomDetailModalProps {
   onViewContract?: (contract: ContractItem) => void;
   onViewInvoice?: (invoice: Invoice) => void;
   onViewReceipt?: (invoice: Invoice) => void;
+  /** ประเภทการเช่าของสาขา → ซ่อนปุ่มของแบบที่ไม่ได้ใช้ */
+  rentalMode?: "both" | "monthly" | "daily";
 }
 
 export function RoomDetailModal({
@@ -74,7 +77,10 @@ export function RoomDetailModal({
   onViewContract,
   onViewInvoice,
   onViewReceipt,
+  rentalMode,
 }: RoomDetailModalProps) {
+  const showMonthly = hasMonthly(rentalMode);
+  const showDaily = hasDaily(rentalMode);
   if (!room) return null;
 
   const tenant = room.currentTenant;
@@ -440,7 +446,7 @@ export function RoomDetailModal({
                     <div className="text-xs text-[var(--muted)]">
                       ห้องนี้ตั้งสถานะเป็นรายวัน อัตราค่าห้อง {formatCurrency(room.dailyRate)}/คืน
                     </div>
-                    {onOpenDailyBooking && (
+                    {onOpenDailyBooking && showDaily && (
                       <button
                         type="button"
                         onClick={() => {
@@ -478,12 +484,17 @@ export function RoomDetailModal({
                     <span>ห้องว่างพร้อมเข้าอยู่ (Vacant Room)</span>
                   </div>
                   <div className="text-xs text-[var(--muted)] mt-1">
-                    อัตราค่าเช่ารายเดือน {formatCurrency(room.monthlyRate)}/เดือน • รายวัน {formatCurrency(room.dailyRate)}/คืน
+                    {[
+                      showMonthly ? `อัตราค่าเช่ารายเดือน ${formatCurrency(room.monthlyRate)}/เดือน` : "",
+                      showDaily ? `รายวัน ${formatCurrency(room.dailyRate)}/คืน` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" • ")}
                   </div>
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-                  {onOpenAddTenant && (
+                  {onOpenAddTenant && showMonthly && (
                     <button
                       type="button"
                       onClick={() => onOpenAddTenant(room.id)}
@@ -493,7 +504,7 @@ export function RoomDetailModal({
                       <span>ทำสัญญาห้องพัก / ลงทะเบียนเข้าพัก</span>
                     </button>
                   )}
-                  {onOpenDailyBooking && (
+                  {onOpenDailyBooking && showDaily && (
                     <button
                       type="button"
                       onClick={() => onOpenDailyBooking(room.roomNumber, "daily")}

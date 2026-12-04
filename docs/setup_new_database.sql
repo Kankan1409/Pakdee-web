@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS public.branch_settings (
     contract_terms TEXT DEFAULT '',
     notification_settings JSONB,                 -- ตั้งค่าแจ้งเตือนบิลทาง LINE
     room_types JSONB,                            -- ประเภทห้อง + ราคา
+    rental_mode TEXT DEFAULT 'both',            -- ประเภทการเช่า: both / monthly / daily
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
