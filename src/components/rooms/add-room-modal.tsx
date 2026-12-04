@@ -163,8 +163,30 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
     setFloorRooms((p) => ({ ...p, [fl]: { ...(p[fl] || {}), [key]: v === "" ? "" : Number(v) } }));
   const floorRoomEdited = (fl: number) =>
     typeOfFloor(fl) !== type || Number(monthlyOfFloor(fl)) !== Number(monthlyRate) || Number(dailyOfFloor(fl)) !== Number(dailyRate);
+  // พิมพ์เลขเริ่ม → เลขสุดท้ายขยับตามโดยจำนวนห้องเท่าเดิม (ผู้ใช้ขอ 2026-12-04: พิมพ์ 101 → ได้ 110)
+  const countOf = (from: number | "", to: number | "") => {
+    const n = Number(to) - Number(from) + 1;
+    return from !== "" && to !== "" && n >= 1 ? n : 10;
+  };
   const setFloorRange = (fl: number, key: "from" | "to", v: string) =>
-    setFloorRanges((p) => ({ ...p, [fl]: { ...(p[fl] || {}), [key]: v === "" ? "" : Number(v) } }));
+    setFloorRanges((p) => {
+      const val = v === "" ? "" : Number(v);
+      if (key === "from" && val !== "") {
+        const cur = rangeOfFloor(fl);
+        const n = countOf(cur.from, cur.to);
+        return { ...p, [fl]: { ...(p[fl] || {}), from: val, to: val + n - 1 } };
+      }
+      return { ...p, [fl]: { ...(p[fl] || {}), [key]: val } };
+    });
+  const changeBatchStart = (v: string) => {
+    if (v === "") {
+      setBatchStart("");
+      return;
+    }
+    const n = countOf(batchStart, batchEnd);
+    setBatchStart(Number(v));
+    setBatchEnd(Number(v) + n - 1);
+  };
   const batchPlan = buildBatchRoomNumbers({
     prefix: prefixOfFloor,
     rangeOf: rangeOfFloor,
@@ -358,7 +380,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                     type="number"
                     value={batchStart}
                     placeholder="เช่น 1"
-                    onChange={(e) => setBatchStart(e.target.value === "" ? "" : Number(e.target.value))}
+                    onChange={(e) => changeBatchStart(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
                   />
                 </div>
