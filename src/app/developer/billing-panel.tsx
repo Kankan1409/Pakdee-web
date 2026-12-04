@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw, Save, X } from "lucide-react";
+import { copyText } from "@/lib/copy-text";
 
 /**
  * หน้าผู้ดูแลระบบ → แท็บ "แพ็กเกจ & ราคา" (src/lib/billing.ts)
@@ -199,7 +200,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
             <code className="font-mono break-all flex-1">{data.systemWebhookUrl || "(เปิดหน้านี้ผ่านโดเมนจริงเพื่อดู URL)"}</code>
             {data.systemWebhookUrl && (
               <button
-                onClick={() => navigator.clipboard?.writeText(data.systemWebhookUrl).then(() => toast("คัดลอก Webhook URL แล้ว"))}
+                onClick={() => copyText(data.systemWebhookUrl).then((ok) => (ok ? toast("คัดลอก Webhook URL แล้ว") : window.prompt("คัดลอก Webhook URL:", data.systemWebhookUrl)))}
                 className="px-2.5 py-1 rounded-lg border border-[var(--border)] font-semibold cursor-pointer"
               >
                 คัดลอก

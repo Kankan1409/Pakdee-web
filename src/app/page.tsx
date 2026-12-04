@@ -885,6 +885,13 @@ export default function HomePage() {
     dailyRate?: number;
     status: RoomStatus;
   }[]) => {
+    // ห้องเลขที่มีอยู่แล้วถูกข้าม (DatabaseService.addRoomsBatch) — นับเฉพาะห้องใหม่
+    const existingRoomNos = new Set(rooms.map((r) => r.roomNumber));
+    roomsDataList = roomsDataList.filter((r) => !existingRoomNos.has(r.roomNumber));
+    if (roomsDataList.length === 0) {
+      showToast("ห้องทั้งหมดที่เลือกมีอยู่ในระบบแล้ว — ไม่ได้เพิ่มห้องใหม่", "info");
+      return;
+    }
     // Enforce Starter limits if applicable
     if (property.plan === "starter" && rooms.length + roomsDataList.length > 30) {
       setConfirmDialog({
@@ -3993,6 +4000,7 @@ export default function HomePage() {
         onAddRoom={handleAddRoom}
         onAddBatchRooms={handleAddBatchRooms}
         roomTypes={branchSettings.roomTypes || defaultRoomTypes}
+        existingRoomNumbers={rooms.map((r) => r.roomNumber)}
       />
 
       {/* Database Inspector Modal (ดูข้อมูลจริงใน Supabase Cloud) */}

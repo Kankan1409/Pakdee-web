@@ -11,8 +11,12 @@ import { SignaturePadModal } from "@/components/settings/signature-pad-modal";
 import { StaffManager } from "@/components/settings/staff-manager";
 import { useAuth } from "@/lib/auth-context";
 import { isFinanceHidden } from "@/lib/dev-privacy";
+import QRCodeLib from "qrcode";
+import { copyText } from "@/lib/copy-text";
 import {
   Settings,
+  ChevronLeft,
+  ChevronRight,
   Building,
   Zap,
   Droplets,
@@ -27,6 +31,7 @@ import {
   Save,
   CheckCircle2,
   Copy,
+  Download,
   QrCode,
   Upload,
   BedDouble,
@@ -124,6 +129,170 @@ export function BranchSettingsView({
     { id: "notifications", label: "ระบบแจ้งเตือน", icon: Bell },
     { id: "permissions", label: "ลูกน้อง & สิทธิ์", icon: ShieldCheck },
   ];
+
+  // ---------------------------------------------------------------------------
+  // ขั้นตอนตั้งค่า (ผู้ใช้ขอ 2026-12-04): อาคาร → ประเภทห้อง → ค่าน้ำไฟ → รอบบิล → บัญชีธนาคาร
+  // กด "ถัดไป" ได้เมื่อกรอกขั้นนั้นครบ · กดแท็บข้ามไปข้างหน้าได้เมื่อขั้นก่อนหน้าครบแล้วเท่านั้น
+  // (ลูกน้องที่แก้บัญชีธนาคารไม่ได้ / dev ที่ไม่เห็นข้อมูลเงิน → ไม่บังคับขั้นบัญชีธนาคาร)
+  // ---------------------------------------------------------------------------
+  const visibleTabs = tabs.filter((t) => !(isFinanceHidden(currentUser) && t.id === "banking"));
+  const bankStepRequired = canEditBank && !isFinanceHidden(currentUser);
+  const SETUP_STEPS = ["building", "room-types", "rates", "billing", ...(bankStepRequired ? ["banking"] : [])];
+  const isBlank = (v?: string) => !v || /^[\s\-–—.]*$/.test(v);
+  const isPromptPayBank = (name?: string) => /พร้อมเพย์|promptpay/i.test(name || "");
+  const stepIssues = (id: string): { key: string; label: string }[] => {
+    const errs: { key: string; label: string }[] = [];
+    const add = (key: string, label: string) => errs.push({ key, label });
+    if (id === "building") {
+      if (isBlank(formData.branchName)) add("branchName", "ชื่อหอพัก / สาขา");
+      if (isBlank(formData.address)) add("address", "ที่อยู่ของหอพัก");
+      const phoneDigits = (formData.phone || "").replace(/\D/g, "");
+      if (phoneDigits.length < 9 || phoneDigits.length > 10) add("phone", "เบอร์โทรศัพท์สาขา (9–10 หลัก)");
+      if (isBlank(formData.ownerName)) add("ownerName", "ชื่อเจ้าของ / ผู้จัดการ");
+    } else if (id === "room-types") {
+      if (roomTypesList.length === 0) add("roomTypes", "ประเภทห้องพักอย่างน้อย 1 ประเภท");
+      const noPrice = roomTypesList.filter((rt) => !(Number(rt.monthlyRate) > 0) && !(Number(rt.dailyRate) > 0));
+      if (noPrice.length) add("roomTypes", `ราคาห้อง ${noPrice.map((rt) => rt.name).join(", ")}`);
+    } else if (id === "rates") {
+      if (!(Number(formData.electricRate) > 0)) add("electricRate", "อัตราค่าไฟ (มากกว่า 0)");
+      if (!(Number(formData.waterRate) > 0)) add("waterRate", "อัตราค่าน้ำ (มากกว่า 0)");
+    } else if (id === "billing") {
+      const isDay = (v: unknown) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 31;
+      if (!isDay(formData.billCycleDay)) add("billCycleDay", "วันที่ตัดรอบบิล (1–31)");
+      if (!isDay(formData.billDueDay)) add("billDueDay", "วันครบกำหนดชำระ (1–31)");
+      if (!Number.isFinite(Number(formData.lateFeePerDay)) || Number(formData.lateFeePerDay) < 0) add("lateFeePerDay", "ค่าปรับชำระล่าช้า");
+      if (!Number.isFinite(Number(formData.commonFee ?? 0)) || Number(formData.commonFee ?? 0) < 0) add("commonFee", "ค่าส่วนกลาง");
+    } else if (id === "banking") {
+      if (isBlank(formData.bankName)) add("bankName", "ธนาคาร");
+      if (!isPromptPayBank(formData.bankName) && !isValidBankAccount(formData.bankAccountNumber || "")) {
+        add("bankAccountNumber", "เลขที่บัญชี (ตัวเลข 10–15 หลัก)");
+      }
+      if (!isValidPromptPayTarget(formData.promptpayNumber)) add("promptpayNumber", "หมายเลขพร้อมเพย์ (10 หรือ 13 หลัก)");
+      if (isBlank(formData.promptpayName)) add("promptpayName", "ชื่อบัญชีพร้อมเพย์");
+    }
+    return errs;
+  };
+  const stepErrors = (id: string): string[] => stepIssues(id).map((e) => e.label);
+  const [stepErrorTab, setStepErrorTab] = useState<string | null>(null);
+  /** ช่องที่ต้องกรอก (*) แต่ยังว่าง/ผิด → ขอบแดง (หลังกด "ถัดไป" แล้วไม่ผ่าน) */
+  const bad = (key: string) =>
+    stepErrorTab === activeTab && stepIssues(activeTab).some((e) => e.key === key)
+      ? "border-rose-500! ring-1 ring-rose-500/40 bg-rose-500/5!"
+      : "";
+  const tabLabel = (id: string) => tabs.find((t) => t.id === id)?.label || id;
+  const warnStep = (id: string) => {
+    setStepErrorTab(id);
+    setActiveTab(id);
+    globalPopup.error(`กรอก "${tabLabel(id)}" ให้ครบก่อน`, `ยังขาด: ${stepErrors(id).join(", ")}`);
+  };
+  /** กดแท็บ: ไปข้างหน้าได้เมื่อทุกขั้นก่อนหน้าครบ · ย้อนกลับได้เสมอ */
+  const goToTab = (id: string) => {
+    const targetIdx = SETUP_STEPS.indexOf(id);
+    const before = SETUP_STEPS.slice(0, targetIdx === -1 ? SETUP_STEPS.length : targetIdx);
+    const blocked = before.find((stepId) => stepErrors(stepId).length > 0);
+    if (blocked) {
+      warnStep(blocked);
+      return;
+    }
+    setActiveTab(id);
+  };
+  const stepIdx = SETUP_STEPS.indexOf(activeTab);
+  const handleNextStep = () => {
+    if (stepErrors(activeTab).length > 0) {
+      warnStep(activeTab);
+      return;
+    }
+    setStepErrorTab(null);
+    const i = visibleTabs.findIndex((t) => t.id === activeTab);
+    const next = visibleTabs[i + 1];
+    if (next) setActiveTab(next.id);
+  };
+  const handlePrevStep = () => {
+    const i = visibleTabs.findIndex((t) => t.id === activeTab);
+    if (i > 0) setActiveTab(visibleTabs[i - 1].id);
+  };
+
+  // ---------------------------------------------------------------------------
+  // LINE OA ของสาขา: LINE ID + QR เพิ่มเพื่อน (ข้อมูลจริงจาก LINE — /api/line/oa-info)
+  // เดิมโชว์ลิงก์ปลอม line.me/R/ti/p/@pakdee_ชื่อหอ ที่ใช้ไม่ได้จริง (ผู้ใช้ขอ 2026-12-04)
+  // ---------------------------------------------------------------------------
+  const [oaInfo, setOaInfo] = useState<{
+    loading: boolean;
+    connected?: boolean;
+    lineId?: string;
+    displayName?: string;
+    pictureUrl?: string;
+    addFriendUrl?: string;
+    error?: string;
+    qr?: string;
+  }>({ loading: false });
+  // เชื่อมแล้ว = มีกุญแจในฟอร์ม หรือ LINE ตอบว่า OA ใช้งานได้ (กุญแจไม่ได้โหลดมาที่เบราว์เซอร์เสมอไป)
+  const lineConnected = Boolean(oaInfo.connected || (formData.lineChannelAccessToken && formData.lineChannelSecret));
+  const loadOaInfo = async (refresh = false) => {
+    if (!propertyId) return;
+    setOaInfo((p) => ({ ...p, loading: true }));
+    try {
+      const res = await fetch(`/api/line/oa-info?propertyId=${encodeURIComponent(propertyId)}${refresh ? "&refresh=1" : ""}`);
+      const data = await res.json();
+      let qr = "";
+      if (data?.addFriendUrl) {
+        qr = await QRCodeLib.toDataURL(data.addFriendUrl, { margin: 1, width: 320, color: { dark: "#0F172A", light: "#FFFFFF" } });
+      }
+      setOaInfo({ loading: false, ...data, qr });
+    } catch {
+      setOaInfo({ loading: false, connected: false, error: "ดึงข้อมูล LINE OA ไม่สำเร็จ" });
+    }
+  };
+  useEffect(() => {
+    if (activeTab === "line") loadOaInfo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, propertyId]);
+  /** บันทึกรูป QR เป็นการ์ด PNG (QR + ชื่อหอ/OA + LINE ID) เอาไปพิมพ์ติดหอหรือส่งให้ผู้เช่าได้ */
+  const downloadQrCard = async () => {
+    if (!oaInfo.addFriendUrl) return;
+    try {
+      const W = 720, H = 960;
+      const canvas = document.createElement("canvas");
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#06C755";
+      ctx.fillRect(0, 0, W, 150);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "bold 44px sans-serif";
+      ctx.fillText("เพิ่มเพื่อน LINE", W / 2, 70);
+      ctx.font = "28px sans-serif";
+      ctx.fillText(formData.branchName || oaInfo.displayName || "", W / 2, 118);
+      const qrCanvas = document.createElement("canvas");
+      await QRCodeLib.toCanvas(qrCanvas, oaInfo.addFriendUrl, { margin: 1, width: 520, color: { dark: "#0F172A", light: "#FFFFFF" } });
+      ctx.drawImage(qrCanvas, (W - 520) / 2, 190, 520, 520);
+      ctx.fillStyle = "#0F172A";
+      ctx.font = "bold 56px monospace";
+      ctx.fillText(oaInfo.lineId || "", W / 2, 790);
+      ctx.fillStyle = "#64748B";
+      ctx.font = "28px sans-serif";
+      ctx.fillText("สแกน QR หรือค้นหา LINE ID ในแอป LINE", W / 2, 850);
+      ctx.fillText("รับบิล · ส่งสลิป · แจ้งซ่อม", W / 2, 895);
+      const a = document.createElement("a");
+      a.href = canvas.toDataURL("image/png");
+      a.download = `QR-LINE-${(formData.branchName || oaInfo.lineId || "OA").replace(/[\\/:*?"<>|\s]+/g, "_")}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {
+      globalPopup.error("บันทึกรูปไม่สำเร็จ", "ลองคลิกขวาที่รูป QR แล้วเลือก \"บันทึกรูปภาพ\" แทน");
+    }
+  };
+  const copyWithPopup = async (text: string, label: string) => {
+    if (await copyText(text)) {
+      globalPopup.info("คัดลอกแล้ว", `คัดลอก${label}เรียบร้อย`);
+    } else {
+      globalPopup.error("คัดลอกไม่สำเร็จ", `กดค้างที่ข้อความแล้วคัดลอกเอง: ${text}`);
+    }
+  };
 
   const signatureInputRef = useRef<HTMLInputElement>(null);
   // เซ็นลายเซ็นเจ้าของบนหน้าจอ เก็บไว้ใช้บนสัญญา/ใบเสร็จ
@@ -388,15 +557,13 @@ export function BranchSettingsView({
 
       {/* 10-Tab Navigation Pills */}
       <div className="flex items-center gap-1.5 overflow-x-auto bg-[var(--card)] p-2 rounded-2xl border border-[var(--border)] pb-2 text-xs">
-        {tabs
-          // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นบัญชีธนาคาร/พร้อมเพย์ (src/lib/dev-privacy.ts)
-          .filter((t) => !(isFinanceHidden(currentUser) && t.id === "banking"))
-          .map((tab) => {
+        {/* dev เข้าบัญชีลูกค้าแทน = ไม่เห็นบัญชีธนาคาร/พร้อมเพย์ (src/lib/dev-privacy.ts) */}
+        {visibleTabs.map((tab) => {
           const Icon = tab.icon;
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => goToTab(tab.id)}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-medium transition cursor-pointer whitespace-nowrap ${
                 activeTab === tab.id
                   ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-bold shadow-sm"
@@ -420,47 +587,47 @@ export function BranchSettingsView({
             </h3>
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ชื่อหอพัก / สาขา *</label>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ชื่อหอพัก / สาขา <span className="text-rose-500">*</span></label>
                 <input
                   type="text"
                   maxLength={100}
                   value={formData.branchName}
                   onChange={(e) => handleChange("branchName", e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] ${bad("branchName")}`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ที่อยู่ของหอพัก *</label>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ที่อยู่ของหอพัก <span className="text-rose-500">*</span></label>
                 <textarea
                   rows={2}
                   maxLength={300}
                   value={formData.address}
                   onChange={(e) => handleChange("address", e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] ${bad("address")}`}
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">เบอร์โทรศัพท์สาขา</label>
+                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">เบอร์โทรศัพท์สาขา <span className="text-rose-500">*</span></label>
                   <input
                     type="tel"
                     inputMode="tel"
                     maxLength={12}
                     value={formData.phone}
                     onChange={(e) => handleChange("phone", e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-mono"
+                    className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-mono ${bad("phone")}`}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">ชื่อเจ้าของ / ผู้จัดการ</label>
+                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">ชื่อเจ้าของ / ผู้จัดการ <span className="text-rose-500">*</span></label>
                   <input
                     type="text"
                     maxLength={100}
                     value={formData.ownerName}
                     onChange={(e) => handleChange("ownerName", e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
+                    className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] ${bad("ownerName")}`}
                   />
                 </div>
               </div>
@@ -673,14 +840,14 @@ export function BranchSettingsView({
                   <Zap className="w-4 h-4" /> ค่าไฟฟ้า
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[var(--muted)] mb-1">อัตราค่าไฟ (บาท/หน่วย) *</label>
+                  <label className="block text-[11px] text-[var(--muted)] mb-1">อัตราค่าไฟ (บาท/หน่วย) <span className="text-rose-500">*</span></label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     value={formData.electricRate}
                     onChange={(e) => handleChange("electricRate", Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-amber-600 dark:text-amber-400"
+                    className={`w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-amber-600 dark:text-amber-400 ${bad("electricRate")}`}
                   />
                 </div>
                 <div className="flex items-center gap-2 pt-1">
@@ -702,14 +869,14 @@ export function BranchSettingsView({
                   <Droplets className="w-4 h-4" /> ค่าน้ำประปา
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[var(--muted)] mb-1">อัตราค่าน้ำ (บาท/หน่วย) *</label>
+                  <label className="block text-[11px] text-[var(--muted)] mb-1">อัตราค่าน้ำ (บาท/หน่วย) <span className="text-rose-500">*</span></label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     value={formData.waterRate}
                     onChange={(e) => handleChange("waterRate", Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-blue-600 dark:text-blue-400"
+                    className={`w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-blue-600 dark:text-blue-400 ${bad("waterRate")}`}
                   />
                 </div>
                 <div className="flex items-center gap-2 pt-1">
@@ -736,7 +903,7 @@ export function BranchSettingsView({
               <label htmlFor="branch-common-fee" className="block text-xs font-medium text-[var(--muted)] mb-1">ค่าส่วนกลางและขยะเริ่มต้น (บาท/เดือน)</label>
               <input id="branch-common-fee" type="number" min="0" value={formData.commonFee ?? 0}
                 onChange={(e) => handleChange("commonFee", Math.max(0, Number(e.target.value) || 0))}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]" />
+                className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] ${bad("commonFee")}`} />
               <p className="mt-1 text-xs text-[var(--muted)]">ใส่ 0 เพื่อไม่เรียกเก็บเป็นค่าเริ่มต้น หากผู้เช่ามีการกำหนดรายการนี้ไว้ จะใช้ค่าของผู้เช่าแทน มีผลกับบิลที่ออกใหม่</p>
             </div>
             <h3 className="text-sm font-bold text-[var(--foreground)] border-b border-[var(--border)] pb-2">
@@ -744,25 +911,25 @@ export function BranchSettingsView({
             </h3>
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">วันที่ตัดรอบบิล (เช่น 25)</label>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">วันที่ตัดรอบบิล (เช่น 25) <span className="text-rose-500">*</span></label>
                 <input
                   type="number"
                   min="1"
                   max="31"
                   value={formData.billCycleDay}
                   onChange={(e) => handleChange("billCycleDay", Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-bold"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-bold ${bad("billCycleDay")}`}
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">วันครบกำหนดชำระ (เช่น 5)</label>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">วันครบกำหนดชำระ (เช่น 5) <span className="text-rose-500">*</span></label>
                 <input
                   type="number"
                   min="1"
                   max="31"
                   value={formData.billDueDay}
                   onChange={(e) => handleChange("billDueDay", Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-bold text-rose-600 dark:text-rose-400"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-bold text-rose-600 dark:text-rose-400 ${bad("billDueDay")}`}
                 />
               </div>
               <div>
@@ -772,7 +939,7 @@ export function BranchSettingsView({
                   min="0"
                   value={formData.lateFeePerDay}
                   onChange={(e) => handleChange("lateFeePerDay", Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-bold"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-bold ${bad("lateFeePerDay")}`}
                 />
               </div>
             </div>
@@ -792,11 +959,11 @@ export function BranchSettingsView({
             )}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ธนาคาร *</label>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ธนาคาร <span className="text-rose-500">*</span></label>
                 <select
                   value={formData.bankName}
                   onChange={(e) => handleChange("bankName", e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-semibold cursor-pointer focus:outline-emerald-500"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-semibold cursor-pointer focus:outline-emerald-500 ${bad("bankName")}`}
                 >
                   <option value="">-- เลือกธนาคาร --</option>
                   {THAI_BANKS.map((b) => (
@@ -810,7 +977,7 @@ export function BranchSettingsView({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">เลขที่บัญชี *</label>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">เลขที่บัญชี <span className="text-rose-500">*</span></label>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -818,21 +985,21 @@ export function BranchSettingsView({
                   placeholder="เช่น 123-4-56789-0"
                   value={formData.bankAccountNumber}
                   onChange={(e) => handleChange("bankAccountNumber", e.target.value.replace(/[^\d-]/g, "").slice(0, 15))}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)]"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)] ${bad("bankAccountNumber")}`}
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">หมายเลขพร้อมเพย์ (เบอร์โทร 10 หลัก / เลขบัตร 13 หลัก)</label>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">หมายเลขพร้อมเพย์ (เบอร์โทร 10 หลัก / เลขบัตร 13 หลัก) <span className="text-rose-500">*</span></label>
                 <input
                   type="text"
                   value={formData.promptpayNumber || ""}
                   onChange={(e) => handleChange("promptpayNumber", e.target.value.replace(/[^0-9]/g, ""))}
                   placeholder="เช่น 0812345678 หรือ 1234567890123"
                   maxLength={13}
-                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border text-xs font-mono text-[var(--foreground)] transition ${
+                  className={`${bad("promptpayNumber")} w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border text-xs font-mono text-[var(--foreground)] transition ${
                     formData.promptpayNumber && !isValidPromptPayTarget(formData.promptpayNumber)
                       ? "border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-500"
                       : "border-[var(--border)] focus:border-emerald-500"
@@ -850,12 +1017,12 @@ export function BranchSettingsView({
                 )}
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ชื่อบัญชีพร้อมเพย์</label>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ชื่อบัญชีพร้อมเพย์ <span className="text-rose-500">*</span></label>
                 <input
                   type="text"
                   value={formData.promptpayName || ""}
                   onChange={(e) => handleChange("promptpayName", e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] ${bad("promptpayName")}`}
                 />
               </div>
             </div>
@@ -871,7 +1038,7 @@ export function BranchSettingsView({
             {/* LINE OA / Slip2Go ตั้งโดยทีมผู้ดูแลระบบ (หน้า /dev) — ลูกค้าเห็นแค่สถานะ ไม่เห็นกุญแจ */}
             <div
               className={`p-4 rounded-2xl border space-y-1.5 ${
-                formData.lineChannelAccessToken && formData.lineChannelSecret
+                lineConnected
                   ? "bg-emerald-500/10 border-emerald-500/30"
                   : "bg-amber-500/10 border-amber-500/30"
               }`}
@@ -883,51 +1050,102 @@ export function BranchSettingsView({
                 </div>
                 <span
                   className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    formData.lineChannelAccessToken && formData.lineChannelSecret
+                    lineConnected
                       ? "bg-emerald-500 text-white"
                       : "bg-amber-500/20 text-amber-700 dark:text-amber-400"
                   }`}
                 >
-                  {formData.lineChannelAccessToken && formData.lineChannelSecret ? "เชื่อมต่อแล้ว" : "ยังไม่ได้เชื่อมต่อ"}
+                  {lineConnected ? "เชื่อมต่อแล้ว" : "ยังไม่ได้เชื่อมต่อ"}
                 </span>
               </div>
               <p className="text-[11px] text-[var(--muted)] leading-relaxed">
-                {formData.lineChannelAccessToken && formData.lineChannelSecret
+                {lineConnected
                   ? "ระบบส่งบิลแจ้งหนี้ ใบเสร็จ และรับแจ้งซ่อม / สลิปจากผู้เช่าผ่าน LINE OA ของหอได้แล้ว"
                   : "ยังไม่ได้เชื่อม LINE OA ของหอ — กรุณาติดต่อทีมผู้ดูแลระบบ PAKDEE เพื่อตั้งค่าการเชื่อมต่อให้"}
               </p>
               <p className="text-[10px] text-[var(--muted)]">การตั้งค่า LINE OA และระบบตรวจสลิป ดำเนินการโดยทีมผู้ดูแลระบบ PAKDEE</p>
             </div>
 
-            {/* Share LINE OA to Tenants Box */}
+            {/* LINE OA ของหอ: QR + LINE ID ให้ผู้เช่าเพิ่มเพื่อน (ข้อมูลจริงจาก LINE) */}
             <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-3 mt-4">
               <div className="flex items-center justify-between">
                 <div className="font-bold text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
                   <QrCode className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>ส่งต่อ LINE OA ให้ผู้เช่า (Share to Tenants)</span>
+                  <span>ให้ผู้เช่าเพิ่มเพื่อน LINE OA</span>
                 </div>
-                <span className="text-[10px] bg-emerald-500 text-white font-bold px-2 py-0.5 rounded-full">
-                  พร้อมใช้งาน
-                </span>
+                {oaInfo.connected && (
+                  <span className="text-[10px] bg-emerald-500 text-white font-bold px-2 py-0.5 rounded-full">พร้อมใช้งาน</span>
+                )}
               </div>
-              <p className="text-[11px] text-[var(--muted)]">
-                แชร์ลิงก์นี้ให้ผู้เช่าเพิ่มเพื่อน LINE OA เพื่อรับบิลแจ้งหนี้ แจ้งโอนเงิน และแจ้งซ่อมด้วยตนเอง
-              </p>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={`https://line.me/R/ti/p/@pakdee_${formData.branchName ? encodeURIComponent(formData.branchName) : "mansion"}`}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)] select-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => globalPopup.info("คัดลอกสำเร็จ", "คัดลอกลิงก์ส่งต่อ LINE OA ให้ผู้เช่าเรียบร้อยแล้ว!")}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0 transition cursor-pointer"
-                >
-                  คัดลอกลิงก์
-                </button>
-              </div>
+
+              {oaInfo.loading ? (
+                <p className="text-[11px] text-[var(--muted)]">กำลังดึงข้อมูล LINE OA…</p>
+              ) : oaInfo.connected && oaInfo.lineId ? (
+                <div className="flex flex-col sm:flex-row gap-4 items-center sm:items-start">
+                  {oaInfo.qr && (
+                    <img
+                      src={oaInfo.qr}
+                      alt={`QR เพิ่มเพื่อน ${oaInfo.lineId}`}
+                      className="w-40 h-40 rounded-xl bg-white p-2 border border-[var(--border)] shrink-0"
+                    />
+                  )}
+                  <div className="flex-1 min-w-0 space-y-3 w-full">
+                    <div className="flex items-center gap-2.5">
+                      {oaInfo.pictureUrl && (
+                        <img src={oaInfo.pictureUrl} alt="" className="w-9 h-9 rounded-full border border-[var(--border)]" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[var(--foreground)] truncate">{oaInfo.displayName || "LINE OA"}</div>
+                        <div className="text-[11px] text-[var(--muted)]">สแกน QR หรือค้นหา LINE ID ในแอป LINE</div>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--muted)] mb-1">LINE ID</label>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-sm font-mono font-bold text-[var(--foreground)] select-all">
+                          {oaInfo.lineId}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => copyWithPopup(oaInfo.lineId || "", " LINE ID ")}
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0 transition cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" /> คัดลอก
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={downloadQrCard}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" /> บันทึกรูป QR
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyWithPopup(oaInfo.addFriendUrl || "", "ลิงก์เพิ่มเพื่อน")}
+                        className="px-3 py-1.5 rounded-xl border border-[var(--border)] text-[var(--foreground)] text-xs font-semibold hover:bg-[var(--subtle)] transition cursor-pointer"
+                      >
+                        คัดลอกลิงก์เพิ่มเพื่อน
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[11px] text-[var(--muted)]">
+                    {oaInfo.error || "สาขานี้ยังไม่ได้เชื่อม LINE OA — QR และ LINE ID จะขึ้นที่นี่เมื่อทีมผู้ดูแลระบบตั้งค่าให้แล้ว"}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => loadOaInfo(true)}
+                    className="px-3 py-1.5 rounded-xl border border-[var(--border)] text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--subtle)] transition cursor-pointer shrink-0"
+                  >
+                    ลองใหม่
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1238,7 +1456,39 @@ export function BranchSettingsView({
         {activeTab === "permissions" && <StaffManager isOwner={isOwner} />}
 
 
-        <div className="mt-8 border-t border-[var(--border)] pt-5 flex justify-end">
+        {stepErrorTab === activeTab && stepErrors(activeTab).length > 0 && (
+          <div className="mt-6 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-400">
+            ยังกรอกไม่ครบ: {stepErrors(activeTab).join(" · ")}
+          </div>
+        )}
+        <div className="mt-8 border-t border-[var(--border)] pt-5 flex flex-wrap items-center justify-between gap-3">
+          {stepIdx !== -1 ? (
+            <div className="flex items-center gap-2">
+              {stepIdx > 0 && (
+                <button
+                  type="button"
+                  onClick={handlePrevStep}
+                  className="inline-flex items-center gap-1 px-4 py-2.5 rounded-xl border border-[var(--border)] text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--subtle)] transition cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  ย้อนกลับ
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleNextStep}
+                className="inline-flex items-center gap-1 px-4 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition cursor-pointer"
+              >
+                ถัดไป
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <span className="text-[11px] text-[var(--muted)]">
+                ขั้นตอน {stepIdx + 1}/{SETUP_STEPS.length}
+              </span>
+            </div>
+          ) : (
+            <span />
+          )}
         <button type="button"
           onClick={handleSave}
           className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold shadow-md shadow-emerald-500/20 transition cursor-pointer text-xs"

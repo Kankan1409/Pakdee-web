@@ -1048,6 +1048,8 @@ export const DatabaseService = {
       const existingIdx = currentAll.findIndex(
         (r) => (r.propertyId || "prop-1") === propId && r.roomNumber === rData.roomNumber
       );
+      // ห้องเลขนี้มีอยู่แล้ว → ข้าม (เดิมเขียนทับเป็นห้องว่าง → ผู้เช่า/สถานะของห้องเดิมหาย — 2026-12-04)
+      if (existingIdx >= 0) continue;
 
       const newRoom: Room = {
         id: existingIdx >= 0 ? currentAll[existingIdx].id : nextShortId("R", currentAll.map((r) => r.id)),

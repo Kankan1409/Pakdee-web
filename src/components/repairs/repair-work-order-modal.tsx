@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { RepairItem, Room } from "@/types/dormitory";
 import { Copy, Printer, Wrench, X } from "lucide-react";
+import { copyText } from "@/lib/copy-text";
 
 /** วันที่แจ้ง/เสร็จ: ข้อมูลจากฐานเป็น ISO → แสดงแบบไทย, ถ้าเป็นข้อความไทยอยู่แล้วแสดงตามเดิม */
 function parseRepairDate(value?: string): Date | null {
@@ -139,11 +140,10 @@ export function RepairWorkOrderModal({
   };
 
   const copyForTechnician = async () => {
-    try {
-      await navigator.clipboard.writeText(workOrderText(draft, reporter, branchName));
+    if (await copyText(workOrderText(draft, reporter, branchName))) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
       window.prompt("คัดลอกข้อความนี้ไปส่งช่าง:", workOrderText(draft, reporter, branchName));
     }
   };

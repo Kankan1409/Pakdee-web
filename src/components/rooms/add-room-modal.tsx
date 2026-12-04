@@ -24,9 +24,43 @@ interface AddRoomModalProps {
     status: RoomStatus;
   }[]) => Promise<void> | void;
   roomTypes?: RoomTypeConfig[];
+  /** เลขห้องที่มีอยู่แล้วในสาขา — โหมดหลายห้องจะข้ามให้ (ไม่เขียนทับ) */
+  existingRoomNumbers?: string[];
 }
 
-export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, roomTypes= defaultRoomTypes, }: AddRoomModalProps) {
+/**
+ * เลขห้องโหมดหลายชั้น = คำนำหน้าของชั้น + ลำดับห้อง (ผู้ใช้กำหนดเอง — ไม่มีตัวเลือกรูปแบบ)
+ * - คำนำหน้าเป็นตัวอักษร: A + 1–10 → A1 … A10
+ * - คำนำหน้าลงท้ายด้วยตัวเลข: ลำดับเติม 0 ให้ครบ 2 หลัก → 1 + 1–10 → 101 … 110 (ไม่งั้น 11 กับ 1+1 ซ้ำกัน)
+ * - คำนำหน้าว่าง: ลำดับล้วน 1 … 10
+ */
+export function buildBatchRoomNumbers(opts: {
+  /** คำนำหน้าเดียวทุกชั้น หรือแยกตามชั้น (เช่น ชั้น 1 = A, ชั้น 2 = B) */
+  prefix: string | ((floor: number) => string);
+  floorFrom: number;
+  floorTo: number;
+  roomFrom: number;
+  roomTo: number;
+  /** ช่วงลำดับห้องแยกตามชั้น (ชั้นละไม่เท่ากัน) — ไม่ส่ง = ใช้ roomFrom/roomTo ทุกชั้น */
+  rangeOf?: (floor: number) => { from: number; to: number };
+}): { floor: number; roomNumber: string }[] {
+  const out: { floor: number; roomNumber: string }[] = [];
+  const f1 = Math.min(opts.floorFrom, opts.floorTo);
+  const f2 = Math.max(opts.floorFrom, opts.floorTo);
+  for (let fl = f1; fl <= f2; fl++) {
+    const range = opts.rangeOf ? opts.rangeOf(fl) : { from: opts.roomFrom, to: opts.roomTo };
+    const r1 = Math.min(range.from, range.to);
+    const r2 = Math.max(range.from, range.to);
+    const prefix = typeof opts.prefix === "function" ? opts.prefix(fl) : opts.prefix;
+    const pad = /\d$/.test(prefix) ? 2 : 0;
+    for (let i = r1; i <= r2; i++) {
+      out.push({ floor: fl, roomNumber: `${prefix}${String(i).padStart(pad, "0")}` });
+    }
+  }
+  return out;
+}
+
+export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, roomTypes= defaultRoomTypes, existingRoomNumbers = [] }: AddRoomModalProps) {
   const activeRoomTypes = roomTypes && roomTypes.length > 0 ? roomTypes : defaultRoomTypes;
   const defaultTypeObj = activeRoomTypes.find((r) => r.isDefault) || activeRoomTypes[0];
   const [mode, setMode] = useState<"single" | "batch">("single");
@@ -58,12 +92,77 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
     }
   };
 
-  // Batch Mode
+  // Batch Mode: หลายชั้น × หลายห้องในครั้งเดียว (ผู้ใช้ขอ 2026-12-04 — เดิมได้ทีละชั้น)
   const [batchPrefix, setBatchPrefix] = useState<string>("");
+  const [floorFrom, setFloorFrom] = useState<number | "">(1);
+  const [floorTo, setFloorTo] = useState<number | "">(1);
   const [batchStart, setBatchStart] = useState<number | "">(1);
-  const [batchEnd, setBatchEnd] = useState<number | "">(6);
+  const [batchEnd, setBatchEnd] = useState<number | "">(10);
+  // คำนำหน้าแยกชั้น (ผู้ใช้ขอ: ชั้น 2 เป็น B) — ไม่ได้แก้ = ใช้คำนำหน้าหลัก
+  const [floorPrefixes, setFloorPrefixes] = useState<Record<number, string>>({});
+  // ช่วงลำดับห้องแยกชั้น (ผู้ใช้ขอ: แต่ละชั้นจำนวนห้องไม่เท่ากัน) — ไม่ได้แก้ = ใช้ช่วงหลัก
+  const [floorRanges, setFloorRanges] = useState<Record<number, { from?: number | ""; to?: number | "" }>>({});
+  // ประเภทห้อง + ราคา แยกชั้น (ผู้ใช้ขอ: ชั้น 1 แอร์ราคาหนึ่ง ชั้น 2 แอร์อีกราคา ชั้น 3 พัดลม) — ไม่ได้แก้ = ใช้ค่าทุกชั้น
+  const [floorRooms, setFloorRooms] = useState<Record<number, { type?: string; monthly?: number | ""; daily?: number | "" }>>({});
+  useEffect(() => {
+    if (isOpen) {
+      setFloorPrefixes({});
+      setFloorRanges({});
+      setFloorRooms({});
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const MAX_BATCH = 300;
+  // คำนำหน้าของชั้น: แก้รายชั้น → คำนำหน้าทุกชั้น · ว่าง = ไม่มีคำนำหน้า (ผู้ใช้ขอ 2026-12-04)
+  const defaultPrefixOf = (_fl: number) => batchPrefix.trim();
+  const prefixOfFloor = (fl: number) => (floorPrefixes[fl] ?? defaultPrefixOf(fl)).trim();
+  const rangeOfFloor = (fl: number) => {
+    const o = floorRanges[fl] || {};
+    const from = Number(o.from !== undefined ? o.from : batchStart) || 1;
+    const to = Number(o.to !== undefined ? o.to : batchEnd) || from;
+    return { from, to };
+  };
+  const typeOfFloor = (fl: number) => floorRooms[fl]?.type ?? type;
+  const monthlyOfFloor = (fl: number) => (floorRooms[fl]?.monthly !== undefined ? floorRooms[fl]!.monthly! : monthlyRate);
+  const dailyOfFloor = (fl: number) => (floorRooms[fl]?.daily !== undefined ? floorRooms[fl]!.daily! : dailyRate);
+  const setFloorType = (fl: number, typeName: string) => {
+    const matched = activeRoomTypes.find((r) => r.name === typeName);
+    setFloorRooms((p) => ({
+      ...p,
+      [fl]: {
+        ...(p[fl] || {}),
+        type: typeName,
+        ...(matched ? { monthly: matched.monthlyRate, daily: matched.dailyRate } : {}),
+      },
+    }));
+  };
+  const setFloorPrice = (fl: number, key: "monthly" | "daily", v: string) =>
+    setFloorRooms((p) => ({ ...p, [fl]: { ...(p[fl] || {}), [key]: v === "" ? "" : Number(v) } }));
+  const floorRoomEdited = (fl: number) =>
+    typeOfFloor(fl) !== type || Number(monthlyOfFloor(fl)) !== Number(monthlyRate) || Number(dailyOfFloor(fl)) !== Number(dailyRate);
+  const setFloorRange = (fl: number, key: "from" | "to", v: string) =>
+    setFloorRanges((p) => ({ ...p, [fl]: { ...(p[fl] || {}), [key]: v === "" ? "" : Number(v) } }));
+  const batchPlan = buildBatchRoomNumbers({
+    prefix: prefixOfFloor,
+    rangeOf: rangeOfFloor,
+    floorFrom: Number(floorFrom) || 1,
+    floorTo: Number(floorTo) || Number(floorFrom) || 1,
+    roomFrom: Number(batchStart) || 1,
+    roomTo: Number(batchEnd) || Number(batchStart) || 1,
+  });
+  // เลขซ้ำกันเองในชุดนี้ (เช่น แบบไม่มีเลขชั้น + ทุกชั้นคำนำหน้าเดียวกัน → A1 ซ้ำทุกชั้น)
+  const dupNumbers = Array.from(
+    batchPlan.reduce((m, r) => m.set(r.roomNumber, (m.get(r.roomNumber) || 0) + 1), new Map<string, number>())
+  ).filter(([, n]) => n > 1).map(([no]) => no);
+  const existingSet = new Set(existingRoomNumbers);
+  const batchNew = batchPlan.filter((r) => !existingSet.has(r.roomNumber));
+  const batchSkipped = batchPlan.length - batchNew.length;
+  const batchByFloor = Array.from(new Set(batchPlan.map((r) => r.floor))).map((fl) => {
+    const list = batchPlan.filter((r) => r.floor === fl);
+    return { floor: fl, first: list[0]?.roomNumber, last: list[list.length - 1]?.roomNumber, count: list.length };
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,19 +194,14 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
         status: RoomStatus;
       }[] = [];
 
-      const start = Number(batchStart) || 1;
-      const end = Number(batchEnd) || start;
-      const safeFloor = Number(floor) || 1;
-      const safeMonthly = Number(monthlyRate) || 0;
-      const safeDaily = Number(dailyRate) || 0;
-      for (let i = start; i <= end; i++) {
-        const num = `${batchPrefix}${i < 10 ? i : i}`;
+      if (batchPlan.length > MAX_BATCH || dupNumbers.length > 0) return;
+      for (const item of batchNew) {
         batchList.push({
-          roomNumber: num,
-          floor: safeFloor,
-          type,
-          monthlyRate: safeMonthly,
-          dailyRate: safeDaily,
+          roomNumber: item.roomNumber,
+          floor: item.floor,
+          type: typeOfFloor(item.floor),
+          monthlyRate: Number(monthlyOfFloor(item.floor)) || 0,
+          dailyRate: Number(dailyOfFloor(item.floor)) || 0,
           status: "vacant" as RoomStatus,
         });
       }
@@ -132,7 +226,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-      <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-md shadow-2xl overflow-hidden">
+      <div className={`bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full ${mode === "batch" ? "max-w-2xl" : "max-w-md"} shadow-2xl max-h-[92vh] overflow-y-auto`}>
         <div className="flex items-center justify-between p-4 border-b border-[var(--border)] bg-[var(--subtle)]">
           <div className="flex items-center gap-2">
             <Building className="w-4 h-4 text-emerald-600" />
@@ -204,24 +298,33 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
             </div>
           ) : (
             <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ชั้นที่ตั้ง *</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="20"
-                  value={floor}
-                  placeholder="เช่น 1"
-                  onChange={(e) => {
-                    setFloor(e.target.value === "" ? "" : Number(e.target.value));
-                  }}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
-                />
-              </div>
-
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">คำนำหน้าห้อง</label>
+                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">จากชั้น *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="99"
+                    value={floorFrom}
+                    placeholder="เช่น 1"
+                    onChange={(e) => setFloorFrom(e.target.value === "" ? "" : Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">ถึงชั้น *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="99"
+                    value={floorTo}
+                    placeholder="เช่น 3"
+                    onChange={(e) => setFloorTo(e.target.value === "" ? "" : Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">คำนำหน้า (ทุกชั้น)</label>
                   <input
                     type="text"
                     maxLength={5}
@@ -231,10 +334,15 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                     className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">เริ่มจากห้อง</label>
+                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">เริ่มลำดับ (ทุกชั้น) *</label>
                   <input
                     type="number"
+                    min="1"
+                    max="99"
                     value={batchStart}
                     placeholder="เช่น 1"
                     onChange={(e) => setBatchStart(e.target.value === "" ? "" : Number(e.target.value))}
@@ -242,60 +350,195 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">ถึงห้อง</label>
+                  <label className="block text-xs font-medium text-[var(--muted)] mb-1">ถึงลำดับ (ทุกชั้น) *</label>
                   <input
                     type="number"
+                    min="1"
+                    max="99"
                     value={batchEnd}
-                    placeholder="เช่น 6"
+                    placeholder="เช่น 10"
                     onChange={(e) => setBatchEnd(e.target.value === "" ? "" : Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
                   />
                 </div>
               </div>
+
+              {/* ตัวอย่างเลขห้องที่จะสร้าง */}
+              <div className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-1">
+                <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                  ตัวอย่างเลขห้อง · {batchByFloor.length} ชั้น · รวม {batchPlan.length} ห้อง
+                </div>
+                <div className="text-[10px] text-[var(--muted)]">เลขห้อง = คำนำหน้า + ลำดับ · แก้คำนำหน้า ช่วงห้อง ประเภทห้อง และราคา แยกแต่ละชั้นได้</div>
+                <div className="max-h-80 overflow-y-auto space-y-1.5 pt-1">
+                  {batchByFloor.map((fl) => (
+                    <div key={fl.floor} className="p-2 rounded-lg bg-[var(--card)]/60 border border-[var(--border)] space-y-1.5">
+                    <div className="flex items-center gap-2 text-[11px] text-[var(--foreground)]">
+                      <span className="w-10 shrink-0">ชั้น {fl.floor}</span>
+                      <input
+                        type="text"
+                        maxLength={5}
+                        aria-label={`คำนำหน้าชั้น ${fl.floor}`}
+                        value={floorPrefixes[fl.floor] ?? defaultPrefixOf(fl.floor)}
+                        placeholder="ไม่มี"
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setFloorPrefixes((p) => ({ ...p, [fl.floor]: v }));
+                        }}
+                        className={`w-14 px-2 py-1 rounded-lg border text-[11px] font-mono text-center bg-[var(--card)] ${
+                          floorPrefixes[fl.floor] !== undefined && floorPrefixes[fl.floor] !== defaultPrefixOf(fl.floor)
+                            ? "border-emerald-500"
+                            : "border-[var(--border)]"
+                        }`}
+                      />
+                      <input
+                        type="number"
+                        min="1"
+                        max="99"
+                        aria-label={`เริ่มลำดับ ชั้น ${fl.floor}`}
+                        value={floorRanges[fl.floor]?.from !== undefined ? floorRanges[fl.floor]!.from : batchStart}
+                        onChange={(e) => setFloorRange(fl.floor, "from", e.target.value)}
+                        className={`w-12 px-1 py-1 rounded-lg border text-[11px] font-mono text-center bg-[var(--card)] ${
+                          floorRanges[fl.floor]?.from !== undefined && floorRanges[fl.floor]!.from !== batchStart
+                            ? "border-emerald-500"
+                            : "border-[var(--border)]"
+                        }`}
+                      />
+                      <span className="text-[var(--muted)]">–</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="99"
+                        aria-label={`ถึงลำดับ ชั้น ${fl.floor}`}
+                        value={floorRanges[fl.floor]?.to !== undefined ? floorRanges[fl.floor]!.to : batchEnd}
+                        onChange={(e) => setFloorRange(fl.floor, "to", e.target.value)}
+                        className={`w-12 px-1 py-1 rounded-lg border text-[11px] font-mono text-center bg-[var(--card)] ${
+                          floorRanges[fl.floor]?.to !== undefined && floorRanges[fl.floor]!.to !== batchEnd
+                            ? "border-emerald-500"
+                            : "border-[var(--border)]"
+                        }`}
+                      />
+                      <span className="font-mono">
+                        {fl.first}
+                        {fl.count > 1 ? ` – ${fl.last}` : ""}
+                      </span>
+                      <span className="text-[10px] text-[var(--muted)]">({fl.count})</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-[var(--foreground)] pl-12">
+                      <select
+                        aria-label={`ประเภทห้อง ชั้น ${fl.floor}`}
+                        value={typeOfFloor(fl.floor)}
+                        onChange={(e) => setFloorType(fl.floor, e.target.value)}
+                        className={`flex-1 min-w-0 px-2 py-1 rounded-lg border text-[11px] bg-[var(--card)] cursor-pointer ${
+                          typeOfFloor(fl.floor) !== type ? "border-emerald-500" : "border-[var(--border)]"
+                        }`}
+                      >
+                        {activeRoomTypes.map((rt) => (
+                          <option key={rt.id} value={rt.name}>
+                            {rt.name}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-[var(--muted)] shrink-0">เดือน ฿</span>
+                      <input
+                        type="number"
+                        min="0"
+                        aria-label={`ค่าเช่ารายเดือน ชั้น ${fl.floor}`}
+                        value={monthlyOfFloor(fl.floor)}
+                        onChange={(e) => setFloorPrice(fl.floor, "monthly", e.target.value)}
+                        className={`w-20 px-2 py-1 rounded-lg border text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400 bg-[var(--card)] ${
+                          Number(monthlyOfFloor(fl.floor)) !== Number(monthlyRate) ? "border-emerald-500" : "border-[var(--border)]"
+                        }`}
+                      />
+                      <span className="text-[var(--muted)] shrink-0">วัน ฿</span>
+                      <input
+                        type="number"
+                        min="0"
+                        aria-label={`ค่าเช่ารายวัน ชั้น ${fl.floor}`}
+                        value={dailyOfFloor(fl.floor)}
+                        onChange={(e) => setFloorPrice(fl.floor, "daily", e.target.value)}
+                        className={`w-16 px-2 py-1 rounded-lg border text-[11px] font-mono bg-[var(--card)] ${
+                          Number(dailyOfFloor(fl.floor)) !== Number(dailyRate) ? "border-emerald-500" : "border-[var(--border)]"
+                        }`}
+                      />
+                      {floorRoomEdited(fl.floor) && (
+                        <button
+                          type="button"
+                          onClick={() => setFloorRooms((p) => { const n = { ...p }; delete n[fl.floor]; return n; })}
+                          className="text-[10px] text-[var(--muted)] hover:text-[var(--foreground)] underline shrink-0 cursor-pointer"
+                        >
+                          คืนค่าเริ่มต้น
+                        </button>
+                      )}
+                    </div>
+                    </div>
+                  ))}
+                </div>
+                {dupNumbers.length > 0 && (
+                  <div className="text-[11px] text-rose-600 dark:text-rose-400">
+                    เลขห้องซ้ำกัน ({dupNumbers.slice(0, 5).join(", ")}{dupNumbers.length > 5 ? " …" : ""}) — ตั้งคำนำหน้าแต่ละชั้นให้ต่างกัน
+                  </div>
+                )}
+                {batchSkipped > 0 && (
+                  <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                    ข้าม {batchSkipped} ห้องที่มีอยู่แล้ว (ไม่เขียนทับ)
+                  </div>
+                )}
+                {batchPlan.length > MAX_BATCH && (
+                  <div className="text-[11px] text-rose-600 dark:text-rose-400">
+                    สร้างได้ครั้งละไม่เกิน {MAX_BATCH} ห้อง
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-medium text-[var(--muted)] mb-1">ประเภทห้อง *</label>
-            <select
-              value={type}
-              onChange={(e) => handleTypeChange(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-semibold cursor-pointer"
-            >
-              {activeRoomTypes.map((rt) => (
-                <option key={rt.id} value={rt.name}>
-                  {rt.name} (฿{Number(rt.monthlyRate || 0).toLocaleString()} / ด.)
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
+          {/* โหมดหลายห้อง: ประเภท/ราคาตั้งในแถวของแต่ละชั้นแล้ว — ไม่ต้องมีช่องรวม (ผู้ใช้ขอ 2026-12-04) */}
+          {mode === "single" && (
+          <>
             <div>
-              <label className="block text-xs font-medium text-[var(--muted)] mb-1">ค่าเช่ารายเดือน (บาท) *</label>
-              <input
-                type="number"
-                min="0"
-                required
-                value={monthlyRate}
-                placeholder="0"
-                onChange={(e) => setMonthlyRate(e.target.value === "" ? "" : Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-bold text-emerald-600 dark:text-emerald-400"
-              />
+              <label className="block text-xs font-medium text-[var(--muted)] mb-1">ประเภทห้อง *</label>
+              <select
+                value={type}
+                onChange={(e) => handleTypeChange(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] font-semibold cursor-pointer"
+              >
+                {activeRoomTypes.map((rt) => (
+                  <option key={rt.id} value={rt.name}>
+                    {rt.name} (฿{Number(rt.monthlyRate || 0).toLocaleString()} / ด.)
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[var(--muted)] mb-1">ค่าเช่ารายวัน (บาท)</label>
-              <input
-                type="number"
-                min="0"
-                value={dailyRate}
-                placeholder="0"
-                onChange={(e) => setDailyRate(e.target.value === "" ? "" : Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ค่าเช่ารายเดือน (บาท) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  value={monthlyRate}
+                  placeholder="0"
+                  onChange={(e) => setMonthlyRate(e.target.value === "" ? "" : Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-bold text-emerald-600 dark:text-emerald-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ค่าเช่ารายวัน (บาท)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={dailyRate}
+                  placeholder="0"
+                  onChange={(e) => setDailyRate(e.target.value === "" ? "" : Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
+                />
+              </div>
             </div>
-          </div>
+
+          </>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border)]">
             <button
@@ -307,13 +550,13 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || (mode === "batch" && (batchNew.length === 0 || batchPlan.length > MAX_BATCH || dupNumbers.length > 0))}
               className="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting
                 ? "กำลังบันทึก..."
                 : mode === "batch"
-                ? `บันทึกห้องพัก ${Math.max(0, (Number(batchEnd) || 0) - (Number(batchStart) || 0) + 1)} ห้อง`
+                ? `บันทึกห้องพัก ${batchNew.length} ห้อง`
                 : "บันทึกห้องพัก"}
             </button>
           </div>

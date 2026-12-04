@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { BroadcastItem, Room } from "@/types/dormitory";
+import { copyText } from "@/lib/copy-text";
 import {
   Send,
   Zap,
@@ -52,11 +53,12 @@ export function BroadcastLineView({
 
   const inviteLink = `https://line.me/R/ti/p/${lineChannelId.startsWith("@") ? lineChannelId : "@" + lineChannelId}`;
 
-  const handleCopyLink = () => {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(inviteLink);
+  const handleCopyLink = async () => {
+    if (await copyText(inviteLink)) {
       setIsCopied(true);
       setTimeout(() => setIsCopied(false), 2500);
+    } else {
+      window.prompt("คัดลอกลิงก์นี้:", inviteLink);
     }
   };
 

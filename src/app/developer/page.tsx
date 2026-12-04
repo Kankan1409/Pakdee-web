@@ -28,6 +28,7 @@ import {
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { expandChange } from "@/lib/audit-log";
 import { BillingPanel } from "./billing-panel";
+import { copyText } from "@/lib/copy-text";
 
 /**
  * หน้าผู้ดูแลระบบ PAKDEE (Developer Console) — /developer
@@ -563,11 +564,10 @@ export default function DeveloperConsolePage() {
   };
 
   const copySetupSql = async () => {
-    try {
-      await navigator.clipboard.writeText(setupSql);
+    if (await copyText(setupSql)) {
       setSqlCopied(true);
       setTimeout(() => setSqlCopied(false), 2000);
-    } catch {
+    } else {
       setModalError("คัดลอกอัตโนมัติไม่ได้ — เปิดไฟล์ docs/setup_new_database.sql แล้วคัดลอกเอง");
     }
   };
@@ -694,10 +694,9 @@ export default function DeveloperConsolePage() {
 
   const copyWebhook = async () => {
     if (!data?.webhookUrl) return;
-    try {
-      await navigator.clipboard.writeText(data.webhookUrl);
+    if (await copyText(data.webhookUrl)) {
       showToast("คัดลอก Webhook URL แล้ว");
-    } catch {
+    } else {
       window.prompt("คัดลอก Webhook URL:", data.webhookUrl);
     }
   };
