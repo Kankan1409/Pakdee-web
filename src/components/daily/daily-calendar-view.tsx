@@ -156,9 +156,18 @@ export function DailyCalendarView({
                       <span>
                         ค่าห้อง: <strong className="text-[var(--foreground)]">{formatCurrency(b.totalRoomPrice)}</strong>
                       </span>
+                      {b.bookingFeePaidAt && Number(b.bookingFee) > 0 && (
+                        <>
+                          <span>•</span>
+                          <span>
+                            จ่ายค่าจองแล้ว: <strong className="text-blue-600 dark:text-blue-400">{formatCurrency(Number(b.bookingFee))}</strong>
+                          </span>
+                        </>
+                      )}
                       <span>•</span>
                       <span>
                         มัดจำ: <strong className="text-amber-600 dark:text-amber-400">{formatCurrency(b.keyDeposit)}</strong>
+                        {b.checkInPaidAt ? " (รับแล้ว)" : " (เก็บตอนเช็คอิน)"}
                       </span>
                     </div>
                   </div>

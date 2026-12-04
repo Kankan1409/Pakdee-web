@@ -20,6 +20,9 @@ import {
   Droplets,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { DailyPayMethod, PayMethodPicker } from "@/components/dashboard/daily-checkin-modal";
+import { dailyCheckoutAmounts } from "@/lib/daily-payments";
+export { dailyCheckoutAmounts };
 
 interface DailyCheckoutModalProps {
   isOpen: boolean;
@@ -32,7 +35,7 @@ interface DailyCheckoutModalProps {
     booking: DailyBooking;
     extraCharges: number;
     extraNote: string;
-    paymentMethod: "promptpay" | "cash";
+    paymentMethod: DailyPayMethod;
     electricPrev?: number;
     electricCurr?: number;
     waterPrev?: number;
@@ -56,7 +59,7 @@ export function DailyCheckoutModal({
 }: DailyCheckoutModalProps) {
   const [extraCharges, setExtraCharges] = useState<number>(0);
   const [extraNote, setExtraNote] = useState<string>("");
-  const [paymentMethod, setPaymentMethod] = useState<"promptpay" | "cash">("promptpay");
+  const [paymentMethod, setPaymentMethod] = useState<DailyPayMethod>("cash");
   const [elecPrev, setElecPrev] = useState<number | "">(0);
   const [elecCurr, setElecCurr] = useState<number | "">(0);
   const [waterPrev, setWaterPrev] = useState<number | "">(0);
@@ -68,7 +71,7 @@ export function DailyCheckoutModal({
     if (booking) {
       setExtraCharges(0);
       setExtraNote("");
-      setPaymentMethod("promptpay");
+      setPaymentMethod("cash");
 
       setIsSubmitting(false);
 
@@ -83,10 +86,8 @@ export function DailyCheckoutModal({
 
   if (!isOpen || !booking) return null;
 
-  const totalRoomPrice = Number(booking.totalRoomPrice || (booking.dailyRate * (booking.nights || 1)) || 0);
-  const keyDeposit = Number(booking.keyDeposit || 0);
-  const roomDeposit = Number(booking.roomDeposit || 0);
-  const totalDeposit = keyDeposit + roomDeposit;
+  const amounts = dailyCheckoutAmounts(booking, Number(extraCharges) || 0);
+  const totalRoomPrice = amounts.roomTotal;
 
   const elecPrevNum = elecPrev === "" ? 0 : Number(elecPrev);
   const elecCurrNum = elecCurr === "" ? elecPrevNum : Number(elecCurr);
@@ -99,7 +100,7 @@ export function DailyCheckoutModal({
   const waterCost = waterUnitsUsed * waterRate;
 
   const totalUtilityCost = elecCost + waterCost;
-  const grandTotal = totalRoomPrice + (Number(extraCharges) || 0) + (chargeUtilities ? totalUtilityCost : 0);
+  const grandTotal = amounts.collect + (chargeUtilities ? totalUtilityCost : 0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,9 +200,14 @@ export function DailyCheckoutModal({
                   {booking.nights || 1} คืน x {formatCurrency(booking.dailyRate || 0)}
                 </div>
               </div>
-              <span className="font-bold text-sm text-[var(--foreground)]">
-                {formatCurrency(totalRoomPrice)}
-              </span>
+              <div className="text-right">
+                <div className="font-bold text-sm text-[var(--foreground)]">{formatCurrency(totalRoomPrice)}</div>
+                {amounts.paidAtCheckIn ? (
+                  <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">✓ ชำระครบแล้ว (จอง + เช็คอิน)</div>
+                ) : amounts.feePaid > 0 ? (
+                  <div className="text-[10px] text-emerald-600 dark:text-emerald-400">หักค่าจองแล้ว {formatCurrency(amounts.feePaid)} · เหลือ {formatCurrency(amounts.roomDue)}</div>
+                ) : null}
+              </div>
             </div>
 
             {/* Additional Services / Damages / Minibar */}
@@ -215,7 +221,7 @@ export function DailyCheckoutModal({
                   <input
                     type="number"
                     min="0"
-                    step="10"
+                    step="any"
                     value={extraCharges === 0 ? "" : extraCharges}
                     onChange={(e) => setExtraCharges(Math.max(0, Number(e.target.value) || 0))}
                     placeholder="0"
@@ -322,24 +328,37 @@ export function DailyCheckoutModal({
               </p>
             </div>
 
-            {/* Deposit Refund Reminder */}
+            {/* คืนมัดจำ (หักค่าบริการเสริม/ค่าเสียหายจากมัดจำก่อน) */}
             <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2.5">
               <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div className="flex-1 leading-snug">
-                <div className="font-bold text-amber-900 dark:text-amber-200">
-                  เงินมัดจำรวมที่ต้องคืนลูกค้า: {formatCurrency(totalDeposit)}
+              <div className="flex-1 leading-snug space-y-0.5">
+                <div className="flex justify-between text-[11px] text-amber-800/90 dark:text-amber-300/90">
+                  <span>{amounts.paidAtCheckIn ? "มัดจำคีย์การ์ด/กุญแจ (เก็บตอนเช็คอิน)" : "เงินมัดจำ"}</span>
+                  <span className="font-semibold">{formatCurrency(amounts.keyDeposit)}</span>
                 </div>
-                <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 mt-0.5">
-                  (มัดจำห้อง {formatCurrency(roomDeposit)} + มัดจำคีย์การ์ด {formatCurrency(keyDeposit)}) กรุณาคืนเงินมัดจำให้ลูกค้าเมื่อตรวจรับห้องเรียบร้อย
-                </p>
+                {amounts.covered > 0 && (
+                  <div className="flex justify-between text-[11px] text-rose-600 dark:text-rose-400">
+                    <span>หัก ค่าบริการเสริม/ค่าเสียหาย</span>
+                    <span className="font-semibold">−{formatCurrency(amounts.covered)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between pt-1 border-t border-amber-500/25 font-bold text-amber-900 dark:text-amber-200">
+                  <span>คืนมัดจำให้ลูกค้า</span>
+                  <span>{formatCurrency(amounts.refund)}</span>
+                </div>
+                {amounts.paidAtCheckIn && (
+                  <p className="text-[10px] text-amber-800/70 dark:text-amber-300/70">บันทึกเป็นรายจ่าย "คืนมัดจำ" ในบัญชีอัตโนมัติ</p>
+                )}
               </div>
             </div>
 
             {/* Total Revenue Banner & Itemized Breakdown */}
             <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-transparent border border-emerald-500/30 space-y-2">
               <div className="flex justify-between items-center text-xs">
-                <span className="text-[var(--muted)]">ค่าห้องพัก ({booking.nights || 1} คืน)</span>
-                <span className="font-semibold text-[var(--foreground)]">{formatCurrency(totalRoomPrice)}</span>
+                <span className="text-[var(--muted)]">
+                  {amounts.paidAtCheckIn ? "ค่าห้องพัก (จ่ายครบแล้ว)" : `ค่าห้องพักคงเหลือ (${booking.nights || 1} คืน)`}
+                </span>
+                <span className="font-semibold text-[var(--foreground)]">{formatCurrency(amounts.roomDue)}</span>
               </div>
               {chargeUtilities && elecUnitsUsed > 0 && (
                 <div className="flex justify-between items-center text-xs text-amber-600 dark:text-amber-400">
@@ -359,13 +378,19 @@ export function DailyCheckoutModal({
                   <span className="font-semibold">+{formatCurrency(Number(extraCharges))}</span>
                 </div>
               )}
+              {amounts.covered > 0 && (
+                <div className="flex justify-between items-center text-xs text-emerald-600 dark:text-emerald-400">
+                  <span>หักจากมัดจำแล้ว</span>
+                  <span className="font-semibold">−{formatCurrency(amounts.covered)}</span>
+                </div>
+              )}
               <div className="pt-2 border-t border-emerald-500/20 flex items-center justify-between">
                 <div>
                   <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
-                    ยอดรวมที่เก็บจากลูกค้า (บันทึกรายรับ)
+                    ยอดที่ต้องเก็บเพิ่มจากลูกค้า (บันทึกรายรับ)
                   </div>
                   <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
-                    ลงในหน้าใบแจ้งหนี้เป็นสถานะ "ชำระแล้ว" อัตโนมัติ
+                    {grandTotal > 0 ? 'ลงในหน้าใบแจ้งหนี้เป็นสถานะ "ชำระแล้ว" อัตโนมัติ' : "ไม่มียอดเก็บเพิ่ม"}
                   </div>
                 </div>
                 <div className="text-xl font-black text-emerald-600 dark:text-emerald-400">
@@ -380,33 +405,7 @@ export function DailyCheckoutModal({
             <label className="block font-semibold mb-2 text-[var(--foreground)]">
               ช่องทางการรับเงิน <span className="text-rose-500">*</span>
             </label>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod("promptpay")}
-                className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border transition font-medium cursor-pointer ${
-                  paymentMethod === "promptpay"
-                    ? "bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs"
-                    : "bg-[var(--subtle)] border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)]"
-                }`}
-              >
-                <QrCode className="w-4 h-4 text-emerald-600" />
-                <span>สแกน QR พร้อมเพย์</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod("cash")}
-                className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border transition font-medium cursor-pointer ${
-                  paymentMethod === "cash"
-                    ? "bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs"
-                    : "bg-[var(--subtle)] border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)]"
-                }`}
-              >
-                <Banknote className="w-4 h-4 text-emerald-600" />
-                <span>เงินสด (Cash)</span>
-              </button>
-            </div>
+            <PayMethodPicker value={paymentMethod} onChange={setPaymentMethod} />
           </div>
 
           {/* Action Buttons */}
@@ -432,7 +431,11 @@ export function DailyCheckoutModal({
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>ยืนยันรับเงิน & เช็คเอาท์ ({formatCurrency(grandTotal)})</span>
+                  <span>
+                    ยืนยันเช็คเอาท์
+                    {grandTotal > 0 ? ` · เก็บ ${formatCurrency(grandTotal)}` : ""}
+                    {amounts.refund > 0 ? ` · คืนมัดจำ ${formatCurrency(amounts.refund)}` : ""}
+                  </span>
                 </>
               )}
             </button>

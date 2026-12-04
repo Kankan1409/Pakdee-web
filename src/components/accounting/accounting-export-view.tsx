@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { formatCurrency, formatDateThai } from "@/lib/utils";
 import { AddExpenseModal } from "./add-expense-modal";
+import { isDailyInvoice } from "@/lib/daily-payments";
 
 interface AccountingExportViewProps {
   invoices: Invoice[];
@@ -57,21 +58,35 @@ export function AccountingExportView({
 
   // Financial calculations
   const paidInvoices = invoices.filter((i) => i.status === "paid");
-  const totalRevenue = paidInvoices.reduce((acc, i) => acc + i.totalAmount, 0);
-  const totalExpense = expenses.reduce((acc, e) => acc + e.amount, 0);
+  // มัดจำ/เงินประกันเป็นเงินที่ต้องคืน: คืนแล้วหักออกจากหมวดมัดจำ (รายรับ) ไม่นับเป็นรายจ่าย
+  // (ผู้ใช้ถาม 2026-12-04 "คืนมัดจำแล้วตรงนี้ไม่หายหรอ") — กำไรสุทธิเท่าเดิม
+  const depositRefunds = expenses.filter((e) => e.category === "deposit_refund").reduce((acc, e) => acc + e.amount, 0);
+  const operatingExpenses = expenses.filter((e) => e.category !== "deposit_refund");
+  const totalRevenue = paidInvoices.reduce((acc, i) => acc + i.totalAmount, 0) - depositRefunds;
+  const totalExpense = operatingExpenses.reduce((acc, e) => acc + e.amount, 0);
   const netProfit = totalRevenue - totalExpense;
 
-  // แยกรายรับตามประเภทรายการในบิลรายเดือน (บิลรายวัน INV-D- รวมเป็นหมวดเดียว)
+  // แยกรายรับตามประเภทรายการ: บิลรายวัน (ค่าจอง/เช็คอิน/เช็คเอาท์) = หมวด "ห้องพักรายวัน" ยกเว้นมัดจำ → หมวดมัดจำ
   const isDepositItem = (name: string) => /ประกัน|มัดจำ/.test(name);
   const isUtilityItem = (name: string) => /ค่าไฟ|ค่าน้ำ/.test(name);
   const isCommonItem = (name: string) => /ส่วนกลาง|ขยะ/.test(name);
   const isRentItem = (name: string) => /ค่าเช่าห้อง/.test(name);
   const monthlyPaidItems = paidInvoices
-    .filter((i) => !i.invoiceNumber.startsWith("INV-D-"))
+    .filter((i) => !isDailyInvoice(i))
     .flatMap((i) => i.items || []);
+  const dailyPaidItems = paidInvoices.filter((i) => isDailyInvoice(i)).flatMap((i) => i.items || []);
+  // มัดจำคีย์การ์ดรายวัน (เก็บตอนเช็คอิน คืนตอนเช็คเอาท์) อยู่หมวดมัดจำ ไม่ใช่ค่าห้อง
+  const dailyDepositRevenue = dailyPaidItems
+    .filter((it) => isDepositItem(it.name || ""))
+    .reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  const dailyRoomRevenue = dailyPaidItems
+    .filter((it) => !isDepositItem(it.name || ""))
+    .reduce((s, it) => s + (Number(it.amount) || 0), 0);
   const sumItems = (pick: (name: string) => boolean) =>
     monthlyPaidItems.filter((it) => pick(it.name || "")).reduce((s, it) => s + (Number(it.amount) || 0), 0);
-  const depositRevenue = sumItems(isDepositItem);
+  const depositReceived = sumItems(isDepositItem) + dailyDepositRevenue;
+  /** มัดจำที่ยังถืออยู่ / หักไว้ = รับมา − คืนแล้ว */
+  const depositRevenue = depositReceived - depositRefunds;
   const rentRevenue = sumItems((n) => isRentItem(n) && !isDepositItem(n));
   const commonRevenue = sumItems((n) => isCommonItem(n) && !isDepositItem(n));
   const otherMonthlyRevenue = sumItems(
@@ -90,7 +105,7 @@ export function AccountingExportView({
   let dailyWaterRevenue = 0;
 
   paidInvoices.forEach((inv) => {
-    const isDaily = inv.invoiceNumber.startsWith("INV-D-") || inv.tenantName.includes("รายวัน");
+    const isDaily = isDailyInvoice(inv);
     inv.items.forEach((item) => {
       const lower = item.name.toLowerCase();
       if (lower.includes("ไฟ") || lower.includes("electric")) {
@@ -305,7 +320,7 @@ export function AccountingExportView({
             {formatCurrency(totalExpense)}
           </div>
           <div className="text-[11px] text-[var(--muted)]">
-            บันทึกรายจ่าย {expenses.length} รายการ
+            บันทึกรายจ่าย {operatingExpenses.length} รายการ{depositRefunds > 0 ? " (ไม่รวมคืนมัดจำ)" : ""}
           </div>
         </div>
 
@@ -446,10 +461,10 @@ export function AccountingExportView({
               <div className="flex justify-between items-center p-3 rounded-xl bg-[var(--subtle)]">
                 <div>
                   <div className="font-semibold text-[var(--foreground)]">ห้องพักรายวัน & มินิบาร์</div>
-                  <div className="text-[10px] text-[var(--muted)]">เช็คเอาท์รายวัน & บริการเสริม</div>
+                  <div className="text-[10px] text-[var(--muted)]">ค่าจอง + ค่าห้องตอนเช็คอิน + บริการเสริม</div>
                 </div>
                 <span className="font-bold text-[var(--foreground)]">
-                  {formatCurrency(paidInvoices.filter(i => i.invoiceNumber.startsWith("INV-D-")).reduce((s, i) => s + i.totalAmount, 0))}
+                  {formatCurrency(dailyRoomRevenue)}
                 </span>
               </div>
 
@@ -476,7 +491,9 @@ export function AccountingExportView({
               <div className="flex justify-between items-center p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50">
                 <div>
                   <div className="font-semibold text-[var(--foreground)]">ค่ามัดจำ / เงินประกัน</div>
-                  <div className="text-[10px] text-[var(--muted)]">เงินประกันแรกเข้า (คืนผู้เช่าได้เมื่อย้ายออก)</div>
+                  <div className="text-[10px] text-[var(--muted)]">
+                    รับ {formatCurrency(depositReceived)} · คืนแล้ว {formatCurrency(depositRefunds)} — ที่เหลือคือมัดจำที่ยังไม่คืน / หักค่าเสียหาย
+                  </div>
                 </div>
                 <span className="font-bold text-amber-700 dark:text-amber-400">{formatCurrency(depositRevenue)}</span>
               </div>
@@ -571,10 +588,10 @@ export function AccountingExportView({
                   <Layers className="w-4 h-4 text-amber-500" />
                   <div>
                     <div className="font-semibold text-[var(--foreground)]">คืนเงินมัดจำ / เงินประกัน</div>
-                    <div className="text-[10px] text-[var(--muted)]">คืนผู้เช่าตอนย้ายออก (หลังหักค่าใช้จ่าย)</div>
+                    <div className="text-[10px] text-[var(--muted)]">ไม่นับเป็นรายจ่าย — หักออกจากหมวดมัดจำในรายรับแล้ว</div>
                   </div>
                 </div>
-                <span className="font-bold text-rose-600 dark:text-rose-400">
+                <span className="font-bold text-[var(--muted)]">
                   {formatCurrency(expenses.filter(e => e.category === "deposit_refund").reduce((s, e) => s + e.amount, 0))}
                 </span>
               </div>

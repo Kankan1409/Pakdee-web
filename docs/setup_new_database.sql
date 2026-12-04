@@ -200,6 +200,9 @@ CREATE TABLE IF NOT EXISTS public.daily_bookings (
     daily_rate NUMERIC(10, 2) DEFAULT 0,
     total_room_price NUMERIC(10, 2) DEFAULT 0,
     key_deposit NUMERIC(10, 2) DEFAULT 0,
+    booking_fee NUMERIC(10, 2) DEFAULT 0,
+    booking_fee_paid_at TIMESTAMPTZ,
+    check_in_paid_at TIMESTAMPTZ,
     room_deposit NUMERIC(12, 2) DEFAULT 0,
     status VARCHAR(30) DEFAULT 'confirmed',     -- confirmed / checked_in / checked_out / cancelled
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()

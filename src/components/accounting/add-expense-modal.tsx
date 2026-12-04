@@ -267,7 +267,7 @@ export function AddExpenseModal({
               <input
                 type="number"
                 min="0"
-                step="0.01"
+                step="any"
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value === "" ? "" : Number(e.target.value))}

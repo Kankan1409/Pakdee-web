@@ -31,7 +31,8 @@ import { AddTenantModal } from "@/components/tenants/add-tenant-modal";
 import { TenantRegistrationView } from "@/components/tenants/tenant-registration-view";
 import { TenantsListView } from "@/components/tenants/tenants-list-view";
 import { AddRoomModal } from "@/components/rooms/add-room-modal";
-import { DailyCheckoutModal } from "@/components/dashboard/daily-checkout-modal";
+import { DailyCheckoutModal, dailyCheckoutAmounts } from "@/components/dashboard/daily-checkout-modal";
+import { DailyCheckInModal, DailyPayMethod, PayMethodPicker, dailyRoomAmounts } from "@/components/dashboard/daily-checkin-modal";
 import { DatabaseInspectorModal } from "@/components/admin/database-inspector-modal";
 import { ConfirmModal, ConfirmVariant, ConfirmIconType } from "@/components/ui/confirm-modal";
 import { DatabaseService } from "@/lib/database.service";
@@ -150,6 +151,9 @@ export default function HomePage() {
   // Daily Bookings interactive state
   const [dailyBookings, setDailyBookings] = useState<DailyBooking[]>([]);
   const [dailyCheckoutBooking, setDailyCheckoutBooking] = useState<DailyBooking | null>(null);
+  // เช็คอินรายวัน = รับค่าห้องที่เหลือ + มัดจำคีย์การ์ด (2026-12-04)
+  const [dailyCheckInBooking, setDailyCheckInBooking] = useState<DailyBooking | null>(null);
+  const [bookingFeeMethod, setBookingFeeMethod] = useState<DailyPayMethod>("cash");
 
   // LINE OA Broadcast state
   const [broadcasts, setBroadcasts] = useState<BroadcastItem[]>([]);
@@ -230,7 +234,7 @@ export default function HomePage() {
     nightlyRate: 650,
     monthlyRate: 4000,
     depositAmount: 500,
-    roomDeposit: 500,
+    roomDeposit: 0,
   });
 
   const [settingsForm, setSettingsForm] = useState({
@@ -2116,8 +2120,13 @@ export default function HomePage() {
     const totalNights = Math.max(1, Math.round(diffTime / (1000 * 60 * 60 * 24)));
     const nightlyRateVal = Number(newBookingForm.nightlyRate) || 0;
     const keyDepositVal = Number(newBookingForm.depositAmount) || 0;
-    const roomDepositVal = Number(newBookingForm.roomDeposit) || 0;
+    // ช่อง roomDeposit ของฟอร์ม = "ค่าจองห้อง" (ส่วนหนึ่งของค่าห้อง เก็บตอนจอง — ผู้ใช้ขอ 2026-12-04)
+    const bookingFeeVal = Number(newBookingForm.roomDeposit) || 0;
     const totalAmount = totalNights * nightlyRateVal;
+    if (bookingFeeVal > totalAmount) {
+      showToast(`ค่าจอง (฿${bookingFeeVal.toLocaleString()}) ต้องไม่เกินค่าห้องรวม (฿${totalAmount.toLocaleString()})`, "error");
+      return;
+    }
 
     // บันทึกผู้เข้าพักรายวันเข้าทะเบียนผู้เช่าก่อน (tenant_type = daily) แล้วผูกการจองด้วย tenant_id
     // ผู้เข้าพักแต่ละครั้งเป็นแถวของตัวเอง ไม่จับคู่กับคนอื่นด้วยเบอร์หรือชื่อ
@@ -2131,7 +2140,7 @@ export default function HomePage() {
       roomNumber: newBookingForm.roomNumber,
       roomId: targetRoom.id,
       notes: `[ผู้เข้าพักรายวัน] ห้อง ${newBookingForm.roomNumber} (${newBookingForm.checkInDate} ถึง ${newBookingForm.checkOutDate})`,
-      depositAmount: keyDepositVal + roomDepositVal,
+      depositAmount: keyDepositVal,
     });
 
     const newBooking: DailyBooking = {
@@ -2151,7 +2160,9 @@ export default function HomePage() {
       dailyRate: nightlyRateVal,
       totalRoomPrice: totalAmount,
       keyDeposit: keyDepositVal,
-      roomDeposit: roomDepositVal,
+      roomDeposit: 0,
+      bookingFee: bookingFeeVal,
+      bookingFeePaidAt: bookingFeeVal > 0 ? new Date().toISOString() : undefined,
       electricCheckIn: targetRoom.currentElectricMeter,
       waterCheckIn: targetRoom.currentWaterMeter,
       status: "confirmed",
@@ -2159,6 +2170,16 @@ export default function HomePage() {
 
     const saved = await DatabaseService.addDailyBooking(newBooking, property.id);
     setDailyBookings((prev) => [saved, ...prev]);
+
+    // ใบเสร็จค่าจอง (รายรับวันจอง) — หักออกจากค่าห้องตอนเช็คอิน
+    if (bookingFeeVal > 0) {
+      await recordDailyReceipt(newBooking, "BK", [
+        {
+          name: `ค่าจองห้องพักรายวัน ห้อง ${newBooking.roomNumber} (หักจากค่าห้อง ${totalNights} คืน ${newBooking.checkInDate} ถึง ${newBooking.checkOutDate})`,
+          amount: bookingFeeVal,
+        },
+      ], bookingFeeMethod);
+    }
 
     if (dailyTenant) {
       setTenants((prev) => [dailyTenant, ...prev]);
@@ -2205,21 +2226,89 @@ export default function HomePage() {
       checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
       nightlyRate: 650,
       depositAmount: 500,
-      roomDeposit: 500,
+      roomDeposit: 0,
     });
 
     setIsNewBookingOpen(false);
     showToast(`บันทึกการจองห้องพักรายวัน ห้อง ${newBooking.roomNumber} เรียบร้อยแล้ว (อัปเดตสถานะห้องในผังเป็น "จองรายวัน")`, "success");
   };
 
+  /** ใบเสร็จรายวัน (ชำระแล้ว) → หน้าใบแจ้งหนี้ + รายรับ Dashboard · stage: BK = จอง, CI = เช็คอิน, CO = เช็คเอาท์ */
+  const recordDailyReceipt = async (
+    booking: DailyBooking,
+    stage: "BK" | "CI" | "CO",
+    items: InvoiceItem[],
+    method: DailyPayMethod
+  ): Promise<Invoice> => {
+    const now = new Date();
+    const dateStr = now.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+    const inv: Invoice = {
+      id: `inv-daily-${stage.toLowerCase()}-${Date.now()}-${booking.roomNumber}`,
+      propertyId: property.id,
+      invoiceNumber: DatabaseService.nextInvoiceNumber(`INV-D${stage}-${dateStr.replace(/-/g, "")}-${booking.roomNumber}`, property.id),
+      roomNumber: booking.roomNumber,
+      tenantId: booking.tenantId,
+      tenantName: `${booking.guestName} (รายวัน)`,
+      tenantPhone: booking.guestPhone || "-",
+      billingDate: dateStr,
+      dueDate: dateStr,
+      status: "paid",
+      paidAt: now.toISOString(),
+      paymentMethod: method,
+      invoiceType: "custom",
+      items,
+      totalAmount: items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0),
+    };
+    await DatabaseService.createDirectInvoice(inv);
+    setInvoices((prev) => [inv, ...prev]);
+    return inv;
+  };
+
+  /** กดเช็คอิน → เปิดหน้ารับเงิน (ค่าห้องที่เหลือ + มัดจำคีย์การ์ด) */
   const handleDailyCheckIn = async (bookingId: string, roomNumber: string) => {
+    const booking = dailyBookings.find((b) => b.id === bookingId) || dailyBookings.find((b) => b.roomNumber === roomNumber && b.status === "confirmed");
+    if (!booking) {
+      showToast(`ไม่พบการจองของห้อง ${roomNumber}`, "error");
+      return;
+    }
+    setSelectedRoom(null);
+    setDailyCheckInBooking(booking);
+  };
+
+  const handleConfirmDailyCheckIn = async ({
+    booking,
+    keyDeposit,
+    paymentMethod,
+  }: {
+    booking: DailyBooking;
+    keyDeposit: number;
+    paymentMethod: DailyPayMethod;
+  }) => {
+    const bookingId = booking.id;
+    const roomNumber = booking.roomNumber;
     try {
       const targetRoom = rooms.find((r) => r.roomNumber === roomNumber);
+      const { roomTotal, feePaid, roomRemaining } = dailyRoomAmounts(booking);
+      const items: InvoiceItem[] = [];
+      if (roomRemaining > 0) {
+        items.push({
+          name: `ค่าห้องพักรายวัน (${booking.nights || 1} คืน: ${booking.checkInDate} ถึง ${booking.checkOutDate})${feePaid > 0 ? ` ${roomTotal.toLocaleString()} หักค่าจอง ${feePaid.toLocaleString()}` : ""}`,
+          amount: roomRemaining,
+        });
+      }
+      if (keyDeposit > 0) {
+        items.push({ name: "มัดจำคีย์การ์ด / กุญแจ (คืนตอนเช็คเอาท์)", amount: keyDeposit });
+      }
+      if (items.length > 0) await recordDailyReceipt(booking, "CI", items, paymentMethod);
+      const paidAt = new Date().toISOString();
       await DatabaseService.updateDailyBooking(bookingId, {
         status: "checked_in",
+        keyDeposit,
+        checkInPaidAt: paidAt,
         electricCheckIn: targetRoom?.currentElectricMeter,
         waterCheckIn: targetRoom?.currentWaterMeter,
       });
+      setDailyCheckInBooking(null);
       if (targetRoom) {
         await DatabaseService.updateRoomStatus(targetRoom.id, "daily");
       }
@@ -2229,6 +2318,8 @@ export default function HomePage() {
             ? {
                 ...item,
                 status: "checked_in",
+                keyDeposit,
+                checkInPaidAt: paidAt,
                 electricCheckIn: targetRoom?.currentElectricMeter,
                 waterCheckIn: targetRoom?.currentWaterMeter,
               }
@@ -2240,7 +2331,7 @@ export default function HomePage() {
       );
       const freshProps = await DatabaseService.getAllProperties();
       setBranches(freshProps);
-      showToast(`เช็คอินห้อง ${roomNumber} เรียบร้อยแล้ว (สถานะห้อง: เข้าพักรายวันแล้ว) ✓`, "success");
+      showToast(`เช็คอินห้อง ${roomNumber} เรียบร้อย — รับเงิน ฿${(roomRemaining + keyDeposit).toLocaleString()} (ค่าห้อง ${roomRemaining.toLocaleString()} + มัดจำ ${keyDeposit.toLocaleString()}) ✓`, "success");
     } catch (err) {
       console.error(err);
       showToast("เกิดข้อผิดพลาดในการเช็คอิน", "error");
@@ -2263,7 +2354,7 @@ export default function HomePage() {
       dailyRate: targetRoom?.dailyRate || 0,
       totalRoomPrice: targetRoom?.dailyRate || 0,
       keyDeposit: keyDeposit || 0,
-      roomDeposit: 500,
+      roomDeposit: 0,
       electricCheckIn: targetRoom?.currentElectricMeter ?? 0,
       waterCheckIn: targetRoom?.currentWaterMeter ?? 0,
       status: "checked_in" as const,
@@ -2290,7 +2381,7 @@ export default function HomePage() {
     booking: DailyBooking;
     extraCharges: number;
     extraNote: string;
-    paymentMethod: "promptpay" | "cash";
+    paymentMethod: DailyPayMethod;
     electricPrev?: number;
     electricCurr?: number;
     waterPrev?: number;
@@ -2303,25 +2394,27 @@ export default function HomePage() {
   }) => {
     const now = new Date();
     const dateStr = now.toISOString().slice(0, 10);
-    const invoiceNumber = `INV-D-${dateStr.replace(/-/g, "")}-${booking.roomNumber}`;
-    const utilityAmount = 0; // Daily stays include water and electricity.
-    const totalAmount = (booking.totalRoomPrice || (booking.dailyRate * (booking.nights || 1)) || 0) + (extraCharges || 0) + utilityAmount;
+    // ยอดตามขั้นตอนใหม่ (จอง/เช็คอิน/เช็คเอาท์) — src/components/dashboard/daily-checkout-modal.tsx
+    const amounts = dailyCheckoutAmounts(booking, extraCharges || 0);
+    const totalAmount = amounts.collect;
 
     const targetRoom = rooms.find((r) => r.roomNumber === booking.roomNumber);
     const elecUnits = passedElecUnits !== undefined ? passedElecUnits : Math.max(0, (electricCurr ?? 0) - (electricPrev ?? 0));
     const waterUnits = passedWaterUnits !== undefined ? passedWaterUnits : Math.max(0, (waterCurr ?? 0) - (waterPrev ?? 0));
 
-    const items: InvoiceItem[] = [
-      {
-        name: `ค่าห้องพักรายวัน (${booking.nights || 1} คืน: ${booking.checkInDate} ถึง ${booking.checkOutDate})`,
-        amount: booking.totalRoomPrice || (booking.dailyRate * (booking.nights || 1)) || 0,
-      },
-    ];
-
-    if (extraCharges > 0) {
+    const items: InvoiceItem[] = [];
+    if (amounts.roomDue > 0) {
       items.push({
-        name: extraNote.trim() || "ค่าบริการเพิ่มเติม / เครื่องดื่ม / ค่าปรับ",
-        amount: extraCharges,
+        name: `ค่าห้องพักรายวัน (${booking.nights || 1} คืน: ${booking.checkInDate} ถึง ${booking.checkOutDate})${amounts.feePaid > 0 ? ` หักค่าจอง ${amounts.feePaid.toLocaleString()}` : ""}`,
+        amount: amounts.roomDue,
+      });
+    }
+    // ค่าบริการเสริม: ส่วนที่หักจากมัดจำแล้วไม่นับซ้ำ (มัดจำนับเป็นรายรับตอนเช็คอินแล้ว) — เก็บเพิ่มเฉพาะส่วนที่เกินมัดจำ
+    const extrasToCollect = amounts.extras - amounts.covered;
+    if (extrasToCollect > 0) {
+      items.push({
+        name: (extraNote.trim() || "ค่าบริการเพิ่มเติม / เครื่องดื่ม / ค่าปรับ") + (amounts.covered > 0 ? ` (ส่วนที่เกินมัดจำ)` : ""),
+        amount: extrasToCollect,
       });
     }
 
@@ -2352,7 +2445,8 @@ export default function HomePage() {
     const newInvoice: Invoice = {
       id: `inv-daily-${Date.now()}-${booking.roomNumber}`,
       propertyId: property.id,
-      invoiceNumber,
+      invoiceNumber: DatabaseService.nextInvoiceNumber(`INV-DCO-${dateStr.replace(/-/g, "")}-${booking.roomNumber}`, property.id),
+      tenantId: booking.tenantId,
       roomNumber: booking.roomNumber,
       tenantName: `${booking.guestName} (รายวัน)`,
       tenantPhone: booking.guestPhone || "-",
@@ -2367,8 +2461,28 @@ export default function HomePage() {
     };
 
     try {
-      // 1. บันทึกลงฐานข้อมูลใบแจ้งหนี้ (Invoices) เพื่อให้ปรากฏในหน้าใบแจ้งหนี้ และคำนวณเป็นรายได้รวม Dashboard
-      await DatabaseService.createDirectInvoice(newInvoice);
+      // 1. ใบเสร็จเช็คเอาท์ (เฉพาะยอดที่เก็บเพิ่ม) → หน้าใบแจ้งหนี้ + รายรับ Dashboard
+      //    การจองแบบเก่า (ยังไม่เก็บตอนเช็คอิน) = ค่าห้องคงเหลือ + ค่าบริการเสริม เหมือนเดิม
+      const hasCharge = newInvoice.totalAmount > 0 || !amounts.paidAtCheckIn;
+      if (hasCharge) await DatabaseService.createDirectInvoice(newInvoice);
+
+      // 1.1 คืนมัดจำคีย์การ์ด (เก็บเป็นรายรับตอนเช็คอิน) → รายจ่ายหมวด "คืนมัดจำ" ยอดที่คืนจริง
+      if (amounts.paidAtCheckIn && amounts.refund > 0) {
+        try {
+          const refund = await DatabaseService.addExpense({
+            propertyId: property.id,
+            category: "deposit_refund",
+            title: `คืนมัดจำคีย์การ์ด/กุญแจ ห้อง ${booking.roomNumber} (รายวัน)`,
+            amount: amounts.refund,
+            date: now.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }),
+            paidTo: booking.guestName || "ผู้เข้าพักรายวัน",
+            notes: `มัดจำ ${amounts.keyDeposit}${amounts.covered > 0 ? ` - หักค่าบริการเสริม/ค่าเสียหาย ${amounts.covered}` : ""}`,
+          });
+          setExpenses((prev) => [refund, ...prev]);
+        } catch (e) {
+          console.warn("[DAILY CHECKOUT] record deposit refund failed:", e);
+        }
+      }
 
       // 2. ปลดสถานะการจองรายวัน
       await DatabaseService.removeDailyBooking(booking.id, booking.roomNumber);
@@ -2396,7 +2510,7 @@ export default function HomePage() {
       }
 
       // 4. อัปเดต Local State ทั้งหมดแบบทันที (Fast UX)
-      setInvoices((prev) => [newInvoice, ...prev]);
+      if (hasCharge) setInvoices((prev) => [newInvoice, ...prev]);
       setDailyBookings((prev) => prev.filter((item) => item.id !== booking.id));
       setRooms((prev) =>
         prev.map((r) =>
@@ -2419,7 +2533,7 @@ export default function HomePage() {
       setDailyCheckoutBooking(null);
 
       showToast(
-        `เช็คเอาท์ห้อง ${booking.roomNumber} เรียบร้อยแล้ว! บันทึกรับชำระ ฿${totalAmount.toLocaleString()} และบันทึกมิเตอร์ขยับ (ไฟ +${elecUnits} หน่วย, น้ำ +${waterUnits} หน่วย) เรียบร้อยแล้ว`,
+        `เช็คเอาท์ห้อง ${booking.roomNumber} เรียบร้อย — ${totalAmount > 0 ? `เก็บเพิ่ม ฿${totalAmount.toLocaleString()} · `: ""}คืนมัดจำ ฿${amounts.refund.toLocaleString()} · มิเตอร์ ไฟ +${elecUnits} น้ำ +${waterUnits} หน่วย`,
         "success"
       );
     } catch (err) {
@@ -3524,7 +3638,7 @@ export default function HomePage() {
                   checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
                   nightlyRate: firstVacant?.dailyRate || 0,
                   depositAmount: 500,
-                  roomDeposit: 500,
+                  roomDeposit: 0,
                 });
                 setIsNewBookingOpen(true);
               }}
@@ -3842,7 +3956,7 @@ export default function HomePage() {
             checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
             nightlyRate: sel?.dailyRate || 0,
             depositAmount: 500,
-            roomDeposit: 500,
+            roomDeposit: 0,
           });
           setIsNewBookingOpen(true);
         }}
@@ -4168,7 +4282,7 @@ export default function HomePage() {
                           <input
                             type="number"
                             min="0"
-                            step="50"
+                            step="any"
                             value={newBookingForm.nightlyRate}
                             placeholder="650"
                             onChange={(e) => setNewBookingForm({ ...newBookingForm, nightlyRate: e.target.value === "" ? "" : Number(e.target.value) })}
@@ -4176,11 +4290,11 @@ export default function HomePage() {
                           />
                         </div>
                         <div>
-                          <label className="block font-semibold mb-1">มัดจำคีย์การ์ด (บาท)</label>
+                          <label className="block font-semibold mb-1">มัดจำคีย์การ์ด/กุญแจ (เก็บตอนเช็คอิน)</label>
                           <input
                             type="number"
                             min="0"
-                            step="50"
+                            step="any"
                             value={newBookingForm.depositAmount}
                             placeholder="500"
                             onChange={(e) => setNewBookingForm({ ...newBookingForm, depositAmount: e.target.value === "" ? "" : Number(e.target.value) })}
@@ -4189,11 +4303,11 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      {/* ค่ามัดจำห้องพัก (สามารถพิมพ์ ลบ หรือกดเพิ่มได้) */}
+                      {/* ค่าจองห้อง = ส่วนหนึ่งของค่าห้อง เก็บตอนจอง (ผู้ใช้ขอ 2026-12-04) — state เดิมชื่อ roomDeposit */}
                       <div className="p-3 rounded-2xl bg-[var(--subtle)] border border-[var(--border)] space-y-2">
                         <div className="flex items-center justify-between">
                           <label className="block font-semibold text-xs text-[var(--foreground)]">
-                            ค่ามัดจำห้องพักรายวัน (บาท)
+                            ค่าจองห้อง (เก็บตอนจอง · หักจากค่าห้อง)
                           </label>
                           <div className="flex items-center gap-1.5">
                             <button
@@ -4207,7 +4321,7 @@ export default function HomePage() {
                             <input
                               type="number"
                               min="0"
-                              step="100"
+                              step="any"
                               value={newBookingForm.roomDeposit}
                               placeholder="0"
                               onChange={(e) => setNewBookingForm({ ...newBookingForm, roomDeposit: e.target.value === "" ? "" : Number(e.target.value) })}
@@ -4258,13 +4372,45 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      {/* Summary of Total Deposit */}
-                      <div className="flex items-center justify-between text-xs px-2 py-1 text-[var(--muted)]">
-                        <span>รวมเงินมัดจำทั้งหมด (ห้อง + กุญแจ):</span>
-                        <strong className="text-blue-600 dark:text-blue-400 font-bold font-mono">
-                          {formatCurrency((Number(newBookingForm.roomDeposit) || 0) + (Number(newBookingForm.depositAmount) || 0))}
-                        </strong>
-                      </div>
+                      {/* สรุปเงิน 3 ช่วง: จอง / เช็คอิน / เช็คเอาท์ */}
+                      {(() => {
+                        const ci = new Date(newBookingForm.checkInDate).getTime();
+                        const co = new Date(newBookingForm.checkOutDate).getTime();
+                        const nights = co > ci ? Math.max(1, Math.round((co - ci) / 86400000)) : 0;
+                        const roomTotal = nights * (Number(newBookingForm.nightlyRate) || 0);
+                        const fee = Number(newBookingForm.roomDeposit) || 0;
+                        const key = Number(newBookingForm.depositAmount) || 0;
+                        const over = fee > roomTotal;
+                        return (
+                          <div className="p-3 rounded-2xl border border-blue-500/30 bg-blue-500/5 space-y-1.5 text-xs">
+                            <div className="flex justify-between">
+                              <span className="text-[var(--muted)]">ค่าห้องรวม ({nights} คืน)</span>
+                              <strong className="font-mono">{formatCurrency(roomTotal)}</strong>
+                            </div>
+                            <div className="flex justify-between text-blue-700 dark:text-blue-300">
+                              <span>① ตอนจอง: ค่าจอง</span>
+                              <strong className="font-mono">{formatCurrency(fee)}</strong>
+                            </div>
+                            <div className="flex justify-between text-[var(--foreground)]">
+                              <span>② ตอนเช็คอิน: ค่าห้องที่เหลือ + มัดจำ</span>
+                              <strong className="font-mono">
+                                {formatCurrency(Math.max(0, roomTotal - fee))} + {formatCurrency(key)}
+                              </strong>
+                            </div>
+                            <div className="flex justify-between text-amber-700 dark:text-amber-400">
+                              <span>③ ตอนเช็คเอาท์: คืนมัดจำ</span>
+                              <strong className="font-mono">{formatCurrency(key)}</strong>
+                            </div>
+                            {over && <div className="text-rose-600 dark:text-rose-400 font-semibold">ค่าจองต้องไม่เกินค่าห้องรวม</div>}
+                            {fee > 0 && (
+                              <div className="pt-1.5 border-t border-blue-500/20">
+                                <div className="font-semibold mb-1.5">รับค่าจองทาง</div>
+                                <PayMethodPicker value={bookingFeeMethod} onChange={setBookingFeeMethod} />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="pt-2 flex justify-end gap-2 border-t border-[var(--border)]">
@@ -4358,6 +4504,12 @@ export default function HomePage() {
       )}
 
       {/* Daily Room Checkout & Billing Settlement Modal */}
+      <DailyCheckInModal
+        booking={dailyCheckInBooking}
+        onClose={() => setDailyCheckInBooking(null)}
+        onConfirm={handleConfirmDailyCheckIn}
+      />
+
       <DailyCheckoutModal
         isOpen={Boolean(dailyCheckoutBooking)}
         booking={dailyCheckoutBooking}

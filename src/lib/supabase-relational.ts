@@ -995,6 +995,10 @@ export async function syncDailyBookingsToSupabase(
     daily_rate: Number(b.dailyRate || 0),
     total_room_price: Number(b.totalRoomPrice || 0),
     key_deposit: Number(b.keyDeposit ?? 0),
+    // เก็บเงินรายวัน 3 ช่วง (docs/supabase_daily_payments.sql — ไม่มีคอลัมน์ = safeUpsert ตัดออก ข้อมูลอยู่ในเครื่อง)
+    booking_fee: Number(b.bookingFee || 0),
+    booking_fee_paid_at: b.bookingFeePaidAt || null,
+    check_in_paid_at: b.checkInPaidAt || null,
     status: (b.status || "confirmed").slice(0, 30),
   }));
 
@@ -1653,6 +1657,9 @@ export async function loadFromRelationalTables(
           dailyRate: Number(dRow.daily_rate || 0),
           totalRoomPrice: Number(dRow.total_room_price || 0),
           keyDeposit: Number(dRow.key_deposit ?? 0),
+          bookingFee: Number(dRow.booking_fee ?? existingDb?.bookingFee ?? 0),
+          bookingFeePaidAt: dRow.booking_fee_paid_at || existingDb?.bookingFeePaidAt || undefined,
+          checkInPaidAt: dRow.check_in_paid_at || existingDb?.checkInPaidAt || undefined,
           status: (dRow.status || "confirmed") as DailyBooking["status"],
         } satisfies DailyBooking;
       });

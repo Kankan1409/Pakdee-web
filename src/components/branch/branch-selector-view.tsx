@@ -767,7 +767,7 @@ export function BranchSelectorView({
                   </label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="any"
                     value={form.electricRate}
                     onChange={(e) =>
                       setForm({
@@ -784,7 +784,7 @@ export function BranchSelectorView({
                   </label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="any"
                     value={form.waterRate}
                     onChange={(e) =>
                       setForm({
@@ -999,7 +999,7 @@ export function BranchSelectorView({
                   </label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="any"
                     value={editForm.electricRate}
                     onChange={(e) => setEditForm({ ...editForm, electricRate: parseFloat(e.target.value) || 8 })}
                     className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-500 text-slate-900 dark:text-white font-mono"
@@ -1011,7 +1011,7 @@ export function BranchSelectorView({
                   </label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="any"
                     value={editForm.waterRate}
                     onChange={(e) => setEditForm({ ...editForm, waterRate: parseFloat(e.target.value) || 18 })}
                     className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-500 text-slate-900 dark:text-white font-mono"

@@ -844,7 +844,7 @@ export function BranchSettingsView({
                   <input
                     type="number"
                     min="0"
-                    step="0.01"
+                    step="any"
                     value={formData.electricRate}
                     onChange={(e) => handleChange("electricRate", Number(e.target.value))}
                     className={`w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-amber-600 dark:text-amber-400 ${bad("electricRate")}`}
@@ -873,7 +873,7 @@ export function BranchSettingsView({
                   <input
                     type="number"
                     min="0"
-                    step="0.01"
+                    step="any"
                     value={formData.waterRate}
                     onChange={(e) => handleChange("waterRate", Number(e.target.value))}
                     className={`w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-blue-600 dark:text-blue-400 ${bad("waterRate")}`}

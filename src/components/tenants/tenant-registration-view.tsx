@@ -999,7 +999,7 @@ export function TenantRegistrationView({
                   <input
                     type="number"
                     min={0}
-                    step={10}
+                    step="any"
                     value={lateFeePerDay}
                     onChange={(e) => setLateFeePerDay(Number(e.target.value))}
                     className="w-full text-xs bg-[var(--subtle)] border border-[var(--border)] rounded-xl px-3 py-2 pr-8 focus:outline-emerald-500 font-bold"
@@ -1016,7 +1016,7 @@ export function TenantRegistrationView({
                   <input
                     type="number"
                     min={0}
-                    step={100}
+                    step="any"
                     value={electricalEquipmentFee}
                     onChange={(e) => setElectricalEquipmentFee(Number(e.target.value))}
                     className="w-full text-xs bg-[var(--subtle)] border border-[var(--border)] rounded-xl px-3 py-2 pr-8 focus:outline-emerald-500"
@@ -1033,7 +1033,7 @@ export function TenantRegistrationView({
                   <input
                     type="number"
                     min={0}
-                    step={100}
+                    step="any"
                     value={furnitureFee}
                     onChange={(e) => setFurnitureFee(Number(e.target.value))}
                     className="w-full text-xs bg-[var(--subtle)] border border-[var(--border)] rounded-xl px-3 py-2 pr-8 focus:outline-emerald-500"
@@ -1094,7 +1094,7 @@ export function TenantRegistrationView({
                       onChange={(e) => setDepositAmount(Number(e.target.value))}
                       className="w-full text-xs font-bold text-right bg-[var(--card)] border border-[var(--border)] rounded-xl pr-8 pl-3 py-2 focus:outline-emerald-500"
                       min={0}
-                      step={100}
+                      step="any"
                     />
                     <span className="absolute right-3 top-2.5 text-xs text-[var(--muted)] font-medium">฿</span>
                   </div>
@@ -1152,7 +1152,7 @@ export function TenantRegistrationView({
                       onChange={(e) => setTvRentalFee(Number(e.target.value))}
                       className="w-full text-xs font-bold text-right bg-[var(--card)] border border-[var(--border)] rounded-xl pr-8 pl-3 py-2 focus:outline-emerald-500"
                       min={0}
-                      step={50}
+                      step="any"
                     />
                     <span className="absolute right-3 top-2.5 text-xs text-[var(--muted)] font-medium">฿</span>
                   </div>
@@ -1210,7 +1210,7 @@ export function TenantRegistrationView({
                       onChange={(e) => setFridgeRentalFee(Number(e.target.value))}
                       className="w-full text-xs font-bold text-right bg-[var(--card)] border border-[var(--border)] rounded-xl pr-8 pl-3 py-2 focus:outline-emerald-500"
                       min={0}
-                      step={50}
+                      step="any"
                     />
                     <span className="absolute right-3 top-2.5 text-xs text-[var(--muted)] font-medium">฿</span>
                   </div>
@@ -1354,7 +1354,7 @@ export function TenantRegistrationView({
                               onChange={(e) => handleUpdateFee(fee.id, { amount: Number(e.target.value) })}
                               className="w-full text-xs font-bold text-right bg-[var(--subtle)] border border-[var(--border)] rounded-lg pr-8 pl-3 py-1.5 focus:outline-emerald-500"
                               min={0}
-                              step={50}
+                              step="any"
                             />
                             <span className="absolute right-3 top-2 text-xs text-[var(--muted)] font-medium">฿</span>
                           </div>

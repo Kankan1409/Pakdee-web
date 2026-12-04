@@ -220,7 +220,18 @@ export interface DailyBooking {
   dailyRate: number;
   totalRoomPrice: number;
   keyDeposit: number;
+  /** การจองแบบเก่าเท่านั้น: "มัดจำห้อง" คืนตอนเช็คเอาท์ (การจองใหม่ = 0 ใช้ bookingFee แทน) */
   roomDeposit?: number;
+  /**
+   * เก็บเงินรายวัน 3 ช่วง (ผู้ใช้ขอ 2026-12-04):
+   * 1) จอง: ค่าจอง = ส่วนหนึ่งของค่าห้อง (เช่น ค่าห้อง 500 จอง 200) → ใบเสร็จ "ค่าจองห้อง"
+   * 2) เช็คอิน: ค่าห้องที่เหลือ (300) + มัดจำคีย์การ์ด/กุญแจ → ใบเสร็จ
+   * 3) เช็คเอาท์: คืนมัดจำ (หักค่าเสียหาย/บริการเสริมได้) → รายจ่าย "คืนมัดจำ"
+   */
+  bookingFee?: number;
+  bookingFeePaidAt?: string;
+  /** วันเวลาที่เก็บเงินตอนเช็คอินแล้ว — ไม่มี = การจองแบบเก่า (เก็บค่าห้องทั้งหมดตอนเช็คเอาท์ ไม่มีรายจ่ายคืนมัดจำ) */
+  checkInPaidAt?: string;
   status: "confirmed" | "checked_in" | "checked_out" | "cancelled";
   electricCheckIn?: number;
   electricCheckOut?: number;
