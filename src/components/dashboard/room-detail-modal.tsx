@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { Room, Property, ContractItem, DailyBooking, tenantTypeOf } from "@/types/dormitory";
+import { Room, Property, ContractItem, DailyBooking, Invoice, tenantTypeOf } from "@/types/dormitory";
 import { formatCurrency } from "@/lib/utils";
 import { initialProperty } from "@/lib/defaults";
-import { DocumentViewerModal, DocumentType } from "@/components/documents/document-viewer-modal";
+import type { DocumentType } from "@/components/documents/document-viewer-modal";
 import { globalPopup } from "@/lib/popup-context";
 import {
   X,
@@ -48,6 +48,11 @@ interface RoomDetailModalProps {
   onDailyCheckIn?: (bookingId: string, roomNumber: string) => void;
   onDailyCheckOut?: (bookingId: string, roomNumber: string, keyDeposit: number) => void;
   onOpenCheckout?: (roomId: string) => void;
+  /** เอกสารจริงของผู้เช่าล่าสุดของห้องนี้ (ผู้ใช้ขอ 2026-12-04 — เดิมเป็นข้อมูลตัวอย่าง) */
+  tenantDocs?: { contract?: ContractItem; invoice?: Invoice; receipt?: Invoice };
+  onViewContract?: (contract: ContractItem) => void;
+  onViewInvoice?: (invoice: Invoice) => void;
+  onViewReceipt?: (invoice: Invoice) => void;
 }
 
 export function RoomDetailModal({
@@ -65,9 +70,11 @@ export function RoomDetailModal({
   onDailyCheckIn,
   onDailyCheckOut,
   onOpenCheckout,
+  tenantDocs,
+  onViewContract,
+  onViewInvoice,
+  onViewReceipt,
 }: RoomDetailModalProps) {
-  const [activeDocType, setActiveDocType] = useState<DocumentType | null>(null);
-
   if (!room) return null;
 
   const tenant = room.currentTenant;
@@ -108,12 +115,6 @@ export function RoomDetailModal({
   const isOccupiedDaily = isDaily;
   const isOccupied = isOccupiedMonthly || isOccupiedDaily;
 
-  const handleOpenDoc = (type: DocumentType) => {
-    if (onOpenDocument) {
-      onOpenDocument(type);
-    }
-    setActiveDocType(type);
-  };
 
   return (
     <>
@@ -539,45 +540,75 @@ export function RoomDetailModal({
               </div>
             </div>
 
-            {/* Document Generation & Viewing Buttons (PAKDEE Documents Hub) */}
-            <div className="space-y-2 pt-1">
-              <div className="text-xs font-bold text-[var(--foreground)] flex items-center justify-between">
-                <span>เอกสารสำคัญประจำห้องพัก (Documents Hub)</span>
-                <span className="text-[10px] text-[var(--muted)] font-normal">รองรับพิมพ์ A4 / PDF</span>
+            {/* เอกสารจริงของผู้เช่าล่าสุด · ไม่มีผู้เช่า = ไม่แสดง · ไม่มีเอกสาร = กดแล้วแจ้ง "ไม่มี…" (ผู้ใช้ขอ 2026-12-04) */}
+            {tenant && (
+              <div className="space-y-2 pt-1">
+                <div className="text-xs font-bold text-[var(--foreground)] flex items-center justify-between">
+                  <span>เอกสารของผู้เช่า ({tenant.fullName})</span>
+                  <span className="text-[10px] text-[var(--muted)] font-normal">รองรับพิมพ์ A4 / PDF</span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!tenantDocs?.contract) {
+                          globalPopup.info("ไม่มีสัญญาเช่า", `ผู้เช่า ${tenant.fullName} ยังไม่มีสัญญาเช่าในระบบ`);
+                          return;
+                        }
+                        onViewContract?.(tenantDocs.contract);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-500/25 transition cursor-pointer text-center"
+                    >
+                      <FileSignature className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                      <span className="font-bold text-[11px]">สัญญาเช่า</span>
+                      <span className="text-[9px] text-[var(--muted)] font-mono">{tenantDocs?.contract?.startDate || "ไม่มี"}</span>
+                    </button>
+                  )}
+
+                  {(
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!tenantDocs?.invoice) {
+                          globalPopup.info("ไม่มีบิลค้างชำระ", `ห้อง ${room.roomNumber} ไม่มีใบแจ้งหนี้ที่ยังไม่ได้ชำระ`);
+                          return;
+                        }
+                        onViewInvoice?.(tenantDocs.invoice);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 transition cursor-pointer text-center"
+                    >
+                      <Receipt className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span className="font-bold text-[11px]">ใบแจ้งหนี้</span>
+                      <span className="text-[9px] text-[var(--muted)] font-mono">
+                        {tenantDocs?.invoice ? `${tenantDocs.invoice.invoiceNumber} · ${formatCurrency(tenantDocs.invoice.totalAmount)}` : "ไม่มีบิลค้าง"}
+                      </span>
+                    </button>
+                  )}
+
+                  {(
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!tenantDocs?.receipt) {
+                          globalPopup.info("ไม่มีใบเสร็จ", `ผู้เช่า ${tenant.fullName} ยังไม่มีบิลที่ชำระแล้ว`);
+                          return;
+                        }
+                        onViewReceipt?.(tenantDocs.receipt);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/25 transition cursor-pointer text-center"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                      <span className="font-bold text-[11px]">ใบเสร็จล่าสุด</span>
+                      <span className="text-[9px] text-[var(--muted)] font-mono">
+                        {tenantDocs?.receipt ? `REC-${tenantDocs.receipt.invoiceNumber.replace("INV-", "")} · ${formatCurrency(tenantDocs.receipt.totalAmount)}` : "ไม่มี"}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleOpenDoc("contract")}
-                  className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-500/25 transition cursor-pointer text-center"
-                >
-                  <FileSignature className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                  <span className="font-bold text-[11px]">1. สัญญาเช่า</span>
-                  <span className="text-[9px] text-[var(--muted)]">ข้อตกลง 10 ข้อ</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenDoc("invoice")}
-                  className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 transition cursor-pointer text-center"
-                >
-                  <Receipt className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span className="font-bold text-[11px]">2. ใบแจ้งหนี้</span>
-                  <span className="text-[9px] text-[var(--muted)]">QR พร้อมเพย์</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenDoc("receipt")}
-                  className="flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/25 transition cursor-pointer text-center"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                  <span className="font-bold text-[11px]">3. ใบเสร็จ</span>
-                  <span className="text-[9px] text-[var(--muted)]">ตราประทับชำระ</span>
-                </button>
-              </div>
-            </div>
+            )}
 
             {/* Room Status Management */}
             <div className="space-y-2 pt-1 border-t border-[var(--border)]">
@@ -715,15 +746,6 @@ export function RoomDetailModal({
       </div>
 
       {/* Universal Document Viewer Modal (Printable A4) */}
-      {activeDocType && (
-        <DocumentViewerModal
-          isOpen={true}
-          onClose={() => setActiveDocType(null)}
-          initialDocType={activeDocType}
-          room={room}
-          property={property}
-        />
-      )}
     </>
   );
 }

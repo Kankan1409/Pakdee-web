@@ -26,6 +26,8 @@ export interface AuthUser {
   impersonatedBy?: string;
   /** ฐานข้อมูลหอของบัญชีนี้ (user_profiles.data_db) — ว่าง = ฐานหลัก */
   dataDb?: string;
+  /** ลูกน้อง: หน้าที่เจ้าของให้เข้าได้ (src/lib/staff.ts STAFF_PAGES) · ไม่มี = ทุกหน้า */
+  allowedTabs?: string[];
   permissions?: {
     canDeleteBranch: boolean;
     canEditBankSettings: boolean;
@@ -266,10 +268,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             ownerPhone: isOwner ? undefined : String(owner.phone || ""),
             ownerName: isOwner ? undefined : String(owner.full_name || ""),
             dataDb: dataDb ? String(dataDb) : undefined,
-            // สิทธิ์ลูกน้อง (เจ้าของเลือก 2026-12-02): ห้ามรีเซ็ตระบบ + ห้ามแก้บัญชีธนาคาร/พร้อมเพย์ + ห้ามจัดการลูกน้อง
+            // ลูกน้อง: หน้าที่เจ้าของเลือกให้เข้าได้ (2026-12-04)
+            allowedTabs: isOwner ? undefined : staff.pages || undefined,
+            // สิทธิ์ลูกน้อง (เจ้าของเลือก 2026-12-02): ห้ามรีเซ็ตระบบ + ห้ามจัดการลูกน้อง · บัญชีธนาคารเปิดได้ด้วย perm:bank
             permissions: {
               canDeleteBranch: true,
-              canEditBankSettings: isOwner,
+              canEditBankSettings: isOwner || (staff.perms || []).includes("bank"),
               canViewExecutivePL: true,
               canResetSystem: isOwner,
               canManageManagers: isOwner,

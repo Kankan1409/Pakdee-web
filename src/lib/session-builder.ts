@@ -30,9 +30,10 @@ export function buildSessionForAccount(
       ownerPhone: isOwner ? undefined : String(owner.phone || ""),
       ownerName: isOwner ? undefined : String(owner.full_name || ""),
       dataDb: dataDb ? String(dataDb) : undefined,
+      allowedTabs: isOwner ? undefined : staff.pages || undefined,
       permissions: {
         canDeleteBranch: true,
-        canEditBankSettings: isOwner,
+        canEditBankSettings: isOwner || (staff.perms || []).includes("bank"),
         canViewExecutivePL: true,
         canResetSystem: isOwner,
         canManageManagers: isOwner,

@@ -443,6 +443,10 @@ export interface RoomTypeConfig {
   name: string;
   monthlyRate: number;
   dailyRate: number;
+  /** รายวัน: ค่าจองห้องที่เก็บตอนจอง (หักจากค่าห้อง) — ค่าเริ่มต้นในฟอร์มจอง */
+  dailyBookingFee?: number;
+  /** รายวัน: มัดจำคีย์การ์ด/กุญแจที่เก็บตอนเช็คอิน (คืนตอนเช็คเอาท์) — ค่าเริ่มต้นตอนเช็คอิน */
+  dailyKeyDeposit?: number;
   description?: string;
   isDefault?: boolean;
 }

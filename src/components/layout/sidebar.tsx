@@ -4,6 +4,7 @@ import React from "react";
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { useAuth } from "@/lib/auth-context";
 import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
+import { staffCanOpenTab } from "@/lib/staff";
 import {
   LayoutDashboard,
   Building2,
@@ -356,6 +357,8 @@ export function Sidebar({
         {navGroups
           // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นเมนูการเงิน (src/lib/dev-privacy.ts)
           .map((g) => (isFinanceHidden(currentUser) ? { ...g, items: g.items.filter((i) => !FINANCE_TABS.includes(i.id)) } : g))
+          // ลูกน้อง: เห็นเฉพาะหน้าที่เจ้าของเลือกให้ (src/lib/staff.ts)
+          .map((g) => ({ ...g, items: g.items.filter((i) => staffCanOpenTab(currentUser?.allowedTabs, i.id)) }))
           // แพ็กเกจหมดอายุ: ซ่อนทุกเมนู ยกเว้น "แพ็กเกจ & อัปเกรด"
           .map((g) => (planLocked ? { ...g, items: g.items.filter((i) => i.id === "billing") } : g))
           .filter((g) => g.items.length > 0)

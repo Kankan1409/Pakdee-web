@@ -49,6 +49,10 @@ interface ContractManagementViewProps {
   openContractId?: string | null;
   /** เรียกหลังเปิดสัญญาตาม openContractId แล้ว */
   onOpenedContract?: () => void;
+  /** โหมดดูสัญญาอย่างเดียว (เปิดเป็นหน้าต่างทับหน้าเดิม เช่น จากหน้าต่างห้อง) — ไม่แสดงรายการสัญญา */
+  previewOnly?: boolean;
+  /** โหมด previewOnly: ปิดหน้าดูสัญญาแล้ว */
+  onClosePreview?: () => void;
 }
 
 interface SignRequestStatus {
@@ -75,6 +79,8 @@ export function ContractManagementView({
   onCreateRevision,
   openContractId,
   onOpenedContract,
+  previewOnly = false,
+  onClosePreview,
 }: ContractManagementViewProps) {
   const landlordName = propertyName ? `หอพัก ${propertyName}` : "หอพัก";
 
@@ -154,7 +160,10 @@ export function ContractManagementView({
   const [activeTab, setActiveTab] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
-  const [previewContract, setPreviewContract] = useState<ContractItem | null>(null);
+  // previewOnly: เปิดสัญญาทันทีตั้งแต่เฟรมแรก (เดิมรอ effect → กระพริบ — ผู้ใช้แจ้ง 2026-12-04)
+  const [previewContract, setPreviewContract] = useState<ContractItem | null>(() =>
+    previewOnly && openContractId ? contracts.find((c) => c.id === openContractId) || null : null
+  );
 
   // หน้าต่างสัญญาที่เปิดค้างไว้: ผู้เช่าเซ็นผ่าน LINE แล้ว → อัปเดตทันที (ลายเซ็นผู้เช่าขึ้น + ปิดปุ่ม/ข้อความ "ส่งลิงก์เซ็น")
   // เดิม previewContract เป็นข้อมูลชุดตอนเปิด จึงยังขึ้น "ส่งลิงก์เซ็นอีกครั้ง" ทั้งที่เซ็นแล้ว (ผู้ใช้แจ้ง 2026-12-03)
@@ -182,6 +191,18 @@ export function ContractManagementView({
     onOpenedContract?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openContractId]);
+
+  // previewOnly: ปิดหน้าดูสัญญา → แจ้งผู้เรียก (กลับหน้าต่างห้อง)
+  const hadPreviewRef = useRef(false);
+  useEffect(() => {
+    if (!previewOnly) return;
+    if (previewContract) hadPreviewRef.current = true;
+    else if (hadPreviewRef.current) {
+      hadPreviewRef.current = false;
+      onClosePreview?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewContract, previewOnly]);
 
   // E-Signature Pad State
   const [signingContract, setSigningContract] = useState<ContractItem | null>(null);
@@ -387,6 +408,7 @@ export function ContractManagementView({
 
   return (
     <div className="space-y-6">
+      {!previewOnly && (<>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[var(--card)] p-5 rounded-2xl border border-[var(--border)] shadow-sm">
         <div className="flex items-center gap-2.5">
@@ -812,6 +834,8 @@ export function ContractManagementView({
           </div>
         </div>
       )}
+
+      </>)}
 
       {/* Contract Preview Modal */}
       {previewContract && (() => {

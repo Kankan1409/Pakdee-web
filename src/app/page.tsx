@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { FloatingAlert } from "@/components/ui/floating-alert";
 import { requestContractAddenda } from "@/lib/payment-slips-client";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -45,6 +45,8 @@ import {
 } from "@/lib/validators";
 import { useAuth } from "@/lib/auth-context";
 import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
+import { firstIncompleteStep } from "@/lib/branch-setup";
+import { staffCanOpenTab } from "@/lib/staff";
 import { BillingView } from "@/components/billing/billing-view";
 import { isInvoiceSeries } from "@/lib/invoice-number";
 import { LoginView } from "@/components/auth/login-view";
@@ -257,6 +259,30 @@ export default function HomePage() {
   const [checkoutDamageFee, setCheckoutDamageFee] = useState<number | "">(0);
   const [checkoutDepositAmount, setCheckoutDepositAmount] = useState<number | "">(8000);
   const [initialAddTenantRoomId, setInitialAddTenantRoomId] = useState<string | undefined>(undefined);
+  // ออกจากหน้า "สรุปย้ายออก" แล้ว → กลับมาใหม่ต้องเลือกห้องใหม่ (ผู้ใช้ขอ 2026-12-04)
+  const prevTabRef = useRef<string>("");
+  // เปิดใบแจ้งหนี้/ใบเสร็จจากหน้าต่างห้อง → ปิดแล้วกลับมาหน้าต่างห้องเดิม (ผู้ใช้ขอ 2026-12-04)
+  const returnToRoomRef = useRef<Room | null>(null);
+  // ดูสัญญาจากหน้าต่างห้อง: เปิดเป็นหน้าต่างทับ ไม่ย้ายไปหน้าสัญญา (ผู้ใช้ขอ 2026-12-04)
+  const [roomContractPreviewId, setRoomContractPreviewId] = useState<string | null>(null);
+  const reopenRoomAfterDoc = () => {
+    const r = returnToRoomRef.current;
+    returnToRoomRef.current = null;
+    if (r) setSelectedRoom(rooms.find((x) => x.id === r.id) || r);
+  };
+  useEffect(() => {
+    if (prevTabRef.current === "checkout" && currentTab !== "checkout") {
+      setCheckoutRoomId("");
+      setCheckoutElecPrev(0);
+      setCheckoutElecCurr(0);
+      setCheckoutWaterPrev(0);
+      setCheckoutWaterCurr(0);
+      setCheckoutCleaningFee(500);
+      setCheckoutDamageFee(0);
+      setCheckoutDepositAmount(8000);
+    }
+    prevTabRef.current = currentTab;
+  }, [currentTab]);
 
   // Global Styled Confirmation Modal State (No native popups)
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -690,8 +716,16 @@ export default function HomePage() {
 
   // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นข้อมูลการเงิน (src/lib/dev-privacy.ts) → ย้ายไปหน้าผังห้อง
   const financeHidden = isFinanceHidden(currentUser);
+  /** หน้าแรกที่บัญชีนี้เข้าได้ (ลูกน้องที่จำกัดหน้า · dev ไม่เห็นหน้าการเงิน) */
+  const staffHomeTab = () => {
+    const allowed = currentUser?.allowedTabs;
+    const ok = (t: string) => staffCanOpenTab(allowed, t) && !(financeHidden && FINANCE_TABS.includes(t));
+    if (ok("room-grid")) return "room-grid";
+    return (allowed || []).find(ok) || "room-grid";
+  };
   useEffect(() => {
-    if (financeHidden && FINANCE_TABS.includes(currentTab)) syncNavigation("room-grid", false, false);
+    if (financeHidden && FINANCE_TABS.includes(currentTab)) syncNavigation(staffHomeTab(), false, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [financeHidden, currentTab, syncNavigation]);
 
   // ---------- แพ็กเกจหมดอายุ / หมดทดลอง = ล็อกทั้งหมด (ผู้ใช้กำหนด 2026-12-03) ----------
@@ -728,11 +762,51 @@ export default function HomePage() {
     if (currentTab !== allowed) syncNavigation(allowed, false, false);
   }, [planLocked, canBuyPlan, currentTab, syncNavigation]);
 
+  // ---------- ตั้งค่าสาขายังไม่ครบ = ไปหน้าอื่นไม่ได้ (ผู้ใช้ขอ 2026-12-04) ----------
+  // ใช้ค่าที่บันทึกแล้ว (branchSettings) · เงื่อนไขเดียวกับปุ่ม "ถัดไป" ใน src/lib/branch-setup.ts
+  const setupRequireBank =
+    (currentUser?.permissions?.canEditBankSettings ?? (currentUser?.role || "owner") === "owner") && !financeHidden;
+  const allowedTabs = currentUser?.allowedTabs;
+  const canOpenTab = (tab: string) => staffCanOpenTab(allowedTabs, tab);
+  // ลูกน้องที่ไม่มีสิทธิ์หน้าตั้งค่า → ไม่บังคับตั้งค่าให้ครบ (เจ้าของต้องทำเอง)
+  const setupIncompleteStep =
+    isLoading || planLocked || !canOpenTab("settings") ? null : firstIncompleteStep(branchSettings, setupRequireBank);
+  // ลูกน้อง: อยู่หน้าที่ไม่ได้รับสิทธิ์ → ย้ายไปหน้าแรกที่เข้าได้ (ผู้ใช้ขอ 2026-12-04)
+  useEffect(() => {
+    if (!allowedTabs || planLocked || isBranchSelectorOpen) return;
+    if (!staffCanOpenTab(allowedTabs, currentTab)) syncNavigation(staffHomeTab(), false, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowedTabs, planLocked, isBranchSelectorOpen, currentTab, syncNavigation]);
+  useEffect(() => {
+    // หน้าเลือกสาขายังเปิดได้ (สลับไปสาขาอื่น)
+    if (setupIncompleteStep && !isBranchSelectorOpen && currentTab !== "settings") syncNavigation("settings", false, false);
+  }, [setupIncompleteStep, isBranchSelectorOpen, currentTab, syncNavigation]);
+
+  // ค่าจอง + มัดจำคีย์การ์ดของห้องรายวัน ตามประเภทห้อง (ตั้งค่า → ประเภทห้องพัก — ผู้ใช้ขอ 2026-12-04)
+  // ยังไม่ได้ตั้ง = ค่าจอง 0 · มัดจำ 500 (ค่าเดิม)
+  const dailyDefaultsOf = (roomNumber?: string): { roomDeposit: number; depositAmount: number } => {
+    const room = rooms.find((r) => r.roomNumber === roomNumber);
+    const types = branchSettings.roomTypes && branchSettings.roomTypes.length > 0 ? branchSettings.roomTypes : defaultRoomTypes;
+    const rt = types.find((t) => t.name === room?.type) || (room && (room.type === "Standard" || !room.type) ? types.find((t) => t.isDefault) : undefined);
+    return {
+      roomDeposit: rt?.dailyBookingFee !== undefined ? Number(rt.dailyBookingFee) || 0 : 0,
+      depositAmount: rt?.dailyKeyDeposit !== undefined ? Number(rt.dailyKeyDeposit) || 0 : 500,
+    };
+  };
+
   const handleTabChange = useCallback(
     (tab: string) => {
+      if (!staffCanOpenTab(allowedTabs, tab)) {
+        showToast("บัญชีของคุณไม่มีสิทธิ์เข้าหน้านี้ — ติดต่อเจ้าของหอเพื่อขอสิทธิ์", "warning");
+        return;
+      }
+      if (setupIncompleteStep && tab !== "settings") {
+        showToast("ตั้งค่าหอพักให้ครบทุกขั้นตอนแล้วกด \"บันทึกการตั้งค่า\" ก่อน จึงจะไปหน้าอื่นได้", "warning");
+        return;
+      }
       syncNavigation(tab, false, true);
     },
-    [syncNavigation]
+    [syncNavigation, setupIncompleteStep, allowedTabs]
   );
 
   const handleOpenBranchSelector = useCallback(async () => {
@@ -2660,6 +2734,7 @@ export default function HomePage() {
     endDate?: string;
     hasDeposit?: boolean;
     depositAmount?: number;
+    moveInPaymentMethod?: "promptpay" | "cash" | "transfer";
     hasTv?: boolean;
     tvRentalFee?: number;
     hasFridge?: boolean;
@@ -2840,6 +2915,8 @@ export default function HomePage() {
           remainingAmount: 0,
           paidAt: now.toISOString(),
           invoiceType: "move_in",
+          // วิธีรับเงินก้อนแรก (เลือกในหน้าลงทะเบียน) → ติ๊กในใบเสร็จ
+          paymentMethod: tenantData.moveInPaymentMethod || "cash",
           items: moveInItems,
           totalAmount: moveInTotal,
         };
@@ -3649,8 +3726,7 @@ export default function HomePage() {
                   checkInDate: new Date().toISOString().slice(0, 10),
                   checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
                   nightlyRate: firstVacant?.dailyRate || 0,
-                  depositAmount: 500,
-                  roomDeposit: 0,
+                  ...dailyDefaultsOf(firstVacant?.roomNumber),
                 });
                 setIsNewBookingOpen(true);
               }}
@@ -3945,6 +4021,33 @@ export default function HomePage() {
       {/* Modals */}
       <RoomDetailModal
         room={selectedRoom}
+        tenantDocs={(() => {
+          // เอกสารจริงของผู้เช่าล่าสุดของห้อง (ผู้ใช้ขอ 2026-12-04) — ไม่มีผู้เช่า = ไม่มีเอกสาร
+          const t = selectedRoom?.currentTenant;
+          if (!selectedRoom || !t) return undefined;
+          const sameTenant = (x: { tenantId?: string; tenantName: string }) =>
+            x.tenantId && t.id ? x.tenantId === t.id : (x.tenantName || "").replace(/\s*\(รายวัน\)\s*$/, "").trim() === (t.fullName || "").trim();
+          const invs = invoices
+            .filter((i) => i.roomNumber === selectedRoom.roomNumber && sameTenant(i) && i.status !== "cancelled" && i.status !== "carried_forward")
+            .sort((a, b) => (b.billingDate || "").localeCompare(a.billingDate || "") || b.invoiceNumber.localeCompare(a.invoiceNumber));
+          const contract = contracts
+            .filter((c) => c.roomNumber === selectedRoom.roomNumber && sameTenant(c))
+            .sort((a, b) => (a.status === "active" ? -1 : 0) - (b.status === "active" ? -1 : 0) || (b.startDate || "").localeCompare(a.startDate || ""))[0];
+          // ใบแจ้งหนี้ = เฉพาะบิลที่ยังไม่จ่าย (จ่ายแล้วไปอยู่ที่ใบเสร็จ)
+          return { contract, invoice: invs.find((i) => i.status !== "paid"), receipt: invs.find((i) => i.status === "paid") };
+        })()}
+        onViewContract={(c) => setRoomContractPreviewId(c.id)}
+        onViewInvoice={(inv) => {
+          returnToRoomRef.current = selectedRoom;
+          setSelectedRoom(null);
+          setActiveInvoice(inv);
+          setIsInvoiceModalOpen(true);
+        }}
+        onViewReceipt={(inv) => {
+          returnToRoomRef.current = selectedRoom;
+          setSelectedRoom(null);
+          setReceiptInvoice(inv);
+        }}
         contracts={contracts}
         dailyBookings={dailyBookings}
         onDailyCheckIn={handleDailyCheckIn}
@@ -3984,8 +4087,7 @@ export default function HomePage() {
             checkInDate: new Date().toISOString().slice(0, 10),
             checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
             nightlyRate: sel?.dailyRate || 0,
-            depositAmount: 500,
-            roomDeposit: 0,
+            ...dailyDefaultsOf(targetRoomNumber),
           });
           setIsNewBookingOpen(true);
         }}
@@ -4035,7 +4137,10 @@ export default function HomePage() {
       <ReceiptPreviewModal
         invoice={receiptInvoice}
         isOpen={Boolean(receiptInvoice)}
-        onClose={() => setReceiptInvoice(null)}
+        onClose={() => {
+          setReceiptInvoice(null);
+          reopenRoomAfterDoc();
+        }}
         propertyName={property.name}
         propertyAddress={property.address}
         propertyPhone={property.phone}
@@ -4089,10 +4194,32 @@ export default function HomePage() {
         );
       })()}
 
+      {roomContractPreviewId && (
+        // เปิดทับหน้าต่างห้อง (ไม่ปิดหน้าต่างห้อง → ไม่กระพริบ) · z สูงกว่าหน้าต่างห้อง
+        <div className="relative z-[70]">
+        <ContractManagementView
+          previewOnly
+          contracts={contracts}
+          rooms={rooms}
+          openContractId={roomContractPreviewId}
+          onClosePreview={() => setRoomContractPreviewId(null)}
+          onAddContract={handleAddContract}
+          propertyName={property.name}
+          propertyId={property.id}
+          landlordSignatureUrl={branchSettings.signatureUrl || ""}
+          onShowToast={showToast}
+          onRemoteSigned={handleRemoteContractSigned}
+        />
+        </div>
+      )}
+
       <InvoicePreviewModal
         invoice={activeInvoice}
         isOpen={isInvoiceModalOpen}
-        onClose={() => setIsInvoiceModalOpen(false)}
+        onClose={() => {
+          setIsInvoiceModalOpen(false);
+          reopenRoomAfterDoc();
+        }}
         promptpayNumber={property.promptpayNumber}
         propertyName={property.name}
         propertyAddress={property.address}
@@ -4203,6 +4330,7 @@ export default function HomePage() {
                               ...newBookingForm,
                               roomNumber: e.target.value,
                               nightlyRate: selRoom?.dailyRate || 0,
+                              ...dailyDefaultsOf(e.target.value),
                             });
                           }}
                           className="w-full p-2.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)] font-medium"

@@ -71,3 +71,25 @@ test('package limits: STARTER none, PRO one per branch, ELITE unlimited', () => 
   // สาขาที่ยังไม่มีแพ็กเกจ = PRO
   assert.equal(staff.staffQuotaError([{ id: 'P9', name: 'D' }], [], ['P9']), null);
 });
+
+test('page permissions: tags round-trip, old accounts keep every page', () => {
+  const tags = staff.buildStaffTags({ ownerId: 'U0001', password: 'secret1', branches: ['P0001'], pages: ['room-grid', 'meter'], perms: ['bank'] });
+  const back = staff.parseStaffTags(tags);
+  assert.deepEqual([...back.branches], ['P0001']);
+  assert.deepEqual([...back.pages], ['room-grid', 'meter']);
+  assert.deepEqual([...back.perms], ['bank']);
+  assert.equal(back.password, 'secret1');
+  const legacy = staff.parseStaffTags(['all', 'owner:U0001', 'pwd:x']);
+  assert.equal(legacy.pages, null);
+  assert.deepEqual([...legacy.branches], ['all']);
+});
+
+test('page permissions: staff only opens chosen pages; billing is owner-only', () => {
+  const allowed = ['room-grid', 'tenants'];
+  assert.equal(staff.staffCanOpenTab(allowed, 'room-grid'), true);
+  assert.equal(staff.staffCanOpenTab(allowed, 'reports'), false);
+  assert.equal(staff.staffCanOpenTab(allowed, 'tenant-new'), true);
+  assert.equal(staff.staffCanOpenTab(allowed, 'billing'), false);
+  assert.equal(staff.staffCanOpenTab(allowed, 'plan-locked'), true);
+  assert.equal(staff.staffCanOpenTab(undefined, 'reports'), true);
+});

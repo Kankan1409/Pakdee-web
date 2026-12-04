@@ -46,6 +46,7 @@ import {
 import { globalPopup } from "@/lib/popup-context";
 import { numberToThaiBahtText } from "@/components/contracts/contract-print-view";
 import { DatabaseService } from "@/lib/database.service";
+import { PayMethodPicker, DailyPayMethod } from "@/components/dashboard/daily-checkin-modal";
 
 // Standard 14 Legal Clauses (ข้อสัญญามาตรฐาน 14 ข้อ)
 const DEFAULT_CONTRACT_CLAUSES: ContractClause[] = [
@@ -147,6 +148,8 @@ interface TenantRegistrationViewProps {
     endDate?: string;
     depositAmount?: number;
     hasDeposit?: boolean;
+    /** วิธีรับเงินก้อนแรกวันทำสัญญา → บันทึกในบิลแรกเข้า / ใบเสร็จ (ผู้ใช้ขอ 2026-12-04) */
+    moveInPaymentMethod?: DailyPayMethod;
     hasTv?: boolean;
     tvRentalFee?: number;
     hasFridge?: boolean;
@@ -216,6 +219,7 @@ export function TenantRegistrationView({
 
   // Feature Toggles: Deposit, TV, Fridge, Common Fee, WiFi, Parking
   const [hasDeposit, setHasDeposit] = useState<boolean>(true);
+  const [moveInPayMethod, setMoveInPayMethod] = useState<DailyPayMethod>("cash");
   const [depositAmount, setDepositAmount] = useState<number>(
     defaultRoom ? defaultRoom.monthlyRate * 2 : 0
   );
@@ -489,6 +493,7 @@ export function TenantRegistrationView({
         endDate: isContinuous ? "สัญญาต่อเนื่อง" : endDate,
         hasDeposit,
         depositAmount: actualDeposit,
+        moveInPaymentMethod: moveInPayMethod,
         hasTv,
         tvRentalFee: actualTv,
         hasFridge,
@@ -1710,6 +1715,12 @@ export function TenantRegistrationView({
               <div className="text-[10px] text-[var(--muted)] mt-1">
                 (รวมค่าเช่าล่วงหน้า {hasDeposit ? "+ เงินประกัน" : ""} {actualTv + actualFridge + actualCommon + actualWifi + actualParking > 0 ? "+ บริการเสริมเดือนแรก" : ""} {actualEquipment + actualFurniture > 0 ? "+ อุปกรณ์" : ""})
               </div>
+              {totalUpfront > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  <div className="text-[11px] font-bold text-[var(--foreground)]">รับเงินก้อนนี้ด้วย</div>
+                  <PayMethodPicker value={moveInPayMethod} onChange={setMoveInPayMethod} />
+                </div>
+              )}
             </div>
 
             {/* Next Month Recurring Rent */}

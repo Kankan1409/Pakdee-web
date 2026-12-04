@@ -19,6 +19,28 @@ const METHOD_LABEL: Record<string, string> = {
   credit_card: "บัตรเครดิต",
 };
 
+/** ประเภทบิลของใบเสร็จ (ผู้ใช้ขอ 2026-12-04: บอกว่าเป็นมัดจำหรือค่าอะไร) */
+function receiptKind(inv: Invoice): { label: string; cls: string } {
+  const no = inv.invoiceNumber || "";
+  const teal = "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800";
+  const violet = "bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800";
+  const emerald = "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800";
+  const rose = "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800";
+  if (no.startsWith("INV-DBK-")) return { label: "ค่าจองห้อง (รายวัน)", cls: teal };
+  if (no.startsWith("INV-DCI-")) {
+    const hasDeposit = inv.items?.some((it) => /มัดจำ|ประกัน/.test(it.name || "") && Number(it.amount) > 0);
+    const hasRoom = inv.items?.some((it) => !/มัดจำ|ประกัน/.test(it.name || "") && Number(it.amount) > 0);
+    const label = hasDeposit && hasRoom ? "ค่าห้อง + มัดจำคีย์การ์ด (เช็คอิน)" : hasDeposit ? "มัดจำคีย์การ์ด (เช็คอิน)" : "ค่าห้องส่วนที่เหลือ (เช็คอิน)";
+    return { label, cls: teal };
+  }
+  if (no.startsWith("INV-DCO-")) return { label: "ค่าบริการเพิ่ม (เช็คเอาท์รายวัน)", cls: teal };
+  if (no.startsWith("INV-D-")) return { label: "ค่าห้องรายวัน", cls: teal };
+  if (no.startsWith("INV-OUT-")) return { label: "สรุปย้ายออก (หักเงินประกัน)", cls: rose };
+  if (inv.invoiceType === "move_in") return { label: "แรกเข้า (เงินประกัน + ค่าเช่า)", cls: violet };
+  if (inv.invoiceType === "custom") return { label: "บิลอื่น ๆ", cls: violet };
+  return { label: "ค่าเช่ารายเดือน", cls: emerald };
+}
+
 export function ReceiptsListView({ invoices, onOpenReceipt, onSendReceiptLine }: ReceiptsListViewProps) {
   const paidInvoices = invoices.filter((i) => i.status === "paid");
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -65,6 +87,12 @@ export function ReceiptsListView({ invoices, onOpenReceipt, onSendReceiptLine }:
                   REC-{inv.invoiceNumber.replace("INV-", "")}
                 </span>{" "}
                 - ห้อง {inv.roomNumber} ({inv.tenantName})
+                {(() => {
+                  const k = receiptKind(inv);
+                  return (
+                    <span className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${k.cls}`}>{k.label}</span>
+                  );
+                })()}
                 {inv.paymentMethod && (
                   <span
                     className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
@@ -80,6 +108,14 @@ export function ReceiptsListView({ invoices, onOpenReceipt, onSendReceiptLine }:
                   ชำระเมื่อ {inv.paidAt ? formatDateThai(inv.paidAt) : "-"} • ยอดเงิน{" "}
                   {formatCurrency(inv.totalAmount)}
                 </div>
+                {inv.items && inv.items.length > 0 && (
+                  <div className="text-[11px] text-[var(--muted)]">
+                    {inv.items
+                      .filter((it) => Number(it.amount) !== 0)
+                      .map((it) => `${it.name} ${formatCurrency(Number(it.amount) || 0)}`)
+                      .join(" · ")}
+                  </div>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 {onSendReceiptLine && (

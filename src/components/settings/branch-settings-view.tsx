@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth-context";
 import { isFinanceHidden } from "@/lib/dev-privacy";
 import QRCodeLib from "qrcode";
 import { copyText } from "@/lib/copy-text";
+import { setupSteps, branchStepIssues } from "@/lib/branch-setup";
 import {
   Settings,
   ChevronLeft,
@@ -95,12 +96,16 @@ export function BranchSettingsView({
     name: string;
     monthlyRate: number;
     dailyRate: number;
+    dailyBookingFee: number;
+    dailyKeyDeposit: number;
     description: string;
     isDefault: boolean;
   }>({
     name: "",
     monthlyRate: 4000,
     dailyRate: 650,
+    dailyBookingFee: 0,
+    dailyKeyDeposit: 0,
     description: "",
     isDefault: false,
   });
@@ -137,41 +142,9 @@ export function BranchSettingsView({
   // ---------------------------------------------------------------------------
   const visibleTabs = tabs.filter((t) => !(isFinanceHidden(currentUser) && t.id === "banking"));
   const bankStepRequired = canEditBank && !isFinanceHidden(currentUser);
-  const SETUP_STEPS = ["building", "room-types", "rates", "billing", ...(bankStepRequired ? ["banking"] : [])];
-  const isBlank = (v?: string) => !v || /^[\s\-–—.]*$/.test(v);
-  const isPromptPayBank = (name?: string) => /พร้อมเพย์|promptpay/i.test(name || "");
-  const stepIssues = (id: string): { key: string; label: string }[] => {
-    const errs: { key: string; label: string }[] = [];
-    const add = (key: string, label: string) => errs.push({ key, label });
-    if (id === "building") {
-      if (isBlank(formData.branchName)) add("branchName", "ชื่อหอพัก / สาขา");
-      if (isBlank(formData.address)) add("address", "ที่อยู่ของหอพัก");
-      const phoneDigits = (formData.phone || "").replace(/\D/g, "");
-      if (phoneDigits.length < 9 || phoneDigits.length > 10) add("phone", "เบอร์โทรศัพท์สาขา (9–10 หลัก)");
-      if (isBlank(formData.ownerName)) add("ownerName", "ชื่อเจ้าของ / ผู้จัดการ");
-    } else if (id === "room-types") {
-      if (roomTypesList.length === 0) add("roomTypes", "ประเภทห้องพักอย่างน้อย 1 ประเภท");
-      const noPrice = roomTypesList.filter((rt) => !(Number(rt.monthlyRate) > 0) && !(Number(rt.dailyRate) > 0));
-      if (noPrice.length) add("roomTypes", `ราคาห้อง ${noPrice.map((rt) => rt.name).join(", ")}`);
-    } else if (id === "rates") {
-      if (!(Number(formData.electricRate) > 0)) add("electricRate", "อัตราค่าไฟ (มากกว่า 0)");
-      if (!(Number(formData.waterRate) > 0)) add("waterRate", "อัตราค่าน้ำ (มากกว่า 0)");
-    } else if (id === "billing") {
-      const isDay = (v: unknown) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 31;
-      if (!isDay(formData.billCycleDay)) add("billCycleDay", "วันที่ตัดรอบบิล (1–31)");
-      if (!isDay(formData.billDueDay)) add("billDueDay", "วันครบกำหนดชำระ (1–31)");
-      if (!Number.isFinite(Number(formData.lateFeePerDay)) || Number(formData.lateFeePerDay) < 0) add("lateFeePerDay", "ค่าปรับชำระล่าช้า");
-      if (!Number.isFinite(Number(formData.commonFee ?? 0)) || Number(formData.commonFee ?? 0) < 0) add("commonFee", "ค่าส่วนกลาง");
-    } else if (id === "banking") {
-      if (isBlank(formData.bankName)) add("bankName", "ธนาคาร");
-      if (!isPromptPayBank(formData.bankName) && !isValidBankAccount(formData.bankAccountNumber || "")) {
-        add("bankAccountNumber", "เลขที่บัญชี (ตัวเลข 10–15 หลัก)");
-      }
-      if (!isValidPromptPayTarget(formData.promptpayNumber)) add("promptpayNumber", "หมายเลขพร้อมเพย์ (10 หรือ 13 หลัก)");
-      if (isBlank(formData.promptpayName)) add("promptpayName", "ชื่อบัญชีพร้อมเพย์");
-    }
-    return errs;
-  };
+  const SETUP_STEPS: string[] = setupSteps(bankStepRequired);
+  // เงื่อนไขอยู่ที่ src/lib/branch-setup.ts (ใช้ร่วมกับการล็อกเมนูอื่นใน page.tsx)
+  const stepIssues = (id: string) => branchStepIssues(formData, id);
   const stepErrors = (id: string): string[] => stepIssues(id).map((e) => e.label);
   const [stepErrorTab, setStepErrorTab] = useState<string | null>(null);
   /** ช่องที่ต้องกรอก (*) แต่ยังว่าง/ผิด → ขอบแดง (หลังกด "ถัดไป" แล้วไม่ผ่าน) */
@@ -341,6 +314,8 @@ export function BranchSettingsView({
       name: "",
       monthlyRate: 4000,
       dailyRate: 650,
+      dailyBookingFee: 0,
+      dailyKeyDeposit: 0,
       description: "",
       isDefault: roomTypesList.length === 0,
     });
@@ -353,6 +328,8 @@ export function BranchSettingsView({
       name: rt.name,
       monthlyRate: rt.monthlyRate,
       dailyRate: rt.dailyRate,
+      dailyBookingFee: Number(rt.dailyBookingFee) || 0,
+      dailyKeyDeposit: Number(rt.dailyKeyDeposit) || 0,
       description: rt.description || "",
       isDefault: Boolean(rt.isDefault),
     });
@@ -377,8 +354,14 @@ export function BranchSettingsView({
 
     const mRate = Number(roomTypeForm.monthlyRate) || 0;
     const dRate = Number(roomTypeForm.dailyRate) || 0;
-    if (mRate < 0 || dRate < 0) {
-      globalPopup.error("ราคาไม่ถูกต้อง", "อัตราค่าเช่าต้องไม่ติดลบ (อย่างน้อย 0 บาท)");
+    const bFee = Number(roomTypeForm.dailyBookingFee) || 0;
+    const kDep = Number(roomTypeForm.dailyKeyDeposit) || 0;
+    if (mRate < 0 || dRate < 0 || bFee < 0 || kDep < 0) {
+      globalPopup.error("ราคาไม่ถูกต้อง", "ราคา / ค่าจอง / มัดจำ ต้องไม่ติดลบ (อย่างน้อย 0 บาท)");
+      return;
+    }
+    if (dRate > 0 && bFee > dRate) {
+      globalPopup.error("ค่าจองเกินค่าห้อง", "ค่าจองห้องรายวันเป็นส่วนหนึ่งของค่าห้อง ต้องไม่เกินค่าเช่ารายวัน");
       return;
     }
 
@@ -391,6 +374,8 @@ export function BranchSettingsView({
             name: nameTrimmed,
             monthlyRate: mRate,
             dailyRate: dRate,
+            dailyBookingFee: bFee,
+            dailyKeyDeposit: kDep,
             description: roomTypeForm.description.trim(),
             isDefault: roomTypeForm.isDefault,
           };
@@ -403,6 +388,8 @@ export function BranchSettingsView({
         name: nameTrimmed,
         monthlyRate: mRate,
         dailyRate: dRate,
+        dailyBookingFee: bFee,
+        dailyKeyDeposit: kDep,
         description: roomTypeForm.description.trim(),
         isDefault: roomTypeForm.isDefault,
       };
@@ -1574,6 +1561,35 @@ export function BranchSettingsView({
                     }
                     className="w-full px-3.5 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-extrabold text-teal-600 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
+                </div>
+              </div>
+
+              {/* รายวัน: ค่าจอง + มัดจำคีย์การ์ด (ผู้ใช้ขอ 2026-12-04) → ค่าเริ่มต้นตอนจอง / เช็คอิน */}
+              <div className="rounded-xl border border-teal-500/30 bg-teal-500/5 p-3 space-y-2">
+                <div className="text-[11px] font-bold text-teal-700 dark:text-teal-400">ห้องรายวัน</div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--foreground)] mb-1">ค่าจองห้อง (บาท)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={roomTypeForm.dailyBookingFee}
+                      onChange={(e) => setRoomTypeForm((prev) => ({ ...prev, dailyBookingFee: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-extrabold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    />
+                    <p className="text-[10px] text-[var(--muted)] mt-1">เก็บตอนจอง · หักจากค่าห้อง</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--foreground)] mb-1">มัดจำคีย์การ์ด / กุญแจ (บาท)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={roomTypeForm.dailyKeyDeposit}
+                      onChange={(e) => setRoomTypeForm((prev) => ({ ...prev, dailyKeyDeposit: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-extrabold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    />
+                    <p className="text-[10px] text-[var(--muted)] mt-1">เก็บตอนเช็คอิน · คืนตอนเช็คเอาท์</p>
+                  </div>
                 </div>
               </div>
 

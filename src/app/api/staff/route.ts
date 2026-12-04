@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getDbConfig, isReleasedDb, MAIN_DB_KEY, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
-import { ALL_BRANCHES, buildStaffTags, parseStaffTags, STAFF_ROLE, staffQuotaError } from "@/lib/staff";
+import { ALL_BRANCHES, buildStaffTags, parseStaffTags, STAFF_ACTIONS, STAFF_PAGE_IDS, STAFF_ROLE, staffQuotaError } from "@/lib/staff";
 import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
 
 export const runtime = "nodejs";
@@ -60,6 +60,8 @@ function publicStaff(row: any) {
     phone: row.phone || "",
     active: row.is_active === true,
     branches: t.branches,
+    pages: t.pages, // null = ทุกหน้า
+    perms: t.perms || [],
     createdAt: row.created_at || "",
   };
 }
@@ -126,6 +128,15 @@ export async function POST(req: NextRequest) {
       return list;
     };
 
+    // หน้าที่ให้เข้า / สิทธิ์เพิ่มเติม (ผู้ใช้ขอ 2026-12-04)
+    const pickPages = (v: unknown): string[] | string => {
+      const list = Array.isArray(v) ? v.map((x) => String(x)).filter((x) => STAFF_PAGE_IDS.includes(x)) : [];
+      if (list.length === 0) return "เลือกหน้าที่ให้ลูกน้องเข้าได้อย่างน้อย 1 หน้า";
+      return list;
+    };
+    const pickPerms = (v: unknown): string[] =>
+      Array.isArray(v) ? v.map((x) => String(x)).filter((x) => STAFF_ACTIONS.some((a) => a.id === x)) : [];
+
     if (action === "create") {
       const name = String(body.name || "").trim();
       const phone = cleanPhone(body.phone);
@@ -137,6 +148,8 @@ export async function POST(req: NextRequest) {
       if (typeof picked === "string") return fail(picked);
       const qErr = quotaError(null, picked);
       if (qErr) return fail(qErr);
+      const pages = pickPages(body.pages);
+      if (typeof pages === "string") return fail(pages);
 
       const { data: all } = await main.from("user_profiles").select("id, phone, email");
       const email = `${phone}@pakdee.com`;
@@ -152,7 +165,7 @@ export async function POST(req: NextRequest) {
         email,
         role: STAFF_ROLE,
         is_active: true,
-        assigned_branch_ids: buildStaffTags({ ownerId: user.id, password, branches: picked }),
+        assigned_branch_ids: buildStaffTags({ ownerId: user.id, password, branches: picked, pages, perms: pickPerms(body.perms) }),
         // ลูกน้องใช้ฐานข้อมูลเดียวกับเจ้าของ
         data_db: user.data_db || null,
       });
@@ -175,6 +188,12 @@ export async function POST(req: NextRequest) {
         if (typeof picked === "string") return fail(picked);
         tags.branches = picked;
       }
+      if (body.pages !== undefined) {
+        const pages = pickPages(body.pages);
+        if (typeof pages === "string") return fail(pages);
+        tags.pages = pages;
+      }
+      if (body.perms !== undefined) tags.perms = pickPerms(body.perms);
       if (body.password !== undefined && String(body.password) !== "") {
         if (String(body.password).length < 6) return fail("รหัสผ่านต้องยาวอย่างน้อย 6 ตัว");
         tags.password = String(body.password);

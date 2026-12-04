@@ -104,8 +104,16 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
   const [floorRanges, setFloorRanges] = useState<Record<number, { from?: number | ""; to?: number | "" }>>({});
   // ประเภทห้อง + ราคา แยกชั้น (ผู้ใช้ขอ: ชั้น 1 แอร์ราคาหนึ่ง ชั้น 2 แอร์อีกราคา ชั้น 3 พัดลม) — ไม่ได้แก้ = ใช้ค่าทุกชั้น
   const [floorRooms, setFloorRooms] = useState<Record<number, { type?: string; monthly?: number | ""; daily?: number | "" }>>({});
+  // ปิดแล้วเปิดใหม่ = เริ่มฟอร์มใหม่ทั้งหมด (ผู้ใช้แจ้ง 2026-12-04 "ปิดแล้วเปิดใหม่ยังค้างอยู่")
   useEffect(() => {
     if (isOpen) {
+      setMode("single");
+      setFloor(1);
+      setIsSubmitting(false);
+      setFloorFrom(1);
+      setFloorTo(1);
+      setBatchStart(1);
+      setBatchEnd(10);
       setFloorPrefixes({});
       setFloorRanges({});
       setFloorRooms({});
@@ -118,10 +126,23 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
   // คำนำหน้าของชั้น: แก้รายชั้น → คำนำหน้าทุกชั้น · ว่าง = ไม่มีคำนำหน้า (ผู้ใช้ขอ 2026-12-04)
   const defaultPrefixOf = (_fl: number) => batchPrefix.trim();
   const prefixOfFloor = (fl: number) => (floorPrefixes[fl] ?? defaultPrefixOf(fl)).trim();
+  // ช่วงเริ่มต้นของแต่ละชั้น "ไล่ตามชั้น" (ผู้ใช้ขอ 2026-12-04): ชั้นแรก 101–110 → ชั้น 2 = 201–210, ชั้น 3 = 301–310
+  // ใช้เมื่อเลขเริ่ม ≥ 100 (มีหลักชั้นอยู่ข้างหน้า) · เลขเล็กกว่า 100 (เช่น 1–10) = ทุกชั้นเหมือนกัน
+  const floorStep = (() => {
+    const s = Number(batchStart) || 0;
+    return s >= 100 ? 10 ** (String(Math.floor(s)).length - 1) : 0;
+  })();
+  const defaultRangeOf = (fl: number) => {
+    const shift = (fl - (Number(floorFrom) || 1)) * floorStep;
+    const from = batchStart === "" ? "" : Number(batchStart) + shift;
+    const to = batchEnd === "" ? "" : Number(batchEnd) + shift;
+    return { from, to } as { from: number | ""; to: number | "" };
+  };
   const rangeOfFloor = (fl: number) => {
     const o = floorRanges[fl] || {};
-    const from = Number(o.from !== undefined ? o.from : batchStart) || 1;
-    const to = Number(o.to !== undefined ? o.to : batchEnd) || from;
+    const d = defaultRangeOf(fl);
+    const from = Number(o.from !== undefined ? o.from : d.from) || 1;
+    const to = Number(o.to !== undefined ? o.to : d.to) || from;
     return { from, to };
   };
   const typeOfFloor = (fl: number) => floorRooms[fl]?.type ?? type;
@@ -286,8 +307,6 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                 <label className="block text-xs font-medium text-[var(--muted)] mb-1">ชั้นที่ตั้ง *</label>
                 <input
                   type="number"
-                  min="1"
-                  max="20"
                   required
                   value={floor}
                   placeholder="เช่น 1"
@@ -303,8 +322,6 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                   <label className="block text-xs font-medium text-[var(--muted)] mb-1">จากชั้น *</label>
                   <input
                     type="number"
-                    min="1"
-                    max="99"
                     value={floorFrom}
                     placeholder="เช่น 1"
                     onChange={(e) => setFloorFrom(e.target.value === "" ? "" : Number(e.target.value))}
@@ -315,8 +332,6 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                   <label className="block text-xs font-medium text-[var(--muted)] mb-1">ถึงชั้น *</label>
                   <input
                     type="number"
-                    min="1"
-                    max="99"
                     value={floorTo}
                     placeholder="เช่น 3"
                     onChange={(e) => setFloorTo(e.target.value === "" ? "" : Number(e.target.value))}
@@ -341,8 +356,6 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                   <label className="block text-xs font-medium text-[var(--muted)] mb-1">เริ่มลำดับ (ทุกชั้น) *</label>
                   <input
                     type="number"
-                    min="1"
-                    max="99"
                     value={batchStart}
                     placeholder="เช่น 1"
                     onChange={(e) => setBatchStart(e.target.value === "" ? "" : Number(e.target.value))}
@@ -353,8 +366,6 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                   <label className="block text-xs font-medium text-[var(--muted)] mb-1">ถึงลำดับ (ทุกชั้น) *</label>
                   <input
                     type="number"
-                    min="1"
-                    max="99"
                     value={batchEnd}
                     placeholder="เช่น 10"
                     onChange={(e) => setBatchEnd(e.target.value === "" ? "" : Number(e.target.value))}
@@ -392,13 +403,11 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                       />
                       <input
                         type="number"
-                        min="1"
-                        max="99"
                         aria-label={`เริ่มลำดับ ชั้น ${fl.floor}`}
-                        value={floorRanges[fl.floor]?.from !== undefined ? floorRanges[fl.floor]!.from : batchStart}
+                        value={floorRanges[fl.floor]?.from !== undefined ? floorRanges[fl.floor]!.from : defaultRangeOf(fl.floor).from}
                         onChange={(e) => setFloorRange(fl.floor, "from", e.target.value)}
                         className={`w-12 px-1 py-1 rounded-lg border text-[11px] font-mono text-center bg-[var(--card)] ${
-                          floorRanges[fl.floor]?.from !== undefined && floorRanges[fl.floor]!.from !== batchStart
+                          floorRanges[fl.floor]?.from !== undefined && floorRanges[fl.floor]!.from !== defaultRangeOf(fl.floor).from
                             ? "border-emerald-500"
                             : "border-[var(--border)]"
                         }`}
@@ -406,13 +415,11 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                       <span className="text-[var(--muted)]">–</span>
                       <input
                         type="number"
-                        min="1"
-                        max="99"
                         aria-label={`ถึงลำดับ ชั้น ${fl.floor}`}
-                        value={floorRanges[fl.floor]?.to !== undefined ? floorRanges[fl.floor]!.to : batchEnd}
+                        value={floorRanges[fl.floor]?.to !== undefined ? floorRanges[fl.floor]!.to : defaultRangeOf(fl.floor).to}
                         onChange={(e) => setFloorRange(fl.floor, "to", e.target.value)}
                         className={`w-12 px-1 py-1 rounded-lg border text-[11px] font-mono text-center bg-[var(--card)] ${
-                          floorRanges[fl.floor]?.to !== undefined && floorRanges[fl.floor]!.to !== batchEnd
+                          floorRanges[fl.floor]?.to !== undefined && floorRanges[fl.floor]!.to !== defaultRangeOf(fl.floor).to
                             ? "border-emerald-500"
                             : "border-[var(--border)]"
                         }`}
@@ -423,7 +430,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                       </span>
                       <span className="text-[10px] text-[var(--muted)]">({fl.count})</span>
                     </div>
-                    <div className="flex items-center gap-2 text-[11px] text-[var(--foreground)] pl-12">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--foreground)] pl-12">
                       <select
                         aria-label={`ประเภทห้อง ชั้น ${fl.floor}`}
                         value={typeOfFloor(fl.floor)}
@@ -438,7 +445,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                           </option>
                         ))}
                       </select>
-                      <span className="text-[var(--muted)] shrink-0">เดือน ฿</span>
+                      <span className="text-[var(--muted)] shrink-0 font-medium">ค่าเช่ารายเดือน ฿</span>
                       <input
                         type="number"
                         min="0"
@@ -449,7 +456,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                           Number(monthlyOfFloor(fl.floor)) !== Number(monthlyRate) ? "border-emerald-500" : "border-[var(--border)]"
                         }`}
                       />
-                      <span className="text-[var(--muted)] shrink-0">วัน ฿</span>
+                      <span className="text-[var(--muted)] shrink-0 font-medium">ค่าห้องรายวัน ฿</span>
                       <input
                         type="number"
                         min="0"

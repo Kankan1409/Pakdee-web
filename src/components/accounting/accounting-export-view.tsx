@@ -58,12 +58,11 @@ export function AccountingExportView({
 
   // Financial calculations
   const paidInvoices = invoices.filter((i) => i.status === "paid");
-  // มัดจำ/เงินประกันเป็นเงินที่ต้องคืน: คืนแล้วหักออกจากหมวดมัดจำ (รายรับ) ไม่นับเป็นรายจ่าย
-  // (ผู้ใช้ถาม 2026-12-04 "คืนมัดจำแล้วตรงนี้ไม่หายหรอ") — กำไรสุทธิเท่าเดิม
+  // คืนมัดจำ (deposit_refund) = รายจ่าย
   const depositRefunds = expenses.filter((e) => e.category === "deposit_refund").reduce((acc, e) => acc + e.amount, 0);
-  const operatingExpenses = expenses.filter((e) => e.category !== "deposit_refund");
-  const totalRevenue = paidInvoices.reduce((acc, i) => acc + i.totalAmount, 0) - depositRefunds;
-  const totalExpense = operatingExpenses.reduce((acc, e) => acc + e.amount, 0);
+  // ผู้ใช้แก้ 2026-12-04 "มัดจำรายรับไม่ควรหาย": รายรับแสดงมัดจำที่รับมาเต็มจำนวน · คืนมัดจำนับเป็นรายจ่าย (กำไรสุทธิเท่าเดิม)
+  const totalRevenue = paidInvoices.reduce((acc, i) => acc + i.totalAmount, 0);
+  const totalExpense = expenses.reduce((acc, e) => acc + e.amount, 0);
   const netProfit = totalRevenue - totalExpense;
 
   // แยกรายรับตามประเภทรายการ: บิลรายวัน (ค่าจอง/เช็คอิน/เช็คเอาท์) = หมวด "ห้องพักรายวัน" ยกเว้นมัดจำ → หมวดมัดจำ
@@ -86,7 +85,7 @@ export function AccountingExportView({
     monthlyPaidItems.filter((it) => pick(it.name || "")).reduce((s, it) => s + (Number(it.amount) || 0), 0);
   const depositReceived = sumItems(isDepositItem) + dailyDepositRevenue;
   /** มัดจำที่ยังถืออยู่ / หักไว้ = รับมา − คืนแล้ว */
-  const depositRevenue = depositReceived - depositRefunds;
+  const depositRevenue = depositReceived;
   const rentRevenue = sumItems((n) => isRentItem(n) && !isDepositItem(n));
   const commonRevenue = sumItems((n) => isCommonItem(n) && !isDepositItem(n));
   const otherMonthlyRevenue = sumItems(
@@ -320,7 +319,7 @@ export function AccountingExportView({
             {formatCurrency(totalExpense)}
           </div>
           <div className="text-[11px] text-[var(--muted)]">
-            บันทึกรายจ่าย {operatingExpenses.length} รายการ{depositRefunds > 0 ? " (ไม่รวมคืนมัดจำ)" : ""}
+            บันทึกรายจ่าย {expenses.length} รายการ
           </div>
         </div>
 
@@ -492,7 +491,7 @@ export function AccountingExportView({
                 <div>
                   <div className="font-semibold text-[var(--foreground)]">ค่ามัดจำ / เงินประกัน</div>
                   <div className="text-[10px] text-[var(--muted)]">
-                    รับ {formatCurrency(depositReceived)} · คืนแล้ว {formatCurrency(depositRefunds)} — ที่เหลือคือมัดจำที่ยังไม่คืน / หักค่าเสียหาย
+                    เงินประกันแรกเข้า + มัดจำคีย์การ์ดรายวัน{depositRefunds > 0 ? ` · คืนแล้ว ${formatCurrency(depositRefunds)} (อยู่ในหมวดรายจ่าย)` : ""}
                   </div>
                 </div>
                 <span className="font-bold text-amber-700 dark:text-amber-400">{formatCurrency(depositRevenue)}</span>
@@ -588,10 +587,10 @@ export function AccountingExportView({
                   <Layers className="w-4 h-4 text-amber-500" />
                   <div>
                     <div className="font-semibold text-[var(--foreground)]">คืนเงินมัดจำ / เงินประกัน</div>
-                    <div className="text-[10px] text-[var(--muted)]">ไม่นับเป็นรายจ่าย — หักออกจากหมวดมัดจำในรายรับแล้ว</div>
+                    <div className="text-[10px] text-[var(--muted)]">คืนผู้เช่าตอนย้ายออก / เช็คเอาท์ (หลังหักค่าใช้จ่าย)</div>
                   </div>
                 </div>
-                <span className="font-bold text-[var(--muted)]">
+                <span className="font-bold text-rose-600 dark:text-rose-400">
                   {formatCurrency(expenses.filter(e => e.category === "deposit_refund").reduce((s, e) => s + e.amount, 0))}
                 </span>
               </div>
