@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isReleasedDb, MAIN_DB_KEY } from "@/lib/db-registry";
 import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
 import { parseStaffTags } from "@/lib/staff";
-import { ownerBranchStatus, service } from "@/lib/billing";
+import { ownerAccountStatus, service } from "@/lib/billing";
 
 export const runtime = "nodejs";
 
@@ -37,12 +37,15 @@ export async function POST(req: NextRequest) {
     owner = o;
   }
   try {
-    let branches = await ownerBranchStatus(owner);
+    const st = await ownerAccountStatus(owner);
+    let branches = st.branches;
     if (user.role === "manager" && !tags.branches.includes("all")) branches = branches.filter((b) => tags.branches.includes(b.id));
     return NextResponse.json(
       {
         ok: true,
         isOwner: user.role !== "manager",
+        // แพ็กเกจต่อบัญชี (2026-12-04): ใช้เช็กจำนวนสาขาที่สร้างได้
+        account: { plan: st.account.plan, branchCount: st.account.branchCount, branchLimit: st.account.branchLimit },
         branches: branches.map((b) => ({ id: b.id, name: b.name, plan: b.plan, period: b.period, expiresAt: b.expiresAt, locked: b.locked, trial: b.trial })),
       },
       { headers: noStore }

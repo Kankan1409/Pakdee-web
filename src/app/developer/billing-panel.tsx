@@ -14,12 +14,15 @@ import { copyText } from "@/lib/copy-text";
 type Call = (body: Record<string, unknown>) => Promise<any>;
 type Plan = "starter" | "pro" | "elite";
 
+/** แพ็กเกจต่อบัญชี (2026-12-04): 1 แถว = 1 บัญชีเจ้าของ */
 interface BranchRow {
   db: string;
-  propertyId: string;
-  name: string;
   ownerId: string;
   ownerName: string;
+  active?: boolean;
+  branches: { id: string; name: string }[];
+  /** null = ไม่จำกัด */
+  branchLimit: number | null;
   plan: Plan;
   period: string | null;
   expiresAt: string | null;
@@ -88,12 +91,11 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
       await call({
         action: "billingSetPlan",
         db: edit.row.db,
-        propertyId: edit.row.propertyId,
         ownerId: edit.row.ownerId,
         plan: edit.plan,
         expiresAt: edit.expiresAt || null,
       });
-      toast(`ตั้งแพ็กเกจ ${edit.row.name} เป็น ${edit.plan.toUpperCase()} แล้ว`);
+      toast(`ตั้งแพ็กเกจบัญชี ${edit.row.ownerName || edit.row.ownerId} เป็น ${edit.plan.toUpperCase()} แล้ว (ทุกสาขา)`);
       setEdit(null);
       await load();
     } catch (e: any) {
@@ -269,28 +271,34 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
 
       {/* แพ็กเกจทุกสาขา */}
       <section className="rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[var(--border)] text-sm font-bold">แพ็กเกจของทุกสาขา ({data.branches.length})</div>
+        <div className="px-4 py-3 border-b border-[var(--border)] text-sm font-bold">
+          แพ็กเกจของทุกบัญชี ({(data.accounts || []).length})
+          <span className="ml-2 text-[11px] font-normal text-[var(--muted)]">แพ็กเกจต่อบัญชี ใช้ทุกสาขา · STARTER 1 สาขา · PRO 3 สาขา · ELITE ไม่จำกัด</span>
+        </div>
         <table className="w-full text-xs">
           <thead className="text-[11px] text-[var(--muted)] bg-[var(--subtle)] border-b border-[var(--border)]">
             <tr>
+              <th className="px-4 py-2.5 text-left font-semibold">บัญชี</th>
               <th className="px-4 py-2.5 text-left font-semibold">สาขา</th>
-              <th className="px-4 py-2.5 text-left font-semibold">เจ้าของ</th>
               <th className="px-4 py-2.5 text-left font-semibold">แพ็กเกจ</th>
               <th className="px-4 py-2.5 text-left font-semibold">หมดอายุ</th>
               <th className="px-4 py-2.5 text-right font-semibold">จัดการ</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border)]">
-            {data.branches.map((b: BranchRow) => (
-              <tr key={`${b.db}-${b.propertyId}`}>
+            {(data.accounts || []).map((b: BranchRow) => (
+              <tr key={`${b.db}-${b.ownerId}`} className={b.active === false ? "opacity-60" : ""}>
                 <td className="px-4 py-2.5">
-                  <div className="font-semibold">{b.name}</div>
+                  <div className="font-semibold">{b.ownerName || "-"}</div>
                   <div className="font-mono text-[10px] text-[var(--muted)]">
-                    {b.db} · {b.propertyId}
+                    {b.db} · {b.ownerId}
                   </div>
                 </td>
                 <td className="px-4 py-2.5">
-                  {b.ownerName || "-"} <span className="font-mono text-[10px] text-[var(--muted)]">{b.ownerId}</span>
+                  <div className={b.branchLimit !== null && b.branches.length > b.branchLimit ? "text-rose-600 font-semibold" : ""}>
+                    {b.branches.length}/{b.branchLimit === null ? "ไม่จำกัด" : b.branchLimit} สาขา
+                  </div>
+                  <div className="text-[10px] text-[var(--muted)]">{b.branches.map((x) => x.name).join(", ") || "ยังไม่มีสาขา"}</div>
                 </td>
                 <td className="px-4 py-2.5">
                   <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${PLAN_TONE[b.plan] || ""}`}>{b.plan.toUpperCase()}</span>
@@ -373,7 +381,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
           <div className="w-full max-w-sm rounded-2xl bg-[var(--card)] border border-[var(--border)] p-6 space-y-4 text-xs">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold">ตั้งแพ็กเกจ: {edit.row.name}</h3>
+              <h3 className="text-sm font-bold">ตั้งแพ็กเกจบัญชี: {edit.row.ownerName || edit.row.ownerId}</h3>
               <button onClick={() => setEdit(null)} className="p-1 text-[var(--muted)] cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
@@ -397,7 +405,9 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
                 <input type="date" value={edit.expiresAt} onChange={(e) => setEdit({ ...edit, expiresAt: e.target.value })} className={input} />
               </label>
             )}
-            <div className="text-[11px] text-[var(--muted)]">บันทึก log ว่า dev คนไหนตั้งให้ · ไม่ผ่านการชำระเงิน</div>
+            <div className="text-[11px] text-[var(--muted)]">
+              ใช้กับทุกสาขาของบัญชีนี้ ({edit.row.branches.length} สาขา) · บันทึก log ว่า dev คนไหนตั้งให้ · ไม่ผ่านการชำระเงิน
+            </div>
             {editErr && <div className="text-rose-600 font-semibold">{editErr}</div>}
             <div className="flex justify-end gap-2">
               <button onClick={() => setEdit(null)} className="px-4 py-2 rounded-xl border border-[var(--border)] cursor-pointer">

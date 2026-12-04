@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isReleasedDb, MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
 import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
 import { parseStaffTags } from "@/lib/staff";
-import { applyExpiredPlans, getBillingConfig, ownerBranchStatus, PaidPlan, Period, service } from "@/lib/billing";
+import { applyExpiredPlans, getBillingConfig, ownerAccountStatus, PaidPlan, Period, service } from "@/lib/billing";
 import { payPlanWithSlip } from "@/lib/billing-pay";
 import { createLinkCode, getOwnerLink, getSystemLine, unlinkOwner } from "@/lib/system-line";
 import { resolveSlip2goKey } from "@/lib/system-settings";
@@ -83,8 +83,13 @@ export async function POST(req: NextRequest) {
           promptpayNumber: config.promptpayNumber,
           promptpayName: config.promptpayName,
           prices: config.prices,
-          // สถานะต่อสาขา: แพ็กเกจ · รอบ · วันหมดอายุ · ล็อก (หมดอายุ/ยังไม่ชำระ) · ทดลองฟรี
-          branches: subErr ? branches.map((b) => ({ ...b, period: null, expiresAt: null, locked: false, trial: false })) : await ownerBranchStatus(user),
+          // แพ็กเกจของบัญชี (ใช้ทุกสาขา — 2026-12-04): แพ็กเกจ · รอบ · วันหมดอายุ · ล็อก · ทดลองฟรี · จำนวนสาขา / สาขาที่สร้างได้
+          ...(subErr
+            ? {
+                account: { plan: "starter", period: null, expiresAt: null, locked: false, trial: false, branchCount: branches.length, branchLimit: 1 },
+                branches: branches.map((b) => ({ ...b, period: null, expiresAt: null, locked: false, trial: false })),
+              }
+            : await ownerAccountStatus(user)),
           payments: pays || [],
           // เตือนต่ออายุทาง LINE OA ของ PAKDEE (src/lib/system-line.ts)
           line: await (async () => {
@@ -118,12 +123,19 @@ export async function POST(req: NextRequest) {
       const plan = String(body.plan) as PaidPlan;
       const period = String(body.period) as Period;
       if (!PLANS.includes(plan) || !PERIODS.includes(period)) return fail("เลือกแพ็กเกจ / รอบชำระไม่ถูกต้อง");
-      const branch = branches.find((b) => b.id === String(body.propertyId || ""));
-      if (!branch) return fail("ไม่พบสาขานี้ในบัญชีของคุณ", 404);
       const m = String(body.image || "").match(/^data:image\/[a-z]+;base64,(.+)$/i);
       if (!m) return fail("กรุณาแนบรูปสลิป");
       // ตรวจสลิป + อัปเกรด (ใช้ร่วมกับการส่งสลิปทาง LINE — src/lib/billing-pay.ts)
-      const r = await payPlanWithSlip({ owner: user, branch, plan, period, image: Buffer.from(m[1], "base64"), via: "web" });
+      // แพ็กเกจต่อบัญชี: จ่ายครั้งเดียวใช้ทุกสาขา (2026-12-04)
+      const r = await payPlanWithSlip({
+        owner: user,
+        branch: { id: "*", name: `ทั้งบัญชี (${branches.length} สาขา)` },
+        branchCount: branches.length,
+        plan,
+        period,
+        image: Buffer.from(m[1], "base64"),
+        via: "web",
+      });
       if (!r.ok) return fail(r.error, r.status || 400);
       return NextResponse.json({ ok: true, plan: r.plan, period: r.period, expiresAt: r.expiresAt, branch: r.branch }, { headers: noStore });
     }

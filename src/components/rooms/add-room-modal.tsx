@@ -541,7 +541,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
               >
                 {activeRoomTypes.map((rt) => (
                   <option key={rt.id} value={rt.name}>
-                    {rt.name} (฿{Number(rt.monthlyRate || 0).toLocaleString()} / ด.)
+                    {rt.name} ({showMonthly ? `฿${Number(rt.monthlyRate || 0).toLocaleString()} / ด.` : `฿${Number(rt.dailyRate || 0).toLocaleString()} / คืน`})
                   </option>
                 ))}
               </select>

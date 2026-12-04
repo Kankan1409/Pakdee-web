@@ -14,7 +14,7 @@ import { isFinanceHidden } from "@/lib/dev-privacy";
 import QRCodeLib from "qrcode";
 import { copyText } from "@/lib/copy-text";
 import { setupSteps, branchStepIssues } from "@/lib/branch-setup";
-import { RENTAL_MODES, normalizeRentalMode, hasDaily } from "@/lib/rental-mode";
+import { RENTAL_MODES, normalizeRentalMode, hasDaily, hasMonthly } from "@/lib/rental-mode";
 import {
   Settings,
   ChevronLeft,
@@ -620,27 +620,13 @@ export function BranchSettingsView({
                 </div>
               </div>
 
-              {/* ประเภทการเช่า (ผู้ใช้ขอ 2026-12-04) */}
-              <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ประเภทการเช่า</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {RENTAL_MODES.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleChange("rentalMode", m.id)}
-                      className={`p-2 rounded-xl border text-center transition cursor-pointer ${
-                        normalizeRentalMode(formData.rentalMode) === m.id
-                          ? "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                          : "border-[var(--border)] text-[var(--muted)] hover:border-emerald-400"
-                      }`}
-                    >
-                      <div className="text-[11px] font-bold">{m.label}</div>
-                      <div className="text-[9px] opacity-70">{m.hint}</div>
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[10px] text-[var(--muted)] mt-1">มีผลหลังกด "บันทึกการตั้งค่า" — ซ่อนเมนูและปุ่มของแบบที่ไม่ได้ใช้ (ข้อมูลเดิมไม่หาย)</p>
+              {/* ประเภทการเช่า: เลือกได้เฉพาะตอนสร้างสาขา (ผู้ใช้ขอ 2026-12-04) — ที่นี่แสดงอย่างเดียว */}
+              <div className="text-[11px] text-[var(--muted)]">
+                ประเภทการเช่า:{" "}
+                <span className="font-semibold text-[var(--foreground)]">
+                  {RENTAL_MODES.find((m) => m.id === normalizeRentalMode(formData.rentalMode))?.label}
+                </span>{" "}
+                (กำหนดตอนสร้างสาขา)
               </div>
             </div>
           </div>
@@ -760,7 +746,8 @@ export function BranchSettingsView({
                       </div>
 
                       {/* Pricing Box */}
-                      <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-[var(--subtle)]/70 border border-[var(--border)]/70 mb-3">
+                      <div className={`grid ${hasMonthly(formData.rentalMode) && hasDaily(formData.rentalMode) ? "grid-cols-2" : "grid-cols-1"} gap-2 p-3 rounded-xl bg-[var(--subtle)]/70 border border-[var(--border)]/70 mb-3`}>
+                        {hasMonthly(formData.rentalMode) && (
                         <div>
                           <div className="text-[10px] text-[var(--muted)] font-medium">ค่าเช่ารายเดือน</div>
                           <div className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
@@ -768,6 +755,8 @@ export function BranchSettingsView({
                             <span className="text-[10px] font-normal text-[var(--muted)]"> /เดือน</span>
                           </div>
                         </div>
+                        )}
+                        {hasDaily(formData.rentalMode) && (
                         <div>
                           <div className="text-[10px] text-[var(--muted)] font-medium">ค่าเช่ารายวัน</div>
                           <div className="text-sm font-extrabold text-teal-600 dark:text-teal-400">
@@ -775,6 +764,7 @@ export function BranchSettingsView({
                             <span className="text-[10px] font-normal text-[var(--muted)]"> /คืน</span>
                           </div>
                         </div>
+                        )}
                       </div>
 
                       {/* Description / Features */}
@@ -1555,7 +1545,9 @@ export function BranchSettingsView({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              {/* ซ่อนราคาของแบบที่สาขาไม่ได้ใช้ (ประเภทการเช่า — ผู้ใช้แจ้ง 2026-12-04) */}
+              <div className={hasMonthly(formData.rentalMode) && hasDaily(formData.rentalMode) ? "grid grid-cols-2 gap-3" : "grid grid-cols-1 gap-3"}>
+                {hasMonthly(formData.rentalMode) && (
                 <div>
                   <label className="block text-xs font-semibold text-[var(--foreground)] mb-1">
                     ค่าเช่ารายเดือน (บาท) *
@@ -1571,10 +1563,12 @@ export function BranchSettingsView({
                     className="w-full px-3.5 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-extrabold text-emerald-600 dark:text-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
+                )}
 
+                {hasDaily(formData.rentalMode) && (
                 <div>
                   <label className="block text-xs font-semibold text-[var(--foreground)] mb-1">
-                    ค่าเช่ารายวัน (บาท)
+                    ค่าเช่ารายวัน (บาท){hasMonthly(formData.rentalMode) ? "" : " *"}
                   </label>
                   <input
                     type="number"
@@ -1586,6 +1580,7 @@ export function BranchSettingsView({
                     className="w-full px-3.5 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-extrabold text-teal-600 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
                 </div>
+                )}
               </div>
 
               {/* รายวัน: ค่าจอง + มัดจำคีย์การ์ด (ผู้ใช้ขอ 2026-12-04) → ค่าเริ่มต้นตอนจอง / เช็คอิน */}

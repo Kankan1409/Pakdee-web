@@ -746,7 +746,7 @@ export function BranchSelectorView({
                     </button>
                   ))}
                 </div>
-                <p className="text-[10px] text-slate-500 mt-1">เปลี่ยนภายหลังได้ที่ ตั้งค่าหอพัก → อาคาร & ทั่วไป</p>
+                <p className="text-[10px] text-slate-500 mt-1">เลือกได้ตอนสร้างสาขาเท่านั้น (เปลี่ยนภายหลังไม่ได้)</p>
               </div>
 
               <div>

@@ -1,7 +1,8 @@
 // ใช้ฝั่งเซิร์ฟเวอร์เท่านั้น — LINE OA ของ PAKDEE (ไม่ใช่ OA ของหอลูกค้า)
 // ใช้: เตือนเจ้าของหอให้ต่ออายุแพ็กเกจ + รับสลิปในแชตแล้วต่ออายุอัตโนมัติ (ผู้ใช้เลือกแบบ ข 2026-12-03)
 import { MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
-import { getBillingConfig, PaidPlan, service } from "@/lib/billing";
+import { getBillingConfig, ownerAccountStatus, PaidPlan, service } from "@/lib/billing";
+import { isAccountSubId } from "@/lib/plan-rules";
 import { getSystemSetting, setSystemSetting } from "@/lib/system-settings";
 import { generatePromptPayQRCodeUrl } from "@/lib/promptpay";
 import { pushLineMessage } from "@/lib/line/line-client";
@@ -126,19 +127,19 @@ export async function ownerPlanBranches(owner: any): Promise<OwnerPlanBranch[]> 
   const db = service(dbKey);
   const main = service(MAIN_DB_KEY);
   if (!db || !main) return [];
-  const { data: props } = await db.from("properties").select("*").eq("owner_id", owner.id).order("id");
-  const { data: subs } = await main.from("plan_subscriptions").select("*").eq("db_key", dbKey);
-  return (props || []).map((p: any) => {
-    const s = (subs || []).find((x: any) => String(x.property_id) === String(p.id));
-    return {
-      id: String(p.id),
-      name: String(p.name || ""),
-      plan: String(p.plan || "pro").toLowerCase(),
-      expiresAt: s?.expires_at || null,
-      period: s?.period === "yearly" ? "yearly" : "monthly",
-      trial: s?.period === "trial",
-    };
-  });
+  // แพ็กเกจต่อบัญชี (2026-12-04): คืน 1 รายการ = ทั้งบัญชี (ต่ออายุครั้งเดียวใช้ทุกสาขา)
+  const { account, branches } = await ownerAccountStatus(owner);
+  if (branches.length === 0) return [];
+  return [
+    {
+      id: "*",
+      name: `ทั้งบัญชี (${branches.length} สาขา)`,
+      plan: account.plan,
+      expiresAt: account.expiresAt,
+      period: account.period === "yearly" ? "yearly" : "monthly",
+      trial: account.trial,
+    },
+  ];
 }
 
 /** สาขาที่จะต่ออายุเมื่อส่งสลิปในแชต = สาขาแพ็กเกจเสียเงินที่ "ใกล้หมดอายุที่สุด" */
@@ -161,7 +162,7 @@ export async function renewalMessages(b: OwnerPlanBranch, daysLeft: number | nul
   const when =
     daysLeft === null ? "" : daysLeft <= 0 ? "หมดอายุแล้ว (ระบบล็อกอยู่)" : `จะหมดอายุในอีก ${daysLeft} วัน`;
   const text =
-    `🔔 ${b.trial ? "ทดลองใช้ฟรี" : `แพ็กเกจ ${PLAN_NAME[b.plan] || b.plan}`} ของสาขา "${b.name}" ${when}${b.expiresAt ? ` (${thaiDate(b.expiresAt)})` : ""}\n\n` +
+    `🔔 ${b.trial ? "ทดลองใช้ฟรี" : `แพ็กเกจ ${PLAN_NAME[b.plan] || b.plan}`} ของ${b.id === "*" || isAccountSubId(b.id) ? "" : "สาขา "}"${b.name}" ${when}${b.expiresAt ? ` (${thaiDate(b.expiresAt)})` : ""}\n\n` +
     (price > 0 && cfg.promptpayNumber
       ? `ต่ออายุ ${period === "yearly" ? "1 ปี" : "1 เดือน"}: ฿${price.toLocaleString("th-TH")}\n` +
         `1) สแกน QR ด้านล่าง โอนยอดนี้พอดี\n` +
@@ -228,9 +229,10 @@ export async function runPlanRenewalReminders(): Promise<{ sent: number; skipped
       continue;
     }
     const db = service(normalizeDbKey(s.db_key));
-    const { data: prop } = db ? await db.from("properties").select("id, name").eq("id", s.property_id).maybeSingle() : { data: null };
+    const accountRow = isAccountSubId(s.property_id);
+    const { data: prop } = db && !accountRow ? await db.from("properties").select("id, name").eq("id", s.property_id).maybeSingle() : { data: null };
     const msgs = await renewalMessages(
-      { id: String(s.property_id), name: String(prop?.name || s.property_id), plan: s.plan, expiresAt: s.expires_at, period: s.period === "yearly" ? "yearly" : "monthly", trial: s.period === "trial" },
+      { id: String(s.property_id), name: accountRow ? "บัญชี PAKDEE ของคุณ (ทุกสาขา)" : String(prop?.name || s.property_id), plan: s.plan, expiresAt: s.expires_at, period: s.period === "yearly" ? "yearly" : "monthly", trial: s.period === "trial" },
       daysLeft
     );
     const r = await pushLineMessage(line.token, link.line_user_id, msgs);

@@ -1,8 +1,8 @@
-// ใช้ฝั่งเซิร์ฟเวอร์เท่านั้น — แพ็กเกจต่อสาขา (STARTER / PRO / ELITE รายเดือน / รายปี)
+// ใช้ฝั่งเซิร์ฟเวอร์เท่านั้น — แพ็กเกจต่อบัญชี (STARTER / PRO / ELITE รายเดือน / รายปี) — เดิมต่อสาขา เปลี่ยน 2026-12-04
 import { createClient } from "@supabase/supabase-js";
 import { getDbConfig, MAIN_DB_KEY, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
 import { getSystemSetting, setSystemSetting } from "@/lib/system-settings";
-import { branchLockState, TRIAL_DAYS } from "@/lib/plan-rules";
+import { accountSubId, bestPlan, branchLimitOf, branchLockState, isAccountSubId, TRIAL_DAYS } from "@/lib/plan-rules";
 
 /**
  * กติกา (ผู้ใช้กำหนด 2026-12-03):
@@ -100,89 +100,150 @@ export async function applyExpiredPlans(): Promise<number> {
 }
 
 /**
- * สาขาใหม่ (สร้างหลังวันเริ่มเก็บเงิน) ที่ยังไม่มีแถว subscription:
- *   บัญชีนี้ยังไม่เคยทดลอง → สาขาแรก (เก่าสุด) ได้ทดลอง Starter 30 วัน
- *   เคยทดลองแล้ว → ล็อกทันที (ต้องซื้อแพ็กเกจก่อนใช้)
+ * แพ็กเกจต่อบัญชี (ผู้ใช้กำหนด 2026-12-04) — แถว plan_subscriptions ของบัญชีใช้ property_id = "*<รหัสบัญชี>"
+ * ไม่มีแถวของบัญชี → สร้างให้ครั้งแรก:
+ *   - มีแถวแพ็กเกจต่อสาขาแบบเดิม → ย้ายมาเป็นของบัญชี (แพ็กเกจสูงสุด + วันหมดอายุไกลสุด) แถวเดิมเลิกใช้ (period = "migrated")
+ *   - มีสาขาที่สร้างหลังวันเริ่มเก็บเงิน → ทดลองฟรี Starter 30 วัน (บัญชีละครั้ง) / เคยทดลองแล้ว = ล็อกรอชำระ
+ *   - มีแต่สาขาของเดิม (ก่อนเริ่มเก็บเงิน) → ไม่สร้าง = ใช้ได้ไม่หมดอายุแบบเดิม
+ * ทุกครั้ง: properties.plan ของทุกสาขา = แพ็กเกจของบัญชี (ฟีเจอร์/จำนวนห้อง/ลูกน้องที่เช็กต่อสาขายังทำงานเหมือนเดิม)
  */
-export async function ensureBranchSubscriptions(owner: any): Promise<void> {
+export async function ensureAccountSubscription(owner: any): Promise<any | null> {
   const dbKey = normalizeDbKey(owner?.data_db);
   const db = service(dbKey);
   const main = service(MAIN_DB_KEY);
-  if (!db || !main || !owner?.id) return;
-  const start = await billingStart();
+  if (!db || !main || !owner?.id) return null;
   const { data: props } = await db.from("properties").select("*").eq("owner_id", owner.id);
   const { data: subs, error } = await main.from("plan_subscriptions").select("*").eq("account_id", owner.id);
-  if (error) return; // ยังไม่ได้รัน SQL
-  const have = new Set((subs || []).filter((s: any) => s.db_key === dbKey).map((s: any) => String(s.property_id)));
-  let trialUsed = (subs || []).some((s: any) => s.period === "trial" || s.trial_used === true);
-  const fresh = (props || [])
-    .filter((p: any) => !have.has(String(p.id)) && p.created_at && String(p.created_at) >= start)
-    .sort((a: any, b: any) => String(a.created_at).localeCompare(String(b.created_at)));
-  for (const p of fresh) {
-    const trial = !trialUsed;
-    const expires = trial ? new Date(Date.now() + TRIAL_DAYS * 86400_000) : new Date();
-    await db.from("properties").update({ plan: "starter" }).eq("id", p.id);
-    await main.from("plan_subscriptions").upsert(
-      {
-        db_key: dbKey,
-        property_id: String(p.id),
-        account_id: owner.id,
-        plan: "starter",
-        period: trial ? "trial" : "unpaid",
-        expires_at: expires.toISOString(),
-        updated_at: new Date().toISOString(),
-        updated_by: trial ? "ทดลองฟรี" : "ยังไม่ชำระ",
-      },
-      { onConflict: "db_key,property_id", ignoreDuplicates: true }
+  if (error) return null; // ยังไม่ได้รัน SQL
+  let acc = (subs || []).find((s: any) => String(s.property_id) === accountSubId(owner.id) && s.db_key === dbKey) || null;
+
+  if (!acc) {
+    const propIds = new Set((props || []).map((p: any) => String(p.id)));
+    const legacy = (subs || []).filter(
+      (s: any) => s.db_key === dbKey && !isAccountSubId(s.property_id) && propIds.has(String(s.property_id)) && s.period !== "migrated"
     );
-    if (trial) trialUsed = true;
+    let row: Record<string, unknown> | null = null;
+    if (legacy.length > 0) {
+      const anyNoExpiry = legacy.some((s: any) => !s.expires_at);
+      const latest = [...legacy].sort((a: any, b: any) => String(b.expires_at || "").localeCompare(String(a.expires_at || "")))[0];
+      row = {
+        plan: bestPlan([...legacy.map((s: any) => s.plan), ...(props || []).map((p: any) => p.plan)]),
+        period: anyNoExpiry ? "manual" : latest.period,
+        expires_at: anyNoExpiry ? null : latest.expires_at,
+        updated_by: "ย้ายจากแพ็กเกจต่อสาขา",
+      };
+    } else {
+      const start = await billingStart();
+      const fresh = (props || []).some((p: any) => p.created_at && String(p.created_at) >= start);
+      if (fresh) {
+        const trialUsed = (subs || []).some((s: any) => s.period === "trial" || s.trial_used === true);
+        row = {
+          plan: "starter",
+          period: trialUsed ? "unpaid" : "trial",
+          expires_at: new Date(Date.now() + (trialUsed ? 0 : TRIAL_DAYS * 86400_000)).toISOString(),
+          updated_by: trialUsed ? "ยังไม่ชำระ" : "ทดลองฟรี",
+        };
+      }
+    }
+    if (row) {
+      const full = { db_key: dbKey, property_id: accountSubId(owner.id), account_id: owner.id, ...row, updated_at: new Date().toISOString() };
+      const { error: insErr } = await main.from("plan_subscriptions").upsert(full, { onConflict: "db_key,property_id", ignoreDuplicates: true });
+      if (insErr) {
+        console.warn("[BILLING] create account subscription failed:", insErr.message);
+        return null;
+      }
+      if (!insErr && legacy.length > 0) {
+        await main
+          .from("plan_subscriptions")
+          .update({ period: "migrated", expires_at: null, updated_at: new Date().toISOString() })
+          .eq("db_key", dbKey)
+          .in("property_id", legacy.map((s: any) => String(s.property_id)));
+      }
+      const { data: again } = await main
+        .from("plan_subscriptions")
+        .select("*")
+        .eq("db_key", dbKey)
+        .eq("property_id", accountSubId(owner.id))
+        .maybeSingle();
+      acc = again || null;
+    }
   }
+
+  // ทุกสาขาใช้แพ็กเกจของบัญชี
+  const plan = acc?.plan || bestPlan((props || []).map((p: any) => p.plan));
+  const mismatch = (props || []).filter((p: any) => String(p.plan || "").toLowerCase() !== plan).map((p: any) => p.id);
+  if (acc && mismatch.length) await db.from("properties").update({ plan }).in("id", mismatch);
+  return acc;
 }
 
-/** สถานะแพ็กเกจของทุกสาขาของเจ้าของ (ล็อก / ทดลอง / วันหมดอายุ) */
+export interface AccountPlanStatus {
+  plan: PaidPlan;
+  period: string | null;
+  expiresAt: string | null;
+  locked: boolean;
+  trial: boolean;
+  updatedBy: string | null;
+  branchCount: number;
+  /** null = ไม่จำกัด */
+  branchLimit: number | null;
+}
+
+/** สถานะแพ็กเกจของบัญชี + สาขาทั้งหมด (ทุกสาขาล็อก/หมดอายุพร้อมกันตามบัญชี) */
+export async function ownerAccountStatus(owner: any): Promise<{ account: AccountPlanStatus; branches: any[] }> {
+  const acc = await ensureAccountSubscription(owner).catch(() => null);
+  const db = service(normalizeDbKey(owner?.data_db));
+  const { data: props } = db ? await db.from("properties").select("*").eq("owner_id", owner.id).order("id") : { data: [] };
+  const plan = (acc?.plan || bestPlan((props || []).map((p: any) => p.plan))) as PaidPlan;
+  const st = branchLockState(acc || null);
+  const limit = branchLimitOf(plan);
+  const account: AccountPlanStatus = {
+    plan,
+    period: acc?.period || null,
+    expiresAt: acc?.expires_at || null,
+    locked: st.locked,
+    trial: st.trial,
+    updatedBy: acc?.updated_by || null,
+    branchCount: (props || []).length,
+    branchLimit: Number.isFinite(limit) ? limit : null,
+  };
+  const branches = (props || []).map((p: any) => ({
+    id: String(p.id),
+    name: String(p.name || ""),
+    plan,
+    period: account.period,
+    expiresAt: account.expiresAt,
+    locked: account.locked,
+    trial: account.trial,
+  }));
+  return { account, branches };
+}
+
+/** สถานะแพ็กเกจของทุกสาขาของเจ้าของ (ตามแพ็กเกจของบัญชี) */
 export async function ownerBranchStatus(owner: any) {
-  await ensureBranchSubscriptions(owner).catch(() => undefined);
-  const dbKey = normalizeDbKey(owner?.data_db);
-  const db = service(dbKey);
-  const main = service(MAIN_DB_KEY);
-  if (!db || !main) return [];
-  const { data: props } = await db.from("properties").select("*").eq("owner_id", owner.id).order("id");
-  const { data: subs } = await main.from("plan_subscriptions").select("*").eq("db_key", dbKey);
-  return (props || []).map((p: any) => {
-    const s = (subs || []).find((x: any) => String(x.property_id) === String(p.id));
-    const st = branchLockState(s || null);
-    return {
-      id: String(p.id),
-      name: String(p.name || ""),
-      plan: String(p.plan || "pro").toLowerCase(),
-      period: s?.period || null,
-      expiresAt: s?.expires_at || null,
-      locked: st.locked,
-      trial: st.trial,
-    };
-  });
+  return (await ownerAccountStatus(owner)).branches;
 }
 
-/** ตั้งแพ็กเกจของสาขา (ซื้อสำเร็จ / dev ตั้งให้) — อัปเดตทั้งฐานสาขาและตาราง subscription */
-export async function setBranchPlan(args: {
+/** ตั้งแพ็กเกจของบัญชี (ซื้อสำเร็จ / dev ตั้งให้) — ทุกสาขาของบัญชีเปลี่ยนตาม */
+export async function setAccountPlan(args: {
   dbKey: string;
-  propertyId: string;
-  accountId?: string | null;
+  accountId: string;
   plan: PaidPlan;
   period?: string | null;
   expiresAt?: Date | null;
   by: string;
 }): Promise<string | null> {
-  const db = service(normalizeDbKey(args.dbKey));
+  const dbKey = normalizeDbKey(args.dbKey);
+  const db = service(dbKey);
   const main = service(MAIN_DB_KEY);
   if (!db || !main) return "ไม่มี service key ของฐาน";
-  const { error: e1 } = await db.from("properties").update({ plan: args.plan }).eq("id", args.propertyId);
+  if (!args.accountId) return "ไม่พบบัญชีเจ้าของ";
+  const { error: e1 } = await db.from("properties").update({ plan: args.plan }).eq("owner_id", args.accountId);
   if (e1) return e1.message;
   const { error: e2 } = await main.from("plan_subscriptions").upsert(
     {
-      db_key: normalizeDbKey(args.dbKey),
-      property_id: args.propertyId,
-      account_id: args.accountId || null,
+      db_key: dbKey,
+      property_id: accountSubId(args.accountId),
+      account_id: args.accountId,
       plan: args.plan,
       period: args.period || null,
       expires_at: args.expiresAt ? args.expiresAt.toISOString() : null,

@@ -9,7 +9,7 @@ import { clearLineSuspensionCache } from "@/lib/line/account-suspension";
 import { createImpersonationToken } from "@/lib/impersonation";
 import { buildSessionForAccount } from "@/lib/session-builder";
 import { parseStaffTags } from "@/lib/staff";
-import { applyExpiredPlans, getBillingConfig, saveBillingConfig, setBranchPlan } from "@/lib/billing";
+import { applyExpiredPlans, getBillingConfig, ownerAccountStatus, saveBillingConfig, setAccountPlan } from "@/lib/billing";
 import { saveSystemLine, systemLineSummary } from "@/lib/system-line";
 import { branchLockState } from "@/lib/plan-rules";
 import { getSystemSetting, resolveSlip2goKey, setSystemSetting, SLIP2GO_SETTING_KEY } from "@/lib/system-settings";
@@ -769,28 +769,29 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
       const { data: pays } = mainDb
         ? await mainDb.from("plan_payments").select("*").order("created_at", { ascending: false }).limit(200)
         : { data: [] };
-      const { data: accounts } = mainDb ? await mainDb.from("user_profiles").select("id, full_name, role") : { data: [] };
-      const branches: any[] = [];
-      for (const cfg of listDatabases()) {
-        const db = serviceClient(cfg.key);
-        if (!db) continue;
-        const { data: props } = await db.from("properties").select("*").order("id");
-        for (const p of props || []) {
-          const s = (subs || []).find((x: any) => x.db_key === cfg.key && String(x.property_id) === String(p.id));
-          const owner = (accounts || []).find((a: any) => String(a.id) === String(p.owner_id));
-          branches.push({
-            db: cfg.key,
-            propertyId: p.id,
-            name: p.name,
-            ownerId: p.owner_id || "",
-            ownerName: owner?.full_name || "",
-            plan: String(p.plan || "pro").toLowerCase(),
-            period: s?.period || null,
-            expiresAt: s?.expires_at || null,
-            updatedBy: s?.updated_by || null,
-            locked: branchLockState(s || null).locked,
-            trial: branchLockState(s || null).trial,
+      // แพ็กเกจต่อบัญชี (ผู้ใช้กำหนด 2026-12-04): 1 แถว = 1 บัญชีเจ้าของ (ทุกสาขาของบัญชีใช้แพ็กเกจเดียวกัน)
+      const { data: owners } = mainDb ? await mainDb.from("user_profiles").select("*").or("role.eq.owner,role.is.null") : { data: [] };
+      const accounts: any[] = [];
+      for (const o of owners || []) {
+        if (isReleasedDb(o.data_db)) continue;
+        try {
+          const st = await ownerAccountStatus(o);
+          accounts.push({
+            db: normalizeDbKey(o.data_db),
+            ownerId: String(o.id),
+            ownerName: String(o.full_name || ""),
+            active: o.is_active === true,
+            branches: st.branches.map((b: any) => ({ id: b.id, name: b.name })),
+            branchLimit: st.account.branchLimit,
+            plan: st.account.plan,
+            period: st.account.period,
+            expiresAt: st.account.expiresAt,
+            updatedBy: st.account.updatedBy,
+            locked: st.account.locked,
+            trial: st.account.trial,
           });
+        } catch {
+          // ฐานของบัญชีนี้เชื่อมไม่ได้ — ข้าม
         }
       }
       const { key } = await resolveSlip2goKey();
@@ -805,7 +806,7 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
             .then((o) => (o ? `${o}/api/line/system-webhook` : ""))
             .catch(() => ""),
           needsSql: Boolean(subErr && /plan_subscriptions/.test(subErr.message)),
-          branches,
+          accounts,
           payments: pays || [],
         },
         { headers: noStore }
@@ -830,10 +831,9 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
       if (expires && Number.isNaN(expires.getTime())) {
         return NextResponse.json({ ok: false, error: "วันหมดอายุไม่ถูกต้อง" }, { status: 400, headers: noStore });
       }
-      const err = await setBranchPlan({
+      const err = await setAccountPlan({
         dbKey: String(body.db || MAIN_DB_KEY),
-        propertyId: String(body.propertyId || ""),
-        accountId: body.ownerId || null,
+        accountId: String(body.ownerId || ""),
         plan: plan as any,
         period: "manual",
         expiresAt: expires,

@@ -62,3 +62,18 @@ test('lock rules: no row = legacy (open) · expired / unpaid = locked · trial s
   assert.equal(st({ expires_at: '2026-12-01T00:00:00Z', period: 'trial' }, now).trial, false);
   assert.equal(exports.TRIAL_DAYS, 30);
 });
+
+test('per-account plan: branch limits 1 / 3 / unlimited · account row id · best plan when migrating', () => {
+  const exports = {};
+  const src = ts.transpileModule(fs.readFileSync('src/lib/plan-rules.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  vm.runInNewContext(src, { exports, Date });
+  assert.equal(exports.branchLimitOf('starter'), 1);
+  assert.equal(exports.branchLimitOf('pro'), 3);
+  assert.equal(exports.branchLimitOf('elite'), Infinity);
+  assert.equal(exports.accountSubId('U0001'), '*U0001');
+  assert.equal(exports.isAccountSubId('*U0001'), true);
+  assert.equal(exports.isAccountSubId('P0001'), false);
+  assert.equal(exports.bestPlan(['starter', 'pro', 'starter']), 'pro');
+  assert.equal(exports.bestPlan(['ELITE', 'pro']), 'elite');
+  assert.equal(exports.bestPlan([]), 'starter');
+});

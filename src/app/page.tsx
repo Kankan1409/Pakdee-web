@@ -734,6 +734,8 @@ export default function HomePage() {
   const [planStatus, setPlanStatus] = useState<{
     isOwner: boolean;
     branches: { id: string; name: string; plan: string; expiresAt: string | null; locked: boolean; trial: boolean }[];
+    /** แพ็กเกจต่อบัญชี (2026-12-04): จำนวนสาขาที่มี / สร้างได้ (null = ไม่จำกัด) */
+    account?: { plan: string; branchCount: number; branchLimit: number | null };
   } | null>(null);
   useEffect(() => {
     if (!currentUser?.id) return;
@@ -745,7 +747,7 @@ export default function HomePage() {
         const encoded = btoa(Array.from(new TextEncoder().encode(`${currentUser.id}:${password}`), (b) => String.fromCharCode(b)).join(""));
         const res = await fetch("/api/plan-status", { method: "POST", headers: { Authorization: `Basic ${encoded}` }, cache: "no-store" });
         const data = await res.json().catch(() => null);
-        if (!cancelled && data?.ok) setPlanStatus({ isOwner: Boolean(data.isOwner), branches: data.branches || [] });
+        if (!cancelled && data?.ok) setPlanStatus({ isOwner: Boolean(data.isOwner), branches: data.branches || [], account: data.account });
       } catch {
         // ตรวจไม่ได้ = ไม่ล็อก
       }
@@ -801,7 +803,7 @@ export default function HomePage() {
   const handleTabChange = useCallback(
     (tab: string) => {
       if (rentalHidden.includes(tab)) {
-        showToast("สาขานี้ปิดการเช่าแบบนี้ไว้ — เปิดได้ที่ ตั้งค่าหอพัก → อาคาร & ทั่วไป → ประเภทการเช่า", "warning");
+        showToast("สาขานี้ไม่ได้เปิดการเช่าแบบนี้ (กำหนดตอนสร้างสาขา)", "warning");
         return;
       }
       if (!staffCanOpenTab(allowedTabs, tab)) {
@@ -3380,6 +3382,15 @@ export default function HomePage() {
   }) => {
     // (เอากล่อง "Starter 1 สาขา → อัปเกรดเป็น Pro ฟรีแล้วสร้างสาขา" ออก 2026-12-03 — แพ็กเกจเสียเงินต่อสาขาแล้ว
     //  สาขาใหม่: บัญชีใหม่ได้ทดลองฟรี 30 วัน (สาขาแรก) / ที่เหลือซื้อแพ็กเกจที่หน้า "แพ็กเกจ & อัปเกรด" — src/lib/billing.ts)
+    // แพ็กเกจต่อบัญชี: STARTER 1 · PRO 3 · ELITE ไม่จำกัด สาขา (ผู้ใช้กำหนด 2026-12-04)
+    const acct = planStatus?.account;
+    if (acct && acct.branchLimit !== null && acct.branchCount >= acct.branchLimit) {
+      globalPopup.error(
+        "สร้างสาขาเพิ่มไม่ได้",
+        `แพ็กเกจ ${String(acct.plan).toUpperCase()} ของบัญชีนี้สร้างได้ ${acct.branchLimit} สาขา (มีอยู่ ${acct.branchCount} สาขาแล้ว) — อัปเกรดแพ็กเกจที่หน้า "แพ็กเกจ & อัปเกรด" เพื่อเพิ่มสาขา`
+      );
+      return false;
+    }
     const created = await DatabaseService.createBranch(branchData);
     if (created) {
       // Save the new branch to Supabase, then reload fresh data (incl. other devices' changes)

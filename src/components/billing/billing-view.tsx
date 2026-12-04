@@ -42,6 +42,9 @@ interface BranchRow {
   locked?: boolean;
   /** อยู่ในช่วงทดลองฟรี 30 วัน */
   trial?: boolean;
+  /** แพ็กเกจต่อบัญชี: จำนวนสาขาที่มี / สร้างได้ (null = ไม่จำกัด) */
+  branchCount?: number;
+  branchLimit?: number | null;
 }
 interface Status {
   ready: boolean;
@@ -50,6 +53,8 @@ interface Status {
   promptpayName: string;
   prices: Record<Plan, Record<Period, number>>;
   branches: BranchRow[];
+  /** แพ็กเกจของบัญชี (ใช้ทุกสาขา — 2026-12-04) */
+  account?: Omit<BranchRow, "id" | "name">;
   payments: any[];
   line?: { ready: boolean; addFriendUrl: string; linked: boolean; displayName: string; linkedAt: string | null };
 }
@@ -63,19 +68,20 @@ const PLAN_INFO: Record<
     headline: "เริ่มต้นใช้งาน",
     tagline: "ครบงานพื้นฐาน · ทดลองฟรี 30 วันแรก",
     features: [
-      [Building2, "1 ตึก / ไม่เกิน 30 ห้อง"],
+      [Building2, "1 สาขา / ไม่เกิน 30 ห้อง"],
       [Gauge, "จดมิเตอร์น้ำ-ไฟ"],
       [Receipt, "ออกบิล + ใบเสร็จ"],
       [Users, "ทะเบียนผู้เช่า + แจ้งซ่อม"],
       [UserX, "ไม่มีบัญชีลูกน้อง"],
     ],
-    footnote: "บัญชีใหม่ทดลองฟรี 30 วัน (สาขาแรก) · คิดราคาต่อสาขา · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
+    footnote: "บัญชีใหม่ทดลองฟรี 30 วัน · คิดราคาต่อบัญชี · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
   },
   pro: {
     name: "Pro",
     headline: "ครบสำหรับหอพักมืออาชีพ",
     tagline: "ทำงานอัตโนมัติ ประหยัดเวลาทุกเดือน",
     features: [
+      [Building2, "สูงสุด 3 สาขา / ไม่จำกัดห้อง"],
       [CalendarDays, "ห้องรายวัน + ปฏิทินจอง"],
       [FileSignature, "เซ็นสัญญาเช่าออนไลน์"],
       [ScanLine, "ตรวจสลิปโอนเงินอัตโนมัติ"],
@@ -83,21 +89,23 @@ const PLAN_INFO: Record<
       [UserPlus, "ลูกน้องช่วยดูแลได้ สาขาละ 1 คน"],
       [Check, "ทุกอย่างใน Starter"],
     ],
-    footnote: "คิดราคาต่อสาขา · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
+    footnote: "คิดราคาต่อบัญชี (ใช้ได้ทุกสาขาในบัญชี) · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
   },
   elite: {
     name: "Elite",
     headline: "สำหรับธุรกิจหลายสาขา",
     tagline: "ขยายได้ไม่จำกัด ทีมงานไม่จำกัด",
     features: [
-      [Building2, "หลายสาขา / ไม่จำกัดห้อง"],
+      [Building2, "สาขาไม่จำกัด / ไม่จำกัดห้อง"],
       [Users, "ลูกน้องไม่จำกัด"],
       [ShieldCheck, "แยกสิทธิ์ เจ้าของ / ลูกน้อง + บันทึกการใช้งาน"],
       [Check, "ทุกอย่างใน Pro"],
     ],
-    footnote: "คิดราคาต่อสาขา · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
+    footnote: "คิดราคาต่อบัญชี (ใช้ได้ทุกสาขาในบัญชี) · หมดอายุแล้วระบบล็อกจนกว่าจะต่ออายุ (ข้อมูลไม่หาย)",
   },
 };
+
+const BRANCH_LIMIT: Record<Plan, number | null> = { starter: 1, pro: 3, elite: null };
 
 const thaiDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" }) : "";
@@ -152,7 +160,10 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
     void load();
   }, [load]);
 
-  const branch = status?.branches.find((b) => b.id === branchId);
+  // แพ็กเกจต่อบัญชี (2026-12-04): ซื้อ/ต่ออายุครั้งเดียวใช้ทุกสาขา
+  void branchId;
+  const branch: BranchRow | undefined = status?.account ? { id: "*", name: "บัญชีของคุณ", ...status.account } : undefined;
+  const branchCount = status?.account?.branchCount ?? status?.branches.length ?? 0;
 
   const startCheckout = async (plan: Plan) => {
     if (!status) return;
@@ -180,7 +191,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
     setPaying(true);
     setPayError("");
     try {
-      const r = await requestBilling("pay", { propertyId: branch.id, plan: checkout.plan, period, image: slip });
+      const r = await requestBilling("pay", { plan: checkout.plan, period, image: slip });
       setDone({ plan: r.plan, expiresAt: r.expiresAt, branch: r.branch });
       await load();
     } catch (e: any) {
@@ -242,13 +253,15 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
         </div>
         <div className="text-xs text-[var(--muted)]">ไม่ผูกมัด · ผูก LINE แล้วต่ออายุง่ายด้วยการส่งสลิปในแชต</div>
 
-        {/* ซื้อให้สาขาที่เปิดอยู่เท่านั้น (เปลี่ยนสาขาที่ปุ่ม "เลือกสาขา" ด้านบนของแอป) */}
+        {/* แพ็กเกจต่อบัญชี: ใช้กับทุกสาขาในบัญชี */}
         {branch ? (
           <div className="text-sm text-[var(--muted)]">
-            สำหรับสาขา <span className="font-semibold text-[var(--foreground)]">{branch.name}</span>
+            แพ็กเกจของบัญชี — ใช้กับทุกสาขา (ตอนนี้มี{" "}
+            <span className="font-semibold text-[var(--foreground)]">{branchCount}</span> สาขา
+            {branch.branchLimit != null ? ` · สร้างได้ ${branch.branchLimit} สาขา` : " · สร้างได้ไม่จำกัด"})
           </div>
         ) : (
-          <div className="text-xs text-[var(--muted)]">ไม่พบสาขาที่เปิดอยู่ในบัญชีของคุณ</div>
+          <div className="text-xs text-[var(--muted)]">ไม่พบข้อมูลแพ็กเกจของบัญชี</div>
         )}
       </div>
 
@@ -333,7 +346,8 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
                   )
                 ) : (
                   <button
-                    disabled={!status.ready || !(price > 0) || !branch}
+                    disabled={!status.ready || !(price > 0) || !branch || (BRANCH_LIMIT[p] !== null && branchCount > (BRANCH_LIMIT[p] as number))}
+                    title={BRANCH_LIMIT[p] !== null && branchCount > (BRANCH_LIMIT[p] as number) ? `บัญชีมี ${branchCount} สาขา เกินที่แพ็กเกจนี้รองรับ` : undefined}
                     onClick={() => startCheckout(p as Plan)}
                     className={`w-full py-2.5 rounded-full text-sm font-bold transition cursor-pointer disabled:opacity-40 inline-flex items-center justify-center gap-1.5 ${
                       recommended
@@ -374,7 +388,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
                   <>
                     <span className="text-sm align-top">฿</span>
                     <span className="text-3xl font-semibold inline-block origin-left transition-transform duration-300 group-hover:scale-110">{Number(price).toLocaleString("th-TH")}</span>
-                    <span className="text-sm text-[var(--muted)]">/ {period === "monthly" ? "เดือน" : "ปี"} / สาขา</span>
+                    <span className="text-sm text-[var(--muted)]">/ {period === "monthly" ? "เดือน" : "ปี"} / บัญชี</span>
                   </>
                 )}
               </div>
@@ -479,7 +493,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
           <thead className="bg-[var(--subtle)] text-[11px] text-[var(--muted)]">
             <tr>
               <th className="px-4 py-2.5 text-left font-semibold">วันที่</th>
-              <th className="px-4 py-2.5 text-left font-semibold">สาขา</th>
+              <th className="px-4 py-2.5 text-left font-semibold">บัญชี / สาขา</th>
               <th className="px-4 py-2.5 text-left font-semibold">แพ็กเกจ</th>
               <th className="px-4 py-2.5 text-right font-semibold">ยอด</th>
               <th className="px-4 py-2.5 text-left font-semibold">ผล</th>
@@ -523,7 +537,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
           <div className="bg-[var(--card)] w-full max-w-md rounded-2xl border border-[var(--border)] shadow-2xl p-6 space-y-4 text-xs max-h-[95vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
               <h4 className="text-sm font-bold">
-                {done ? "ชำระเงินสำเร็จ" : `อัปเกรด ${branch.name} → ${PLAN_INFO[checkout.plan].name}`}
+                {done ? "ชำระเงินสำเร็จ" : `อัปเกรดบัญชี → ${PLAN_INFO[checkout.plan].name}`}
               </h4>
               <button onClick={() => setCheckout(null)} disabled={paying} className="p-1 rounded-lg text-[var(--muted)] cursor-pointer">
                 <X className="w-4 h-4" />
@@ -533,7 +547,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
               <div className="text-center space-y-3 py-4">
                 <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
                 <div className="text-sm font-bold">
-                  สาขา {done.branch} เป็น {String(done.plan).toUpperCase()} แล้ว
+                  บัญชีของคุณเป็น {String(done.plan).toUpperCase()} แล้ว (ทุกสาขา)
                 </div>
                 <div className="text-[var(--muted)]">ใช้งานได้ถึง {thaiDate(done.expiresAt)}</div>
                 <button onClick={() => setCheckout(null)} className="px-6 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer">
@@ -544,7 +558,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
               <>
                 <div className="text-center space-y-1">
                   <div className="text-[var(--muted)]">
-                    {PLAN_INFO[checkout.plan].name} · {period === "monthly" ? "รายเดือน" : "รายปี"} · สาขา {branch.name}
+                    {PLAN_INFO[checkout.plan].name} · {period === "monthly" ? "รายเดือน" : "รายปี"} · ทั้งบัญชี ({branchCount} สาขา)
                   </div>
                   <div className="text-3xl font-black text-emerald-600">{baht(checkout.amount)}</div>
                 </div>
