@@ -2906,10 +2906,11 @@ export default function HomePage() {
           // Construct closing settlement invoice/receipt
           const invoiceItems: InvoiceItem[] = [];
 
+          // ยกยอดบิลค้างมารวมในบิลย้ายออก (ผู้ใช้ขอ 2026-12-04) — บิลเก่าจะเปลี่ยนเป็น carried_forward
           if (unpaidBillsAmount > 0) {
             for (const inv of roomUnpaidInvs) {
               invoiceItems.push({
-                name: `หักชำระบิลค้างรอบเดือน (${inv.invoiceNumber})`,
+                name: `ยอดยกมาจากบิลค้าง (${inv.invoiceNumber})`,
                 amount: inv.remainingAmount ?? inv.totalAmount,
               });
             }
@@ -2954,7 +2955,16 @@ export default function HomePage() {
             });
           }
 
-          const isCoveredByDeposit = deposit >= totalDeductions;
+          // หักเงินประกันในบิลเลย → ยอดบิล = ส่วนที่ผู้เช่าต้องจ่ายเพิ่มจริง (ไม่นับรายได้ซ้ำกับเงินประกัน)
+          const depositUsed = Math.min(Math.max(0, deposit), totalDeductions);
+          if (depositUsed > 0) {
+            invoiceItems.push({
+              name: "หักจากเงินประกัน/มัดจำ",
+              amount: -depositUsed,
+            });
+          }
+          const amountDue = Math.max(0, totalDeductions - depositUsed);
+          const isCoveredByDeposit = amountDue <= 0;
           const closingInvoice: Invoice = {
             id: `inv-checkout-${Date.now()}-${targetRoom.roomNumber}`,
             propertyId: targetRoom.propertyId || property.id,
@@ -2966,7 +2976,7 @@ export default function HomePage() {
             billingDate: new Date().toISOString().split("T")[0],
             dueDate: new Date().toISOString().split("T")[0],
             items: invoiceItems,
-            totalAmount: totalDeductions,
+            totalAmount: amountDue,
             status: isCoveredByDeposit ? "paid" : "unpaid",
             paidAt: isCoveredByDeposit ? `${new Date().toLocaleDateString("th-TH")} (หักชำระจากเงินประกันมัดจำ)` : undefined,
             invoiceType: "custom",
@@ -2974,11 +2984,13 @@ export default function HomePage() {
 
           await DatabaseService.createDirectInvoice(closingInvoice);
 
-          // ถ้าเงินประกันพอหัก ให้ตัดยอดบิลค้างเดิมเป็นชำระแล้วด้วย
-          if (isCoveredByDeposit) {
-            for (const inv of roomUnpaidInvs) {
-              await DatabaseService.updateInvoiceStatus(inv.id, "paid");
-            }
+          // บิลค้างเดิมถูกยกยอดมาไว้ในบิลย้ายออกแล้ว → ปิดเป็น "ยกไปบิลใหม่" (ไม่ค้างซ้ำ 2 ใบ)
+          for (const inv of roomUnpaidInvs) {
+            await DatabaseService.updateInvoiceStatus(inv.id, "carried_forward", undefined, {
+              status: "carried_forward",
+              paidAmount: inv.paidAmount,
+              remainingAmount: inv.remainingAmount,
+            });
           }
 
           // บันทึกเลขมิเตอร์ล่าสุด ณ วันย้ายออก

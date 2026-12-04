@@ -302,7 +302,7 @@ export function CheckoutManagementView({
                           ค้างชำระ ฿{((inv.remainingAmount ?? inv.totalAmount) || 0).toLocaleString()}
                         </div>
                         <div className="text-[10px] text-amber-600 dark:text-amber-400">
-                          (จะถูกนำไปหักจากเงินประกัน)
+                          (ยกยอดไปรวมในบิลย้ายออก)
                         </div>
                       </div>
                     </div>
@@ -565,7 +565,7 @@ export function CheckoutManagementView({
                 <p className="text-[11px] opacity-80">
                   {netRefund >= 0
                     ? "ระบบจะตัดรอบสัญญาและออกใบสรุปเงินประกันเพื่อโอนคืนผู้เช่า"
-                    : "ผู้เช่าต้องชำระส่วนต่างเพิ่มเติมก่อนการย้ายออกเสร็จสมบูรณ์"}
+                    : "ระบบจะออกบิลย้ายออก (รวมบิลค้างที่ยกยอดมา) ใบเดียวให้ผู้เช่าชำระยอดนี้"}
                 </p>
               </div>
 
