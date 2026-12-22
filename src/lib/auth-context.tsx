@@ -31,6 +31,8 @@ export interface AuthUser {
   permissions?: {
     canDeleteBranch: boolean;
     canEditBankSettings: boolean;
+    /** เปลี่ยนประเภทการเช่าของสาขา (เจ้าของ / ลูกน้องที่ได้ perm:rental) */
+    canEditRentalMode?: boolean;
     canViewExecutivePL: boolean;
     canResetSystem: boolean;
     canManageManagers: boolean;
@@ -369,6 +371,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             permissions: {
               canDeleteBranch: true,
               canEditBankSettings: isOwner || (staff.perms || []).includes("bank"),
+              canEditRentalMode: isOwner || (staff.perms || []).includes("rental"),
               canViewExecutivePL: true,
               canResetSystem: isOwner,
               canManageManagers: isOwner,
@@ -485,6 +488,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         permissions: {
           canDeleteBranch: true,
           canEditBankSettings: true,
+          canEditRentalMode: true,
           canViewExecutivePL: true,
           canResetSystem: true,
           canManageManagers: true,

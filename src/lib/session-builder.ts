@@ -34,6 +34,7 @@ export function buildSessionForAccount(
       permissions: {
         canDeleteBranch: true,
         canEditBankSettings: isOwner || (staff.perms || []).includes("bank"),
+        canEditRentalMode: isOwner || (staff.perms || []).includes("rental"),
         canViewExecutivePL: true,
         canResetSystem: isOwner,
         canManageManagers: isOwner,

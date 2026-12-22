@@ -165,6 +165,11 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
         <div className="p-3 rounded-xl bg-[var(--subtle)] border border-[var(--border)] space-y-1">
           <div>✅ หน้าที่เข้าได้: {myPages ? pageLabels(myPages) : "ทุกหน้า"}</div>
           <div>{myBank ? "✅ แก้บัญชีธนาคาร/พร้อมเพย์ได้" : "🚫 แก้บัญชีธนาคาร/พร้อมเพย์ไม่ได้"}</div>
+          <div>
+            {currentUser?.permissions?.canEditRentalMode
+              ? "✅ เปลี่ยนประเภทการเช่าของสาขาได้"
+              : "🚫 เปลี่ยนประเภทการเช่าของสาขาไม่ได้"}
+          </div>
           <div>🚫 ปุ่มรีเซ็ตระบบ · จัดการบัญชีลูกน้อง · แพ็กเกจ — เฉพาะเจ้าของ</div>
           <div className="text-[var(--muted)]">ทุกการแก้ไขถูกบันทึกไว้ว่าใครทำ</div>
         </div>

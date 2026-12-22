@@ -86,6 +86,8 @@ export function BranchSettingsView({
   const { currentUser } = useAuth();
   const isOwner = (currentUser?.role || "owner") === "owner";
   const canEditBank = currentUser?.permissions?.canEditBankSettings ?? isOwner;
+  // เปลี่ยนประเภทการเช่า: เจ้าของ / ลูกน้องที่ได้ perm:rental (src/lib/staff.ts)
+  const canEditRentalMode = currentUser?.permissions?.canEditRentalMode ?? isOwner;
   const [formData, setFormData] = useState<BranchSettingsDetail>(settings);
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const prevBranchIdRef = useRef<string>(settings?.id || "");
@@ -297,6 +299,28 @@ export function BranchSettingsView({
 
   const handleChange = (field: keyof BranchSettingsDetail, value: any) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+  };
+
+  // เปลี่ยนประเภทการเช่า (เจ้าของ / ลูกน้องที่ได้รับอนุญาต — 2026-12-22)
+  // ตัดแบบที่ยังมีคนพักอยู่ (เช่น เหลือรายเดือนอย่างเดียว แต่ยังมีแขกรายวัน) → ถามยืนยันก่อน
+  const handleChangeRentalMode = (mode: string) => {
+    if (!canEditRentalMode) return;
+    const next = normalizeRentalMode(mode);
+    if (next === normalizeRentalMode(formData.rentalMode)) return;
+    const monthlyInUse = rooms.filter((r) => r.status === "occupied" || r.status === "overdue").length;
+    const dailyInUse = rooms.filter((r) => r.status === "daily").length;
+    const lost: string[] = [];
+    if (!hasMonthly(next) && monthlyInUse > 0) lost.push(`ผู้เช่ารายเดือน ${monthlyInUse} ห้อง`);
+    if (!hasDaily(next) && dailyInUse > 0) lost.push(`แขกรายวัน ${dailyInUse} ห้อง`);
+    if (lost.length === 0) {
+      handleChange("rentalMode", next);
+      return;
+    }
+    globalPopup.warning(
+      "ยังมีคนพักแบบที่จะปิดอยู่",
+      `ตอนนี้มี${lost.join(" และ")} — เปลี่ยนแล้วเมนูของแบบนั้นจะถูกซ่อน (ข้อมูลไม่หาย เปลี่ยนกลับได้) ยืนยันเปลี่ยนไหม?`,
+      () => handleChange("rentalMode", next)
+    );
   };
 
   // --------------------------------------------------------------------------
@@ -617,14 +641,45 @@ export function BranchSettingsView({
                 </div>
               </div>
 
-              {/* ประเภทการเช่า: เลือกได้เฉพาะตอนสร้างสาขา (ผู้ใช้ขอ 2026-12-04) — ที่นี่แสดงอย่างเดียว */}
-              <div className="text-[11px] text-[var(--muted)]">
-                ประเภทการเช่า:{" "}
-                <span className="font-semibold text-[var(--foreground)]">
-                  {RENTAL_MODES.find((m) => m.id === normalizeRentalMode(formData.rentalMode))?.label}
-                </span>{" "}
-                (กำหนดตอนสร้างสาขา)
-              </div>
+              {/* ประเภทการเช่า (ผู้ใช้ขอ 2026-12-22): เปลี่ยนได้เฉพาะเจ้าของ + ลูกน้องที่ได้รับอนุญาต (perm:rental)
+                  คนอื่นเห็นอย่างเดียว · เดิมกำหนดได้แค่ตอนสร้างสาขา (2026-12-04) */}
+              {canEditRentalMode ? (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-[var(--muted)]">ประเภทการเช่าของสาขา</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {RENTAL_MODES.map((m) => {
+                      const active = normalizeRentalMode(formData.rentalMode) === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => handleChangeRentalMode(m.id)}
+                          className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                            active
+                              ? "bg-emerald-500/10 border-emerald-500 ring-2 ring-emerald-500/20"
+                              : "bg-[var(--subtle)] border-[var(--border)] hover:border-emerald-500/50"
+                          }`}
+                        >
+                          <div className={`text-xs font-bold ${active ? "text-emerald-700 dark:text-emerald-300" : "text-[var(--foreground)]"}`}>
+                            {active ? "✓ " : ""}
+                            {m.label}
+                          </div>
+                          <div className="text-[10px] text-[var(--muted)] mt-0.5 leading-snug">{m.hint}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="text-[10px] text-[var(--muted)]">เปลี่ยนแล้วกด &quot;บันทึกการตั้งค่า&quot; · เมนูของแบบที่ไม่ได้ใช้จะถูกซ่อน (ข้อมูลเดิมไม่หาย)</div>
+                </div>
+              ) : (
+                <div className="text-[11px] text-[var(--muted)]">
+                  ประเภทการเช่า:{" "}
+                  <span className="font-semibold text-[var(--foreground)]">
+                    {RENTAL_MODES.find((m) => m.id === normalizeRentalMode(formData.rentalMode))?.label}
+                  </span>{" "}
+                  (เปลี่ยนได้เฉพาะเจ้าของ หรือลูกน้องที่ได้รับอนุญาต)
+                </div>
+              )}
             </div>
           </div>
         )}
