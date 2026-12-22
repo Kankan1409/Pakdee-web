@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { formatCurrency, formatDateThai, localDateISO } from "@/lib/utils";
 import { isDateAfter, isValidThaiPhone, formatThaiPhone } from "@/lib/validators";
-import { numberToThaiBahtText, STANDARD_14_CLAUSES } from "@/components/contracts/contract-print-view";
+import { applyPetSmokeRules, contractRuleList, numberToThaiBahtText, petSmokeRuleList, STANDARD_14_CLAUSES } from "@/components/contracts/contract-print-view";
 import { requestContractSign } from "@/lib/payment-slips-client";
 import { ReviseContractModal, describeContractChanges } from "@/components/contracts/revise-contract-modal";
 
@@ -862,15 +862,8 @@ export function ContractManagementView({
         const noticeDays = previewContract.noticeDays || 30;
         const graceDays = previewContract.overdueGraceDays || 7;
 
-        const petSmokeRules: string[] = [];
-        petSmokeRules.push(
-          previewContract.allowPets
-            ? "อนุญาตให้เลี้ยงสัตว์ได้ตามข้อตกลง"
-            : "ห้ามนำสัตว์เลี้ยงทุกชนิดเข้ามาเลี้ยงในอาคาร"
-        );
-        if (previewContract.noSmoking !== false) {
-          petSmokeRules.push("ห้ามสูบบุหรี่ภายในห้องพักและตัวอาคารโดยเด็ดขาด");
-        }
+        // เฉพาะที่ติ๊ก (ผู้ใช้ขอ 2026-12-22) — ไม่ติ๊ก = ไม่เขียน
+        const petSmokeRules = petSmokeRuleList(previewContract.allowPets, previewContract.noSmoking !== false);
 
         // แทนค่าตัวแปร [หมายเลขห้อง], [ชั้น], [ค่าเช่า] ฯลฯ ในข้อสัญญาทั้ง 14 ข้ออัตโนมัติ
         const rawClauses =
@@ -880,7 +873,7 @@ export function ContractManagementView({
 
         const resolvedClauses = rawClauses.map((cl) => ({
           ...cl,
-          resolvedContent: cl.content
+          resolvedContent: applyPetSmokeRules(cl.content, petSmokeRules)
             .replace(/\[หมายเลขห้อง\]/g, previewContract.roomNumber)
             .replace(/\[ชั้น\]/g, String(roomFloor))
             .replace(/\[ประเภทห้อง\]/g, roomType)
@@ -897,8 +890,7 @@ export function ContractManagementView({
             .replace(/\[จำนวนวันคืนเงินประกัน\]/g, String(refundDays))
             .replace(/\[จำนวนวันแจ้งล่วงหน้า\]/g, String(noticeDays))
             .replace(/\[ค่าน้ำ\]/g, "18")
-            .replace(/\[ค่าไฟ\]/g, "8")
-            .replace(/\[เงื่อนไขสัตว์เลี้ยงและบุหรี่\]/g, petSmokeRules.join(" และ")),
+            .replace(/\[ค่าไฟ\]/g, "8"),
         }));
 
         // สร้างรายการในตารางค่าใช้จ่าย เฉพาะรายการที่เปิดใช้งานเท่านั้น (หากไม่เช่าทีวี/ตู้เย็น/บริการเสริม จะไม่แสดงในเอกสาร)
@@ -1204,12 +1196,21 @@ export function ContractManagementView({
                     </p>
                   ))}
 
-                  {previewContract.additionalRules && previewContract.additionalRules.length > 0 && (
-                    <p className="indent-8 leading-[1.75]">
-                      <strong>กฎระเบียบเพิ่มเติมแนบท้ายสัญญา:</strong>{" "}
-                      {previewContract.additionalRules.map((rule, rIdx) => `(${rIdx + 1}) ${rule}`).join(" ")}
-                    </p>
-                  )}
+                  {/* กฎที่ติ๊ก (สัตว์เลี้ยง / บุหรี่) + กฎเพิ่มเติม — 2026-12-22 */}
+                  {(() => {
+                    const rules = contractRuleList(
+                      rawClauses,
+                      previewContract.allowPets,
+                      previewContract.noSmoking !== false,
+                      previewContract.additionalRules
+                    );
+                    return rules.length > 0 ? (
+                      <p className="indent-8 leading-[1.75]">
+                        <strong>กฎระเบียบเพิ่มเติมแนบท้ายสัญญา:</strong>{" "}
+                        {rules.map((rule, rIdx) => `(${rIdx + 1}) ${rule}`).join(" ")}
+                      </p>
+                    ) : null;
+                  })()}
                 </div>
 
                 {/* ตารางสรุปรายการค่าใช้จ่ายที่ต้องชำระ (แสดงเฉพาะรายการที่เปิดใช้งาน) */}

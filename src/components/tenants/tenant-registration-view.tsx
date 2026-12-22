@@ -281,6 +281,8 @@ export function TenantRegistrationView({
   const [noSmoking, setNoSmoking] = useState<boolean>(true);
   const [newRuleInput, setNewRuleInput] = useState<string>("");
   const [additionalRules, setAdditionalRules] = useState<string[]>([]);
+  // กฎที่พิมพ์ค้างไว้แต่ยังไม่ได้กด "เพิ่มกฎใหม่" → ใส่ในสัญญาด้วย (กันกฎหาย — 2026-12-22)
+  const rulesWithPending = newRuleInput.trim() && !additionalRules.includes(newRuleInput.trim()) ? [...additionalRules, newRuleInput.trim()] : additionalRules;
 
   // 14 Standard Contract Clauses (Images 3 & 4)
   const [clauses, setClauses] = useState<ContractClause[]>(DEFAULT_CONTRACT_CLAUSES);
@@ -528,7 +530,7 @@ export function TenantRegistrationView({
         overdueGraceDays,
         allowPets,
         noSmoking,
-        additionalRules,
+        additionalRules: rulesWithPending,
         clauses: resolvedClauses,
       });
     } catch (err) {
@@ -1819,7 +1821,7 @@ export function TenantRegistrationView({
                       overdueGraceDays,
                       allowPets,
                       noSmoking,
-                      additionalRules,
+                      additionalRules: rulesWithPending,
                       clauses,
                     };
                     localStorage.setItem("pakdee_contract_print_draft", JSON.stringify(draft));

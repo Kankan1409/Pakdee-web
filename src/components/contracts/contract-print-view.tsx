@@ -55,6 +55,36 @@ function toThaiDigits(num: number | string): string {
   return String(num).replace(/\d/g, (d) => thaiDigits[Number(d)]);
 }
 
+// ---------- กฎสัตว์เลี้ยง / บุหรี่ ในสัญญา (ผู้ใช้ขอ 2026-12-22: "เอาแต่อันที่ติ๊ก") ----------
+// ติ๊ก "อนุญาตให้เลี้ยงสัตว์" / "ห้ามสูบบุหรี่" → ขึ้นในสัญญา · ไม่ติ๊ก = ไม่เขียนอะไร
+// เดิมขึ้นเฉพาะสัญญาที่ข้อสัญญามีตัวแทน [เงื่อนไขสัตว์เลี้ยงและบุหรี่] — ข้อสัญญาค่าเริ่มต้นของหน้าลงทะเบียนไม่มี
+// เลยไม่ขึ้นเลย → ไม่มีตัวแทนในข้อไหน = แสดงในหัวข้อ "กฎระเบียบเพิ่มเติมแนบท้ายสัญญา" แทน
+const PET_SMOKE_TOKEN = "[เงื่อนไขสัตว์เลี้ยงและบุหรี่]";
+
+export function petSmokeRuleList(allowPets?: boolean, noSmoking?: boolean): string[] {
+  const out: string[] = [];
+  if (allowPets) out.push("อนุญาตให้เลี้ยงสัตว์ได้ตามข้อตกลง");
+  if (noSmoking) out.push("ห้ามสูบบุหรี่ภายในห้องพักและตัวอาคารโดยเด็ดขาด");
+  return out;
+}
+
+/** ใส่กฎที่ติ๊กลงตัวแทนในข้อสัญญา · ไม่ได้ติ๊กอะไร = เอาตัวแทน (และวงเล็บรอบมัน) ออก */
+export function applyPetSmokeRules(content: string, rules: string[]): string {
+  if (rules.length > 0) return content.split(PET_SMOKE_TOKEN).join(rules.join(" และ"));
+  return content.replace(/\s*\(\[เงื่อนไขสัตว์เลี้ยงและบุหรี่\]\)/g, "").split(PET_SMOKE_TOKEN).join("");
+}
+
+/** กฎท้ายสัญญา = กฎสัตว์เลี้ยง/บุหรี่ที่ติ๊ก (ถ้าไม่มีข้อไหนใส่ไว้แล้ว) + กฎเพิ่มเติมที่พิมพ์เอง */
+export function contractRuleList(
+  clauses: { content: string }[],
+  allowPets: boolean | undefined,
+  noSmoking: boolean | undefined,
+  additionalRules: string[] | undefined
+): string[] {
+  const inClause = clauses.some((c) => (c.content || "").includes(PET_SMOKE_TOKEN));
+  return [...(inClause ? [] : petSmokeRuleList(allowPets, noSmoking)), ...(additionalRules || []).map((r) => r.trim()).filter(Boolean)];
+}
+
 // ข้อสัญญามาตรฐาน 14 ข้อ (อิงตามหน้าลงทะเบียนผู้เช่าใหม่ + สำนวนสัญญาเช่ามาตรฐานจาก PDF)
 export const STANDARD_14_CLAUSES: ContractClause[] = [
   {
@@ -429,14 +459,11 @@ export function ContractPrintView({
     const depositStr = depositVal.toLocaleString("th-TH");
     const depositText = numberToThaiBahtText(depositVal);
 
-    const petSmokeRules: string[] = [];
-    petSmokeRules.push(data.allowPets ? "อนุญาตให้เลี้ยงสัตว์ได้ตามข้อตกลง" : "ห้ามนำสัตว์เลี้ยงทุกชนิดเข้ามาเลี้ยงในอาคาร");
-    if (data.noSmoking) {
-      petSmokeRules.push("ห้ามสูบบุหรี่ภายในห้องพักและตัวอาคารโดยเด็ดขาด");
-    }
+    // เฉพาะที่ติ๊ก (ไม่ติ๊ก = ไม่เขียน — เดิมไม่ติ๊กสัตว์เลี้ยงจะกลายเป็น "ห้ามนำสัตว์เลี้ยง…")
+    const petSmokeRules = petSmokeRuleList(data.allowPets, data.noSmoking);
 
     return data.clauses.map((clause) => {
-      const resolvedContent = clause.content
+      const resolvedContent = applyPetSmokeRules(clause.content, petSmokeRules)
         .replace(/\[หมายเลขห้อง\]/g, data.roomNumber)
         .replace(/\[ชั้น\]/g, String(data.floor))
         .replace(/\[ประเภทห้อง\]/g, data.roomType)
@@ -453,8 +480,7 @@ export function ContractPrintView({
         .replace(/\[จำนวนวันคืนเงินประกัน\]/g, String(data.depositRefundDays))
         .replace(/\[จำนวนวันแจ้งล่วงหน้า\]/g, String(data.noticeDays))
         .replace(/\[ค่าน้ำ\]/g, String(data.waterRate))
-        .replace(/\[ค่าไฟ\]/g, String(data.electricRate))
-        .replace(/\[เงื่อนไขสัตว์เลี้ยงและบุหรี่\]/g, petSmokeRules.join(" และ"));
+        .replace(/\[ค่าไฟ\]/g, String(data.electricRate));
 
       return {
         ...clause,
@@ -709,12 +735,16 @@ export function ContractPrintView({
               </p>
             ))}
 
-            {data.additionalRules && data.additionalRules.filter(Boolean).length > 0 && (
-              <p className="indent-10 leading-[1.8]">
-                <strong>ข้อกำหนดและระเบียบเพิ่มเติมแนบท้ายสัญญา:</strong>{" "}
-                {data.additionalRules.map((r, i) => `(${i + 1}) ${r}`).join(" ")}
-              </p>
-            )}
+            {/* กฎที่ติ๊ก (สัตว์เลี้ยง / บุหรี่) + กฎเพิ่มเติม — 2026-12-22 */}
+            {(() => {
+              const rules = contractRuleList(data.clauses, data.allowPets, data.noSmoking, data.additionalRules);
+              return rules.length > 0 ? (
+                <p className="indent-10 leading-[1.8]">
+                  <strong>ข้อกำหนดและระเบียบเพิ่มเติมแนบท้ายสัญญา:</strong>{" "}
+                  {rules.map((r, i) => `(${i + 1}) ${r}`).join(" ")}
+                </p>
+              ) : null;
+            })()}
 
             {cleanText(data.notes) && (
               <p className="indent-10 leading-[1.8]">
