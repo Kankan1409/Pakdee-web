@@ -37,7 +37,10 @@ export function ConfirmModal({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault(); // ตัวกลาง Esc (escape-to-close.tsx) จะไม่ปิดซ้ำ
+        onClose();
+      }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         onConfirm();

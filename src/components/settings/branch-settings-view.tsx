@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { BranchSettingsDetail, NotificationSettings, Property,Room, RoomTypeConfig, defaultRoomTypes } from "@/types/dormitory";
+import { fillContractTerms } from "@/lib/contract-terms";
 import { DEFAULT_NOTIFICATION_SETTINGS } from "@/lib/defaults";
 import { LineRemindersPanel } from "@/components/settings/line-reminders-panel";
 import { isValidPromptPayTarget } from "@/lib/promptpay";
@@ -1169,6 +1170,19 @@ export function BranchSettingsView({
               onChange={(e) => handleChange("contractTerms", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] leading-relaxed"
             />
+            {/* ตัวแทนค่าจาก "รอบบิล & ค่าปรับ" (2026-12-22) — src/lib/contract-terms.ts */}
+            <div className="p-3 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-[11px] text-[var(--muted)] leading-relaxed space-y-1">
+              <div>
+                พิมพ์ <code className="px-1 rounded bg-[var(--card)] text-emerald-600">[วันกำหนดชำระ]</code> หรือ{" "}
+                <code className="px-1 rounded bg-[var(--card)] text-emerald-600">[ค่าปรับ]</code> ระบบจะใส่ค่าจากแท็บ &quot;รอบบิล &amp; ค่าปรับ&quot; ให้อัตโนมัติ
+              </div>
+              <div>
+                ตอนนี้แสดงเป็น:{" "}
+                <span className="text-[var(--foreground)]">
+                  {fillContractTerms(formData.contractTerms, formData.billDueDay, formData.lateFeePerDay)}
+                </span>
+              </div>
+            </div>
           </div>
         )}
 

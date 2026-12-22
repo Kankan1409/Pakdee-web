@@ -99,8 +99,6 @@ import {
   QrCode,
   Search,
   Check,
-  RefreshCw,
-  Download,
   FileText,
   Wrench,
   DoorOpen,
@@ -109,7 +107,6 @@ import {
   ShieldCheck,
   Clock,
   Eye,
-  Database,
   ChevronRight,
 } from "lucide-react";
 
@@ -943,6 +940,17 @@ export default function HomePage() {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [parseRouteFromUrl, property.name]);
+
+  // ชื่อแท็บเบราว์เซอร์ให้ตรงกับสาขาที่ใช้อยู่เสมอ (2026-12-22 — เดิมตั้งตอนกดเปลี่ยนหน้า ใช้ชื่อสาขาเก่าที่ค้างอยู่
+  // สลับสาขาแล้วแท็บยังเป็น "สาขา 2" ทั้งที่ใช้ "สาขา 1") → ตั้งใหม่ทุกครั้งที่หน้า / สาขา / ชื่อสาขาเปลี่ยน
+  useEffect(() => {
+    if (typeof window === "undefined" || !isAuthenticated) return;
+    const config = isBranchSelectorOpen ? ROUTE_CONFIG["branches"] : ROUTE_CONFIG[currentTab] || ROUTE_CONFIG["room-grid"];
+    if (!config) return;
+    document.title = isBranchSelectorOpen
+      ? `${config.title} | พักดี (PAKDEE)`
+      : `${config.title} · ${property.name || "พักดี"} | PAKDEE`;
+  }, [isAuthenticated, isBranchSelectorOpen, currentTab, property.name]);
 
   // ล็อกอินเสร็จ/สลับบัญชี → แก้ URL หน้าเลือกสาขาให้เป็นรหัสบัญชีที่ใช้อยู่
   useEffect(() => {
@@ -2932,8 +2940,9 @@ export default function HomePage() {
         hasParking: tenantData.hasParking,
         parkingFee: tenantData.hasParking ? tenantData.parkingFee : 0,
         additionalFees: tenantData.additionalFees || [],
-        paymentDueDay: tenantData.paymentDueDay || 5,
-        lateFeePerDay: tenantData.lateFeePerDay || 100,
+        // ไม่ได้ส่งมา = ใช้ค่าจาก ตั้งค่า → รอบบิล & ค่าปรับ (เดิมล็อก 5 / 100 — 2026-12-22)
+        paymentDueDay: tenantData.paymentDueDay || Number(branchSettings.billDueDay) || 5,
+        lateFeePerDay: tenantData.lateFeePerDay ?? (Number(branchSettings.lateFeePerDay ?? 0) || 0),
         electricalEquipmentFee: tenantData.electricalEquipmentFee || 0,
         furnitureFee: tenantData.furnitureFee || 0,
         isContinuous: tenantData.isContinuous,
@@ -3634,6 +3643,8 @@ export default function HomePage() {
         propertyPlan={property.plan}
         propertyName={property.name}
         propertyAddress={property.address}
+        // รูปเดียวกับการ์ดในหน้าเลือกสาขา (รายการสาขาอัปเดตทันทีหลังแก้รูป)
+        propertyImageUrl={branches.find((b) => b.id === property.id)?.imageUrl || branchSettings.imageUrl || property.imageUrl}
         onOpenBranches={handleOpenBranchSelector}
         roomsCount={rooms.length}
         dailyCount={Math.max(
@@ -3699,53 +3710,7 @@ export default function HomePage() {
           {/* Toast Notification Banner */}
           {toast && <FloatingAlert type={toast.type} message={toast.message} onClose={() => setToast(null)} />}
 
-          {/* Database Connection Status Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 px-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-900 dark:text-emerald-200">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span className="font-bold">
-                {DatabaseService.isLocalMode()
-                  ? "โหมดฐานข้อมูล: Host Machine Server Database (เซฟตรงลงเครื่องโฮสต์ ⚡ รองรับทุกเครื่องในวง LAN)"
-                  : isDbConnected
-                  ? "เชื่อมต่อ Supabase Live Cloud สำเร็จ 🟢 (Realtime Sync อัตโนมัติ)"
-                  : "กำลังเชื่อมต่อ Supabase Live Cloud..."}
-              </span>
-              <span className="text-[11px] text-[var(--muted)]">
-                | หอพัก: {property.name} ({rooms.length} ห้องในระบบ)
-              </span>
-            </div>
-            <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setIsDbInspectorOpen(true)}
-                className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300 hover:text-emerald-600 dark:hover:text-emerald-100 transition cursor-pointer"
-                title="เปิดหน้าต่างดูข้อมูลจริงทุกตารางในระบบ"
-              >
-                <Database className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>ดูข้อมูล Database ทั้งหมด ➔</span>
-              </button>
-              <span className="text-[var(--border)]">|</span>
-              <button
-                type="button"
-                onClick={handleExportBackup}
-                className="flex items-center gap-1.5 font-semibold text-[var(--muted)] hover:text-emerald-600 transition cursor-pointer"
-                title="ดาวน์โหลดไฟล์สำรองข้อมูล JSON เก็บไว้ในเครื่อง"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>สำรอง JSON</span>
-              </button>
-              <span className="text-[var(--border)]">|</span>
-              <button
-                type="button"
-                onClick={() => loadData()}
-                disabled={isLoading}
-                className="flex items-center gap-1.5 font-semibold text-[var(--muted)] hover:text-[var(--foreground)] cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-                <span>ซิงค์สด</span>
-              </button>
-            </div>
-          </div>
+          {/* (เอาแถบสถานะ Supabase / ดูข้อมูล Database / สำรอง JSON / ซิงค์สด ออก 2026-12-22 — ผู้ใช้ขอ) */}
 
           {/* VIEW: Executive Dashboard */}
           {/* แพ็กเกจหมดอายุ: แถบเตือน (เจ้าของ อยู่หน้าซื้อ) / หน้าแจ้งล็อก (ลูกน้อง / dev) */}
@@ -4028,6 +3993,8 @@ export default function HomePage() {
               initialRoomId={initialAddTenantRoomId}
               existingTenants={tenants}
               propertyName={property.name}
+              defaultPaymentDueDay={Number(branchSettings.billDueDay) || 5}
+              defaultLateFeePerDay={Number(branchSettings.lateFeePerDay ?? 0) || 0}
               onBack={() => handleTabChange("tenants")}
               onSubmit={handleAddTenantComplete}
             />
@@ -4037,6 +4004,8 @@ export default function HomePage() {
           {currentTab === "leases" && (
             <ContractManagementView
               contracts={contracts}
+              defaultPaymentDueDay={Number(branchSettings.billDueDay) || 5}
+              defaultLateFeePerDay={Number(branchSettings.lateFeePerDay ?? 0) || 0}
               openContractId={contractToOpen}
               onOpenedContract={() => setContractToOpen(null)}
               propertyName={property.name}
@@ -4136,7 +4105,8 @@ export default function HomePage() {
               rooms={rooms}
               onSendBroadcast={async (data) => {
                 try {
-                  showToast("กำลังส่งประกาศ LINE...", "info");
+                  // (เอา toast "กำลังส่งประกาศ LINE..." ออก 2026-12-22 — ปุ่มขึ้น "กำลังส่งประกาศ..." อยู่แล้ว
+                  //  เดิมเด้ง 2 อันซ้อน: กำลังส่ง + ผลลัพธ์)
                   const res = await fetch("/api/line/broadcast", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -4364,6 +4334,8 @@ export default function HomePage() {
         <ContractManagementView
           previewOnly
           contracts={contracts}
+          defaultPaymentDueDay={Number(branchSettings.billDueDay) || 5}
+          defaultLateFeePerDay={Number(branchSettings.lateFeePerDay ?? 0) || 0}
           rooms={rooms}
           openContractId={roomContractPreviewId}
           onClosePreview={() => setRoomContractPreviewId(null)}

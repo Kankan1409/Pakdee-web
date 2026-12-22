@@ -227,6 +227,7 @@ export function NotificationDropdown({
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape" && isOpen) {
+        e.preventDefault(); // ตัวกลาง Esc (escape-to-close.tsx) จะไม่ปิดป๊อปอัปข้างหลังซ้ำ
         setIsOpen(false);
       }
     }

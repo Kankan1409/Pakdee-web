@@ -480,7 +480,7 @@ export function BranchSelectorView({
               >
                 <Plus className="w-4 h-4" />
                 <span>
-                  + เพิ่มสาขาใหม่
+                  เพิ่มสาขาใหม่
                   {branchQuota && branchQuota.branchLimit !== null ? ` (${usedBranches}/${branchQuota.branchLimit})` : ""}
                 </span>
               </button>
@@ -677,7 +677,7 @@ export function BranchSelectorView({
                   ยังไม่มีสาขาหอพักในระบบ (No Active Branches)
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md">
-                  คุณได้ลบสาขาทั้งหมดออกเรียบร้อยแล้ว ท่านสามารถกดปุ่ม <strong>"+ เพิ่มสาขาใหม่"</strong> ด้านล่างเพื่อเริ่มต้นสร้างสาขาใหม่ตั้งแต่ต้นได้ทันที
+                  คุณได้ลบสาขาทั้งหมดออกเรียบร้อยแล้ว ท่านสามารถกดปุ่ม <strong>"เพิ่มสาขาใหม่"</strong> ด้านล่างเพื่อเริ่มต้นสร้างสาขาใหม่ตั้งแต่ต้นได้ทันที
                 </p>
               </div>
             )}

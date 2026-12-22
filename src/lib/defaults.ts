@@ -16,6 +16,7 @@ import {
   BranchSettingsDetail,
   defaultRoomTypes,
 } from "@/types/dormitory";
+import { DEFAULT_CONTRACT_TERMS } from "@/lib/contract-terms";
 
 export const initialProperty: Property = {
   id: "prop-1",
@@ -81,7 +82,7 @@ export const initialBranchSettings: BranchSettingsDetail = {
   lineChannelAccessToken: "",
   lineChannelSecret: "",
   lineWebhookUrl: "",
-  contractTerms:
-    "ผู้เช่าต้องชำระค่าเช่าภายในวันที่ 5 ของทุกเดือน หากล่าช้ามีค่าปรับวันละ 50 บาท ห้ามเลี้ยงสัตว์ และห้ามส่งเสียงดังหลังเวลา 22:00 น.",
+  // [วันกำหนดชำระ] / [ค่าปรับ] = ดึงจาก "รอบบิล & ค่าปรับ" ตอนแสดง (src/lib/contract-terms.ts — เดิมล็อก 5 / 50)
+  contractTerms: DEFAULT_CONTRACT_TERMS,
   roomTypes: defaultRoomTypes,
 };

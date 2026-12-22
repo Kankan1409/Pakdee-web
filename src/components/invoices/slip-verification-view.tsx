@@ -89,7 +89,7 @@ export function SlipVerificationView({
   propertyName = "",
   propertyId = "",
 }: SlipVerificationViewProps) {
-  const [activeTab, setActiveTab] = useState<"all" | "pending" | "verified">("all");
+  const [activeTab, setActiveTab] = useState<"all" | "pending" | "verified" | "failed">("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedSlipInvoice, setSelectedSlipInvoice] = useState<Invoice | null>(null);
 
@@ -173,11 +173,23 @@ export function SlipVerificationView({
   const manualVerifiedCount = useMemo(() => invoices.filter((i) => i.slipVerifiedBy === "manual").length, [invoices]);
   const rejectedSlipCount = useMemo(() => invoices.filter((i) => i.slipStatus === "action_needed").length, [invoices]);
 
+  // สลิปไม่ผ่าน (ตัวกรอง — ผู้ใช้ขอ 2026-12-22): บิลยังไม่จ่าย และ บิลถูกตั้งว่าต้องตรวจสลิป
+  // หรือสลิปล่าสุดที่ส่งมาตรวจไม่ผ่าน (ตรงกับปุ่มแดง "ตรวจสลิป" / "สลิปไม่ผ่าน" ในตาราง)
+  const isSlipFailed = (inv: Invoice) => {
+    if (inv.status === "paid" || inv.status === "carried_forward" || inv.slipStatus === "passed") return false;
+    if (inv.slipStatus === "action_needed") return true;
+    const stored = storedSlipByInvoice.get(inv.invoiceNumber);
+    return Boolean(stored && stored.verification_status !== "passed" && stored.rejection_reason);
+  };
+  const failedSlipCount = invoices.filter(isSlipFailed).length;
+
   // Filtered List
   const filteredList = useMemo(() => {
     return invoices.filter((inv) => {
       let matchTab = true;
-      if (activeTab === "verified") {
+      if (activeTab === "failed") {
+        matchTab = isSlipFailed(inv);
+      } else if (activeTab === "verified") {
         matchTab = inv.status === "paid" || inv.slipStatus === "passed";
       } else if (activeTab === "pending") {
         matchTab = inv.status !== "paid" && inv.status !== "carried_forward" && inv.slipStatus !== "passed";
@@ -193,7 +205,8 @@ export function SlipVerificationView({
 
       return matchTab && matchSearch;
     });
-  }, [invoices, activeTab, searchQuery]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- isSlipFailed อ่าน storedSlipByInvoice
+  }, [invoices, activeTab, searchQuery, storedSlipByInvoice]);
 
 
   return (
@@ -331,6 +344,19 @@ export function SlipVerificationView({
               <span>ตรวจผ่านแล้ว</span>
               <span className="text-[10px] bg-white/20 px-1.5 py-0.2 rounded-full">
                 {paidInvoices.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("failed")}
+              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1 ${activeTab === "failed"
+                  ? "bg-rose-600 text-white shadow-2xs"
+                  : "text-[var(--muted)] hover:text-[var(--foreground)]"
+                }`}
+            >
+              <span>สลิปไม่ผ่าน</span>
+              <span className="text-[10px] bg-white/20 px-1.5 py-0.2 rounded-full">
+                {failedSlipCount}
               </span>
             </button>
           </div>

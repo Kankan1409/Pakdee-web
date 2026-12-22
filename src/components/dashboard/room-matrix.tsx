@@ -153,7 +153,7 @@ export function RoomMatrix({
               className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition cursor-pointer shadow-md flex items-center gap-2"
             >
               <Plus className="w-4 h-4" />
-              <span>+ เพิ่มห้องพักใหม่</span>
+              <span>เพิ่มห้องพักใหม่</span>
             </button>
           )}
           {/* {onQuickGenerateStandardRooms && (

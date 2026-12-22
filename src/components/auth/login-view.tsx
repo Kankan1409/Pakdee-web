@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 
 export function LoginView() {
-  const { login, sessionExpired } = useAuth();
+  const { login, sessionExpired, kickedOut } = useAuth();
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -136,6 +136,17 @@ export function LoginView() {
                 <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="flex-1 leading-snug font-medium">
                   เซสชันของคุณหมดอายุเนื่องจากไม่มีการใช้งานเกิน 15 นาที กรุณาเข้าสู่ระบบใหม่อีกครั้ง
+                </div>
+              </div>
+            )}
+
+            {/* ถูกเด้งออก: บัญชีนี้เข้าสู่ระบบจากเครื่องอื่น (1 บัญชี = 1 เครื่อง — ผู้ใช้ขอ 2026-12-22) */}
+            {kickedOut && (
+              <div className="mb-5 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5 animate-in fade-in duration-200">
+                <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <div className="flex-1 leading-snug font-medium">
+                  บัญชีนี้ถูกเข้าสู่ระบบจากอุปกรณ์อื่น — 1 บัญชีใช้งานได้ทีละ 1 เครื่อง ระบบจึงออกจากระบบที่เครื่องนี้ให้
+                  ถ้าไม่ใช่คุณ กรุณาเปลี่ยนรหัสผ่าน
                 </div>
               </div>
             )}

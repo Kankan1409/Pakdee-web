@@ -53,6 +53,9 @@ interface ContractManagementViewProps {
   previewOnly?: boolean;
   /** โหมด previewOnly: ปิดหน้าดูสัญญาแล้ว */
   onClosePreview?: () => void;
+  /** สัญญาเก่าที่ไม่ได้บันทึกวันครบกำหนด/ค่าปรับ → ใช้ค่าจาก ตั้งค่า → รอบบิล & ค่าปรับ */
+  defaultPaymentDueDay?: number;
+  defaultLateFeePerDay?: number;
 }
 
 interface SignRequestStatus {
@@ -81,6 +84,8 @@ export function ContractManagementView({
   onOpenedContract,
   previewOnly = false,
   onClosePreview,
+  defaultPaymentDueDay = 5,
+  defaultLateFeePerDay = 0,
 }: ContractManagementViewProps) {
   const landlordName = propertyName ? `หอพัก ${propertyName}` : "หอพัก";
 
@@ -850,8 +855,9 @@ export function ContractManagementView({
           : formatDateThai(previewContract.endDate);
         const rentVal = Number(previewContract.monthlyRent) || 0;
         const depositVal = Number(previewContract.depositAmount) || 0;
-        const dueDay = previewContract.paymentDueDay || 5;
-        const lateFee = previewContract.lateFeePerDay ?? 100;
+        // ไม่มีในสัญญา = ค่าจาก ตั้งค่า → รอบบิล & ค่าปรับ (เดิมล็อก 5 / 100 — 2026-12-22)
+        const dueDay = previewContract.paymentDueDay || defaultPaymentDueDay;
+        const lateFee = previewContract.lateFeePerDay ?? defaultLateFeePerDay;
         const refundDays = previewContract.depositRefundDays || 7;
         const noticeDays = previewContract.noticeDays || 30;
         const graceDays = previewContract.overdueGraceDays || 7;

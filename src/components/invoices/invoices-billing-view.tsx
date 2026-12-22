@@ -68,6 +68,8 @@ export function InvoicesBillingView({
 
   // Latest failed Slip2Go check per bill (fake, duplicate, wrong amount, ...). Display only.
   const { byInvoiceNumber: failedSlipByInvoice } = useFailedSlips(propertyId, invoices);
+  // ไม่มีบิลค้าง = ปิดปุ่ม "ส่ง LINE ทุกห้องที่มีบิลค้าง" (เงื่อนไขเดียวกับ handleSendLineAllInvoices ใน page.tsx — 2026-12-22)
+  const unpaidForLineCount = invoices.filter((i) => i.status !== "paid" && i.status !== "carried_forward").length;
 
   // Pre-populate all 12 billing months (January - December) even when no invoices exist yet
   const invoiceMonths = useMemo(() => {
@@ -193,9 +195,13 @@ export function InvoicesBillingView({
             <button
               type="button"
               onClick={onSendLineAllInvoices}
-              disabled={isSendingLineBatch}
-              className="bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-4 py-2 rounded-xl transition cursor-pointer shadow-sm flex items-center gap-1.5 disabled:opacity-50"
-              title="ส่งบิลแจ้งหนี้พร้อม Dynamic PromptPay QR Code เข้า LINE ผู้เช่าทุกห้องที่มีบิลค้าง"
+              disabled={isSendingLineBatch || unpaidForLineCount === 0}
+              className="bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-4 py-2 rounded-xl transition cursor-pointer shadow-sm flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-emerald-700"
+              title={
+                unpaidForLineCount === 0
+                  ? "ไม่มีบิลค้างชำระ — ไม่มีอะไรต้องส่ง"
+                  : "ส่งบิลแจ้งหนี้พร้อม Dynamic PromptPay QR Code เข้า LINE ผู้เช่าทุกห้องที่มีบิลค้าง"
+              }
             >
               <Send className={`w-3.5 h-3.5 ${isSendingLineBatch ? "animate-spin" : ""}`} />
               <span>{isSendingLineBatch ? "กำลังส่ง LINE..." : "📱 ส่ง LINE ทุกห้องที่มีบิลค้าง"}</span>
@@ -213,6 +219,9 @@ export function InvoicesBillingView({
           </div>
           {generateBlockedReason && (
             <p className="text-[11px] text-amber-600 dark:text-amber-400">{generateBlockedReason}</p>
+          )}
+          {unpaidForLineCount === 0 && (
+            <p className="text-[11px] text-[var(--muted)]">ไม่มีบิลค้างชำระ — ปุ่มส่ง LINE จะใช้ได้เมื่อมีบิลค้าง</p>
           )}
           </div>
         </div>

@@ -102,8 +102,17 @@ export function BroadcastLineView({
     return !uid.startsWith("U");
   });
 
+  // ส่งถึงได้จริง = ผู้เช่าปัจจุบันที่ผูก LINE แล้ว · 0 = ปิดปุ่ม (เดิมกดได้ แล้วได้ API Error 400 — 2026-12-22)
+  const linkedRecipientCount = getRecipientCount() - unlinkedRooms.length;
+  const sendBlockedReason =
+    getRecipientCount() === 0
+      ? "ยังไม่มีผู้เช่าในกลุ่มที่เลือก — ไม่มีใครให้ส่งประกาศ"
+      : linkedRecipientCount === 0
+      ? "ผู้เช่าในกลุ่มนี้ยังไม่มีใครผูก LINE — ให้ผู้เช่าพิมพ์เลขห้องในแชท LINE OA ก่อน"
+      : "";
+
   const handleSend = async () => {
-    if (!title.trim() || !message.trim()) return;
+    if (!title.trim() || !message.trim() || sendBlockedReason) return;
     setIsSending(true);
     try {
       await onSendBroadcast({
@@ -298,12 +307,16 @@ export function BroadcastLineView({
                   ⚠️ ยังไม่ผูก LINE: {unlinkedRooms.map((r) => `ห้อง ${r.roomNumber}`).join(", ")} — ให้ผู้เช่าพิมพ์เลขห้องในแชท LINE OA ก่อน
                 </span>
               )}
+              {sendBlockedReason && getRecipientCount() === 0 && (
+                <span className="block text-amber-600 dark:text-amber-400 mt-0.5">⚠️ {sendBlockedReason}</span>
+              )}
             </div>
 
             <button
               onClick={handleSend}
-              disabled={isSending}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold text-xs shadow-lg shadow-emerald-500/25 transition cursor-pointer disabled:opacity-50"
+              disabled={isSending || Boolean(sendBlockedReason)}
+              title={sendBlockedReason || undefined}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold text-xs shadow-lg shadow-emerald-500/25 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{isSending ? "กำลังส่งประกาศ..." : "ส่งประกาศถึงผู้เช่าปัจจุบัน"}</span>

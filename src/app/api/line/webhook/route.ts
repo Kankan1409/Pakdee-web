@@ -1,3 +1,4 @@
+import { fillContractTerms } from "@/lib/contract-terms";
 import { rememberPublicOrigin, resolvePublicOrigin } from "@/lib/public-origin";
 import { buildReceiptLineMessage } from "@/lib/line/receipt-image";
 import { runWithDb } from "@/lib/db-context-server";
@@ -635,7 +636,13 @@ async function handlePOST(req: NextRequest) {
             await sendReply([
               {
                 type: "text",
-                text: `📜 กฎระเบียบและข้อปฏิบัติ ${branchName}:\n\n${settings?.contractTerms || "1. ห้ามส่งเสียงดังหลัง 22:00 น.\n2. ชำระค่าเช่าภายในวันที่ 5 ของทุกเดือน\n3. ห้ามเลี้ยงสัตว์ทุกชนิด\n4. ช่วยกันรักษาความสะอาดพื้นที่ส่วนกลาง"}`,
+                // วันครบกำหนด / ค่าปรับ ดึงจาก ตั้งค่า → รอบบิล & ค่าปรับ (เดิมล็อก "วันที่ 5" — 2026-12-22)
+                text: `📜 กฎระเบียบและข้อปฏิบัติ ${branchName}:\n\n${fillContractTerms(
+                  settings?.contractTerms ||
+                    "1. ห้ามส่งเสียงดังหลัง 22:00 น.\n2. ชำระค่าเช่าภายในวันที่ [วันกำหนดชำระ] ของทุกเดือน\n3. ห้ามเลี้ยงสัตว์ทุกชนิด\n4. ช่วยกันรักษาความสะอาดพื้นที่ส่วนกลาง",
+                  settings?.billDueDay,
+                  settings?.lateFeePerDay
+                )}`,
                 quickReply: getDefaultQuickReply(),
               },
             ]);

@@ -344,7 +344,7 @@ export function TenantsListView({
               <th className="py-3 px-3">ห้อง</th>
               <th className="py-3 px-3">ชื่อ-นามสกุล</th>
               <th className="py-3 px-3">เบอร์โทรศัพท์</th>
-              <th className="py-3 px-3">Line_acc</th>
+              <th className="py-3 px-3">Line</th>
               <th className="py-3 px-3">เลขบัตรประชาชน</th>
               <th className="py-3 px-3">ทะเบียนรถ</th>
               <th className="py-3 px-3">วันที่เข้า</th>

@@ -175,6 +175,10 @@ interface TenantRegistrationViewProps {
     clauses?: ContractClause[];
   }) => Promise<void> | void;
   existingTenants?: Tenant[];
+  /** ตั้งค่า → รอบบิล & ค่าปรับ: วันครบกำหนดชำระ (billDueDay) */
+  defaultPaymentDueDay?: number;
+  /** ตั้งค่า → รอบบิล & ค่าปรับ: ค่าปรับต่อวัน (lateFeePerDay) */
+  defaultLateFeePerDay?: number;
 }
 
 export function TenantRegistrationView({
@@ -184,6 +188,8 @@ export function TenantRegistrationView({
   onSubmit,
   existingTenants,
   propertyName = "",
+  defaultPaymentDueDay = 5,
+  defaultLateFeePerDay = 0,
 }: TenantRegistrationViewProps) {
   // Vacant rooms only
   const vacantRooms = rooms.filter((r) => r.status === "vacant" && !r.currentTenant);
@@ -254,8 +260,15 @@ export function TenantRegistrationView({
   };
 
   // Financial & Contract Details (Image 2)
-  const [paymentDueDay, setPaymentDueDay] = useState<number>(5);
-  const [lateFeePerDay, setLateFeePerDay] = useState<number>(100);
+  // วันครบกำหนด + ค่าปรับ: ดึงจาก ตั้งค่า → "รอบบิล & ค่าปรับ" ของสาขา (เดิมล็อก 5 / 100 — ผลทดสอบ 2026-12-22)
+  // ยังแก้เฉพาะสัญญานี้ได้ · ตั้งค่าโหลดเสร็จทีหลัง = ใช้ค่าใหม่ ถ้ายังไม่ได้แก้เอง
+  const [paymentDueDay, setPaymentDueDay] = useState<number>(defaultPaymentDueDay);
+  const [lateFeePerDay, setLateFeePerDay] = useState<number>(defaultLateFeePerDay);
+  const dueFeeTouchedRef = React.useRef({ due: false, fee: false });
+  useEffect(() => {
+    if (!dueFeeTouchedRef.current.due) setPaymentDueDay(defaultPaymentDueDay);
+    if (!dueFeeTouchedRef.current.fee) setLateFeePerDay(defaultLateFeePerDay);
+  }, [defaultPaymentDueDay, defaultLateFeePerDay]);
   const [electricalEquipmentFee, setElectricalEquipmentFee] = useState<number>(0);
   const [furnitureFee, setFurnitureFee] = useState<number>(0);
   const [isContinuous, setIsContinuous] = useState<boolean>(false);
@@ -989,7 +1002,10 @@ export function TenantRegistrationView({
                     min={1}
                     max={31}
                     value={paymentDueDay}
-                    onChange={(e) => setPaymentDueDay(Number(e.target.value))}
+                    onChange={(e) => {
+                      dueFeeTouchedRef.current.due = true;
+                      setPaymentDueDay(Number(e.target.value));
+                    }}
                     className="w-full text-xs bg-[var(--subtle)] border border-[var(--border)] rounded-xl px-3 py-2 pr-10 focus:outline-emerald-500 font-bold"
                   />
                   <span className="absolute right-2.5 top-2 text-[11px] text-[var(--muted)]">ของเดือน</span>
@@ -1006,7 +1022,10 @@ export function TenantRegistrationView({
                     min={0}
                     step="any"
                     value={lateFeePerDay}
-                    onChange={(e) => setLateFeePerDay(Number(e.target.value))}
+                    onChange={(e) => {
+                      dueFeeTouchedRef.current.fee = true;
+                      setLateFeePerDay(Number(e.target.value));
+                    }}
                     className="w-full text-xs bg-[var(--subtle)] border border-[var(--border)] rounded-xl px-3 py-2 pr-8 focus:outline-emerald-500 font-bold"
                   />
                   <span className="absolute right-2.5 top-2 text-[11px] text-[var(--muted)]">฿</span>

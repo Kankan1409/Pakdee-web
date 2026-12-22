@@ -58,6 +58,8 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   sessionExpired: boolean;
+  /** ถูกเด้งออกเพราะบัญชีนี้เข้าสู่ระบบจากเครื่องอื่น */
+  kickedOut: boolean;
   clearSessionExpired: () => void;
   login: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   register: (payload: RegisterPayload) => Promise<{ success: boolean; error?: string; user?: AuthUser }>;
@@ -70,6 +72,40 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const AUTH_STORAGE_KEY = "pakdee_auth_session_v1";
 const REGISTERED_USERS_KEY = "pakdee_registered_users_v1";
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 นาที (900,000 ms)
+
+// ---------- 1 บัญชี = 1 เครื่อง (ผู้ใช้ขอ 2026-12-22) — src/app/api/session/route.ts ----------
+// เข้าสู่ระบบ (กรอกรหัส) = "จอง" เครื่องนี้ · เครื่องอื่นของบัญชีเดียวกันเช็กทุก 15 วินาที เจอว่าไม่ใช่เครื่องปัจจุบัน → เด้งออก
+// รีเฟรชหน้า = ไม่จองใหม่ (ไม่งั้นเครื่องเก่ารีเฟรชแล้วแย่งกลับ) · แท็บในเบราว์เซอร์เดียวกันใช้เลขเดียวกัน
+const SESSION_ID_KEY = "pakdee_session_id";
+const SESSION_CHECK_MS = 15 * 1000;
+
+async function sessionRequest(
+  userId: string,
+  password: string,
+  action: "claim" | "check",
+  sessionId = ""
+): Promise<{ ok?: boolean; active?: boolean; sessionId?: string } | null> {
+  try {
+    const encoded = btoa(Array.from(new TextEncoder().encode(`${userId}:${password}`), (b) => String.fromCharCode(b)).join(""));
+    const res = await fetch("/api/session", {
+      method: "POST",
+      headers: { Authorization: `Basic ${encoded}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ action, sessionId }),
+      cache: "no-store",
+    });
+    return await res.json().catch(() => null);
+  } catch {
+    return null; // เน็ตหลุด / เซิร์ฟเวอร์ไม่ตอบ = ไม่เตะออก
+  }
+}
+
+/** จองเครื่องนี้เป็นเครื่องปัจจุบันของบัญชี (เรียกตอนกรอกรหัสเข้าสู่ระบบ / สมัครเสร็จ) */
+async function claimDeviceSession(userId: string, password: string): Promise<void> {
+  const r = await sessionRequest(userId, password, "claim");
+  try {
+    if (r?.ok && r.sessionId) localStorage.setItem(SESSION_ID_KEY, r.sessionId);
+  } catch {}
+}
 
 function getAvatarInitials(fullName: string): string {
   const cleaned = fullName.replace(/^(คุณ|นาย|นาง|นางสาว)\s*/g, "").trim();
@@ -84,6 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [kickedOut, setKickedOut] = useState(false);
   const lastActivityRef = React.useRef<number>(0);
 
   const saveUserSession = useCallback((user: AuthUser | null) => {
@@ -126,7 +163,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
         if (user && password && !password.startsWith("imp:")) {
-          const result = await login(user.email || user.phone || "", password);
+          // รีเฟรชหน้า: ตรวจรหัสอีกรอบ แต่ไม่จองเครื่องใหม่ (เครื่องถูกเด้งไปแล้วจะรู้จากการเช็กด้านล่าง)
+          const result = await login(user.email || user.phone || "", password, { restore: true });
           if (result.success) return;
         }
         saveUserSession(null);
@@ -183,7 +221,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [currentUser, saveUserSession]);
 
-  const login = async (identifier: string, pass: string): Promise<{ success: boolean; error?: string }> => {
+  // เช็กว่าเครื่องนี้ยังเป็นเครื่องปัจจุบันของบัญชีไหม — ไม่ใช่ = เด้งออก (1 บัญชี = 1 เครื่อง)
+  useEffect(() => {
+    if (!currentUser) return;
+    let password = "";
+    try {
+      password = localStorage.getItem("pakdee_user_password") || "";
+    } catch {}
+    // dev เข้าบัญชีแทนลูกค้า: ไม่นับเป็นเครื่องของลูกค้า
+    if (!password || password.startsWith("imp:")) return;
+    let stopped = false;
+    let busy = false;
+    const check = async () => {
+      if (stopped || busy) return;
+      busy = true;
+      try {
+        let sid = "";
+        try {
+          sid = localStorage.getItem(SESSION_ID_KEY) || "";
+        } catch {}
+        // เครื่องที่ล็อกอินไว้ก่อนเปิดระบบนี้ (ยังไม่มีเลขเครื่อง) → จองครั้งเดียว
+        if (!sid) {
+          await claimDeviceSession(currentUser.id, password);
+          return;
+        }
+        const r = await sessionRequest(currentUser.id, password, "check", sid);
+        if (stopped || !r?.ok || r.active !== false) return;
+        stopped = true;
+        try {
+          localStorage.removeItem("pakdee_user_password");
+          localStorage.removeItem(SESSION_ID_KEY);
+        } catch {}
+        lastActivityRef.current = 0;
+        setKickedOut(true);
+        saveUserSession(null);
+      } finally {
+        busy = false;
+      }
+    };
+    void check();
+    const interval = setInterval(check, SESSION_CHECK_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [currentUser?.id, saveUserSession]);
+
+  const login = async (
+    identifier: string,
+    pass: string,
+    opts: { restore?: boolean } = {}
+  ): Promise<{ success: boolean; error?: string }> => {
     await new Promise((res) => setTimeout(res, 300));
     const term = identifier.trim().toLowerCase();
     const cleanPhone = identifier.replace(/[-\s]/g, "").trim();
@@ -284,6 +379,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           try {
             localStorage.setItem("pakdee_user_password", pass);
           } catch {}
+          // กรอกรหัสเข้าสู่ระบบเอง = เครื่องนี้เป็นเครื่องปัจจุบัน (เครื่องอื่นของบัญชีนี้จะเด้งออก)
+          if (!opts.restore) {
+            setKickedOut(false);
+            await claimDeviceSession(String(matchedSb.id), pass);
+          }
           saveUserSession(sbAuthUser);
           return { success: true };
         }
@@ -414,6 +514,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         localStorage.setItem("pakdee_user_password", payload.password);
       } catch {}
+      setKickedOut(false);
+      await claimDeviceSession(String(newUser.id), payload.password);
       saveUserSession(newUser);
 
       return { success: true, user: newUser };
@@ -439,11 +541,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     lastActivityRef.current = 0;
     try {
       localStorage.removeItem("pakdee_user_password");
+      localStorage.removeItem(SESSION_ID_KEY);
     } catch {}
   };
 
   const clearSessionExpired = () => {
     setSessionExpired(false);
+    setKickedOut(false);
   };
 
   return (
@@ -453,6 +557,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: !!currentUser,
         isLoading,
         sessionExpired,
+        kickedOut,
         clearSessionExpired,
         login,
         register,

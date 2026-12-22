@@ -4,6 +4,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { AuthProvider } from "@/lib/auth-context";
 import { ImpersonationBanner } from "@/components/auth/impersonation-banner";
 import { PopupProvider } from "@/lib/popup-context";
+import { EscapeToClose } from "@/components/ui/escape-to-close";
 
 export const metadata: Metadata = {
   title: "PAKDEE (พักดี) - ระบบบริหารจัดการหอพักและอพาร์ตเมนต์",
@@ -39,6 +40,8 @@ export default function RootLayout({
           <AuthProvider>
             <ImpersonationBanner />
             <PopupProvider>{children}</PopupProvider>
+            {/* กด Esc ปิดป๊อปอัปบนสุด (2026-12-22) */}
+            <EscapeToClose />
           </AuthProvider>
         </ThemeProvider>
       </body>

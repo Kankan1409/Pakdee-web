@@ -21,7 +21,6 @@ import {
   Settings,
   Crown,
   ShieldCheck,
-  ChevronDown,
   LogOut,
   Building,
   Wrench,
@@ -38,6 +37,8 @@ interface SidebarProps {
   propertyPlan: string;
   propertyName?: string;
   propertyAddress?: string;
+  /** รูปสาขา (ตรงกับการ์ดในหน้าเลือกสาขา) — ไม่มี = ไอคอนตึก */
+  propertyImageUrl?: string;
   onOpenBranches?: () => void;
   roomsCount?: number;
   dailyCount?: number;
@@ -69,6 +70,7 @@ export function Sidebar({
   propertyPlan,
   propertyName,
   propertyAddress,
+  propertyImageUrl,
   onOpenBranches,
   roomsCount,
   dailyCount,
@@ -337,9 +339,19 @@ export function Sidebar({
               title="คลิกเพื่อเลือกสาขา หรือ เพิ่มสาขาใหม่"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-xs shrink-0">
-                  <Building className="w-3.5 h-3.5" />
-                </div>
+                {/* รูปสาขาเหมือนการ์ดในหน้าเลือกสาขา (2026-12-22 — เดิมเป็นไอคอนตึกเสมอ) */}
+                {propertyImageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- data URL ของรูปสาขา
+                  <img
+                    src={propertyImageUrl}
+                    alt={propertyName || "รูปสาขา"}
+                    className="w-7 h-7 rounded-lg object-cover border border-emerald-500/30 shrink-0"
+                  />
+                ) : (
+                  <div className="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-xs shrink-0">
+                    <Building className="w-3.5 h-3.5" />
+                  </div>
+                )}
                 <div className="truncate">
                   <div className="text-[12px] font-semibold text-[var(--foreground)] truncate">
                     {propertyName || "ยังไม่ได้ตั้งชื่อหอพัก"}
@@ -349,7 +361,6 @@ export function Sidebar({
                   </div>
                 </div>
               </div>
-              <ChevronDown className="w-3.5 h-3.5 text-[var(--muted)] shrink-0 ml-1.5" />
             </button>
           </div>
         </div>

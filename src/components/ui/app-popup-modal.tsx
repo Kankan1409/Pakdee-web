@@ -88,6 +88,7 @@ export function AppPopupModal({
     if (!isOpen || (isCancelHidden && !onConfirm && !onCancel)) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault(); // ตัวกลาง Esc (escape-to-close.tsx) จะไม่ปิดซ้ำ
         if (onCancel) onCancel();
         onClose();
       }

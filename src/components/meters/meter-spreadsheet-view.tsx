@@ -399,6 +399,8 @@ export function MeterSpreadsheetView({
   };
 
   const handleSaveAll = () => {
+    // ไม่มีห้องให้จด = ไม่บันทึก (เดิมขึ้น "บันทึกสำเร็จ" ทั้งที่ไม่มีอะไรบันทึก — 2026-12-22)
+    if (rows.length === 0) return;
     // เลขใหม่น้อยกว่าเลขก่อน = ห้ามบันทึก (หน่วยติดลบ) → ต้องแก้เลข หรือรีเซ็ตมิเตอร์ก่อน
     if (hasDecreasedMeters) {
       setRecheckModalOpen(true);
@@ -510,7 +512,9 @@ export function MeterSpreadsheetView({
         {activeTab === "entry" && (
           <button
             onClick={handleSaveAll}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold shadow-md shadow-emerald-500/20 transition cursor-pointer text-xs"
+            disabled={rows.length === 0}
+            title={rows.length === 0 ? "ยังไม่มีห้องให้จดมิเตอร์ — เพิ่มห้องพักก่อน" : undefined}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold shadow-md shadow-emerald-500/20 transition cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {hasDecreasedMeters ? (
               <AlertTriangle className="w-4 h-4 text-amber-300" />
@@ -518,7 +522,9 @@ export function MeterSpreadsheetView({
               <Save className="w-4 h-4" />
             )}
             <span>
-              {hasDecreasedMeters
+              {rows.length === 0
+                ? "ยังไม่มีห้องให้จดมิเตอร์"
+                : hasDecreasedMeters
                 ? `มี ${decreasedRows.length} ห้องเลขน้อยกว่าครั้งก่อน — แก้ก่อนบันทึก`
                 : `บันทึกเลขมิเตอร์ทั้งหมด (${rows.length} ห้อง)`}
             </span>
