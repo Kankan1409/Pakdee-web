@@ -382,7 +382,7 @@ export function Sidebar({
               gIdx > 0 && <div className="my-2 border-t border-[var(--sidebar-border)] w-8 mx-auto" />
             ) : (
               <div className="px-3 mb-1.5 text-[10px] font-semibold tracking-wider text-[var(--muted)] uppercase">
-                {group.title}
+                {group.title === "มิเตอร์ & การเงิน" && hiddenTabs.includes("meter") ? "การเงิน" : group.title}
               </div>
             )}
             <nav className="space-y-1">

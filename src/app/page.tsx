@@ -3667,7 +3667,7 @@ export default function HomePage() {
         <Header
           currentBuilding={currentBuilding}
           onBuildingChange={setCurrentBuilding}
-          onOpenQuickMeter={() => {
+          onOpenQuickMeter={rentalHidden.includes("meter") ? undefined : () => {
             setQuickMeterRoomId(undefined);
             setIsQuickMeterOpen(true);
           }}
@@ -3774,7 +3774,7 @@ export default function HomePage() {
               rentalMode={branchSettings.rentalMode}
               invoices={invoices}
               property={property}
-              onOpenQuickMeter={() => {
+              onOpenQuickMeter={rentalHidden.includes("meter") ? undefined : () => {
                 setQuickMeterRoomId(undefined);
                 setIsQuickMeterOpen(true);
               }}
@@ -4261,7 +4261,7 @@ export default function HomePage() {
       <QuickMeterModal
         rooms={rooms}
         initialRoomId={quickMeterRoomId}
-        isOpen={isQuickMeterOpen}
+        isOpen={isQuickMeterOpen && !rentalHidden.includes("meter")}
         onClose={() => setIsQuickMeterOpen(false)}
         onSaveReading={handleSaveReading}
         electricRate={property.electricRate}
@@ -4811,6 +4811,7 @@ export default function HomePage() {
         room={rooms.find((r) => r.roomNumber === dailyCheckoutBooking?.roomNumber)}
         electricRate={property.electricRate}
         waterRate={property.waterRate}
+        hideMeters={rentalHidden.includes("meter")}
         onClose={() => setDailyCheckoutBooking(null)}
         onConfirmCheckout={handleConfirmDailyCheckout}
       />

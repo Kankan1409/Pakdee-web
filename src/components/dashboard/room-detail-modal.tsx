@@ -518,7 +518,8 @@ export function RoomDetailModal({
               </div>
             )}
 
-            {/* Meter Readings Card */}
+            {/* Meter Readings Card — สาขารายวันอย่างเดียวไม่ใช้มิเตอร์ → ซ่อน (ผู้ใช้ขอ 2026-12-22) */}
+            {showMonthly && (
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-[var(--subtle)] border border-[var(--border)] rounded-2xl p-3.5">
                 <div className="flex items-center justify-between text-xs text-amber-500 font-medium mb-1">
@@ -550,6 +551,7 @@ export function RoomDetailModal({
                 </div>
               </div>
             </div>
+            )}
 
             {/* เอกสารจริงของผู้เช่าล่าสุด · ไม่มีผู้เช่า = ไม่แสดง · ไม่มีเอกสาร = กดแล้วแจ้ง "ไม่มี…" (ผู้ใช้ขอ 2026-12-04) */}
             {tenant && (

@@ -33,7 +33,8 @@ interface ExecutiveDashboardProps {
   rooms: Room[];
   invoices: Invoice[];
   property: Property;
-  onOpenQuickMeter: () => void;
+  /** ไม่มี = สาขาไม่ใช้มิเตอร์ (รายวันอย่างเดียว) */
+  onOpenQuickMeter?: () => void;
   onOpenAddTenant: (roomId?: string) => void;
   onAutoBilling: () => void;
   onNavigateTab: (tab: string) => void;
@@ -877,6 +878,7 @@ export function ExecutiveDashboard({
         </div>
 
         {/* Chart D: แนวโน้มการใช้น้ำ-ไฟ ของหอพัก (Utility Consumption Trends) */}
+        {rentalMode !== "daily" && (
         <div className="bg-[var(--card)] border border-[var(--border)] rounded-3xl p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>
@@ -964,6 +966,7 @@ export function ExecutiveDashboard({
             );
           })()}
         </div>
+        )}
       </div>
 
       {/* 4. Landlord Navigation Banner to Detailed Room Grid */}
@@ -974,7 +977,7 @@ export function ExecutiveDashboard({
           </div>
           <div>
             <div className="font-bold text-sm text-[var(--foreground)]">
-              ต้องการตรวจดูผังห้องพักรายห้องและเลขมิเตอร์ล่าสุด?
+              {rentalMode === "daily" ? "ต้องการตรวจดูผังห้องพักรายห้อง?" : "ต้องการตรวจดูผังห้องพักรายห้องและเลขมิเตอร์ล่าสุด?"}
             </div>
             <div className="text-[11px] text-[var(--muted)]">
               สลับไปยังหน้า "ผังสถานะห้องพัก (Room Grid)" เพื่อดูการ์ดห้องพักทุกห้องแยกตามชั้น 1-4

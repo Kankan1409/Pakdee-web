@@ -30,6 +30,8 @@ interface DailyCheckoutModalProps {
   room?: Room;
   electricRate?: number;
   waterRate?: number;
+  /** ซ่อนส่วนบันทึกเลขมิเตอร์ (สาขารายวันอย่างเดียว) */
+  hideMeters?: boolean;
   onClose: () => void;
   onConfirmCheckout: (data: {
     booking: DailyBooking;
@@ -54,6 +56,7 @@ export function DailyCheckoutModal({
   room,
   electricRate = 8,
   waterRate = 18,
+  hideMeters = false,
   onClose,
   onConfirmCheckout,
 }: DailyCheckoutModalProps) {
@@ -241,6 +244,7 @@ export function DailyCheckoutModal({
             </div>
 
             {/* Meter Readings Tracking & Calculation Section */}
+            {!hideMeters && (
             <div className="p-3.5 rounded-2xl bg-[var(--subtle)] border border-[var(--border)] space-y-3">
               <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
                 <div className="flex items-center gap-1.5 font-bold text-xs text-[var(--foreground)]">
@@ -327,6 +331,7 @@ export function DailyCheckoutModal({
                 * รายวันไม่คิดค่าน้ำ–ไฟเพิ่มเติม เลขมิเตอร์วันเช็คเอาท์จะบันทึกไว้และอัปเดตในผังห้องพัก มิเตอร์เดิมแก้ไขไม่ได้
               </p>
             </div>
+            )}
 
             {/* คืนมัดจำ (หักค่าบริการเสริม/ค่าเสียหายจากมัดจำก่อน) */}
             <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2.5">

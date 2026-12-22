@@ -64,7 +64,8 @@ interface HeaderProps {
   currentBuilding: string;
   buildingName?: string;
   onBuildingChange: (bldg: string) => void;
-  onOpenQuickMeter: () => void;
+  /** ไม่มี = ซ่อนปุ่มจดมิเตอร์ด่วน (สาขารายวันอย่างเดียว) */
+  onOpenQuickMeter?: () => void;
   onOpenNewContract: () => void;
   onOpenAddRoom?: () => void;
   onClearAllData?: () => void;
@@ -470,7 +471,8 @@ export function Header({
           )}
         </div>
 
-        {/* Quick Action: จดมิเตอร์ด่วน */}
+        {/* Quick Action: จดมิเตอร์ด่วน (สาขารายวันอย่างเดียว = ไม่มีปุ่ม — 2026-12-22) */}
+        {onOpenQuickMeter && (
         <button
           onClick={onOpenQuickMeter}
           className="hidden lg:flex items-center gap-2 bg-[var(--subtle)] hover:border-emerald-500 text-[var(--foreground)] border border-[var(--border)] px-3 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer shadow-xs"
@@ -478,6 +480,7 @@ export function Header({
           <Zap className="w-3.5 h-3.5 text-amber-500" />
           <span>จดมิเตอร์ด่วน</span>
         </button>
+        )}
 
         {/* Action: 🧹 เคลียร์ข้อมูล */}
         {onClearAllData && (
