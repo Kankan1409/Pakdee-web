@@ -8,9 +8,13 @@ interface OverviewMetricsProps {
   rooms: Room[];
   invoices?: Invoice[];
   overdueAmount?: number;
+  /** ประเภทการเช่าของสาขา: monthly = ไม่มีการ์ดรายวัน · daily = ไม่มีการ์ดผู้เช่ารายเดือน (ผู้ใช้ขอ 2026-12-04) */
+  rentalMode?: "both" | "monthly" | "daily";
 }
 
-export function OverviewMetrics({ rooms, invoices = [], overdueAmount }: OverviewMetricsProps) {
+export function OverviewMetrics({ rooms, invoices = [], overdueAmount, rentalMode }: OverviewMetricsProps) {
+  const showMonthly = rentalMode !== "daily";
+  const showDaily = rentalMode !== "monthly";
   const total = rooms.length;
   const vacant = rooms.filter((r) => r.status === "vacant").length;
   const occupied = rooms.filter((r) => r.status === "occupied").length;
@@ -26,7 +30,7 @@ export function OverviewMetrics({ rooms, invoices = [], overdueAmount }: Overvie
   ).length;
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+    <div className={`grid grid-cols-2 ${showMonthly ? "md:grid-cols-4" : "md:grid-cols-3"} gap-4`}>
       {/* 1. ห้องว่าง */}
       <div className="bg-[var(--card)] border border-[var(--border)] p-4 rounded-2xl shadow-xs transition hover:border-slate-300 dark:hover:border-slate-700">
         <div className="flex items-center justify-between text-xs text-[var(--muted)]">
@@ -43,6 +47,7 @@ export function OverviewMetrics({ rooms, invoices = [], overdueAmount }: Overvie
       </div>
 
       {/* 2. ผู้เช่ารายเดือน */}
+      {showMonthly && (
       <div className="bg-[var(--card)] border border-[var(--border)] p-4 rounded-2xl shadow-xs transition hover:border-slate-300 dark:hover:border-slate-700">
         <div className="flex items-center justify-between text-xs text-[var(--muted)]">
           <span>ผู้เช่ารายเดือน</span>
@@ -59,8 +64,21 @@ export function OverviewMetrics({ rooms, invoices = [], overdueAmount }: Overvie
           <span>อัตราเข้าพักเสถียร</span>
         </div>
       </div>
+      )}
 
-      {/* 3. รายวันเข้าพักวันนี้ */}
+      {/* 3. รายวันเข้าพักวันนี้ (รายเดือนอย่างเดียว = การ์ดรอทำความสะอาดแทน) */}
+      {!showDaily ? (
+      <div className="bg-[var(--card)] border border-[var(--border)] p-4 rounded-2xl shadow-xs transition hover:border-slate-300 dark:hover:border-slate-700">
+        <div className="flex items-center justify-between text-xs text-[var(--muted)]">
+          <span>รอทำความสะอาด</span>
+          <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-sm" />
+        </div>
+        <div className="text-2xl font-bold text-[var(--foreground)] mt-1.5 flex items-baseline gap-2">
+          {cleaning} <span className="text-xs font-normal text-[var(--muted)]">ห้อง</span>
+        </div>
+        <div className="text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-1">หลังผู้เช่าย้ายออก</div>
+      </div>
+      ) : (
       <div className="bg-[var(--card)] border border-[var(--border)] p-4 rounded-2xl shadow-xs transition hover:border-slate-300 dark:hover:border-slate-700">
         <div className="flex items-center justify-between text-xs text-[var(--muted)]">
           <span>รายวันเข้าพักวันนี้</span>
@@ -74,6 +92,7 @@ export function OverviewMetrics({ rooms, invoices = [], overdueAmount }: Overvie
           <span>In 14:00 น. (รอทำความสะอาด {cleaning})</span>
         </div>
       </div>
+      )}
 
       {/* 4. ค้างชำระ */}
       <div className="bg-[var(--card)] border border-[var(--border)] p-4 rounded-2xl shadow-xs transition hover:border-slate-300 dark:hover:border-slate-700">

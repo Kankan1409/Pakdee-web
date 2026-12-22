@@ -615,6 +615,12 @@ export const DatabaseService = {
     setLocal(KEYS.ACTIVE_PROPERTY_ID, id);
   },
 
+  /** ประเภทการเช่าของสาขา (src/lib/rental-mode.ts) จากตั้งค่าสาขาที่โหลดไว้ — ไม่มี = รายเดือน + รายวัน */
+  getBranchRentalMode(propertyId: string): "both" | "monthly" | "daily" {
+    const s = getLocal<Partial<BranchSettingsDetail> | null>(this.getBranchSettingsKey(propertyId), null);
+    return s?.rentalMode === "monthly" || s?.rentalMode === "daily" ? s.rentalMode : "both";
+  },
+
   getBranchSettingsKey(propertyId: string): string {
     if (!propertyId || propertyId === "prop-1") {
       return KEYS.BRANCH_SETTINGS;

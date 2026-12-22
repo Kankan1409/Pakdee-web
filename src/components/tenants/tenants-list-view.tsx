@@ -25,6 +25,8 @@ const formatThaiDate = (v?: string): string => {
 };
 
 interface TenantsListViewProps {
+  /** ประเภทการเช่าของสาขา: ซ่อนแท็บของแบบที่ไม่ได้ใช้ (ผู้ใช้ขอ 2026-12-04) */
+  rentalMode?: "both" | "monthly" | "daily";
   rooms: Room[];
   tenants: Tenant[];
   contracts: ContractItem[];
@@ -46,6 +48,7 @@ export function TenantsListView({
   onOpenNewTenant,
   onViewContract,
   onUnlinkLine,
+  rentalMode,
 }: TenantsListViewProps) {
   const [filterTab, setFilterTab] = useState<"all" | "monthly" | "daily">("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -259,6 +262,7 @@ export function TenantsListView({
           >
             ทั้งหมด ({combinedList.length})
           </button>
+          {rentalMode !== "daily" && (
           <button
             type="button"
             onClick={() => setFilterTab("monthly")}
@@ -271,6 +275,8 @@ export function TenantsListView({
             <span className="w-2 h-2 rounded-full bg-indigo-500" />
             <span>รายเดือน ({monthlyCount})</span>
           </button>
+          )}
+          {rentalMode !== "monthly" && (
           <button
             type="button"
             onClick={() => setFilterTab("daily")}
@@ -283,6 +289,7 @@ export function TenantsListView({
             <span className="w-2 h-2 rounded-full bg-blue-500" />
             <span>รายวัน ({dailyCount})</span>
           </button>
+          )}
         </div>
 
         <div className="relative w-full sm:w-64">

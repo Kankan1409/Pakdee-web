@@ -40,6 +40,8 @@ interface ExecutiveDashboardProps {
   onSelectRoom: (room: Room) => void;
   onMarkInvoicePaid: (invoiceId: string) => void;
   onUpdateRoomStatus: (roomId: string, status: RoomStatus) => void;
+  /** ประเภทการเช่าของสาขา — ซ่อนแถวของแบบที่ไม่ได้ใช้ */
+  rentalMode?: "both" | "monthly" | "daily";
 }
 
 export function ExecutiveDashboard({
@@ -53,6 +55,7 @@ export function ExecutiveDashboard({
   onSelectRoom,
   onMarkInvoicePaid,
   onUpdateRoomStatus,
+  rentalMode,
 }: ExecutiveDashboardProps) {
   const [activeChartTab, setActiveChartTab] = useState<"occupancy" | "revenue">("occupancy");
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(5); // Default to current month (Oct)
@@ -752,6 +755,7 @@ export function ExecutiveDashboard({
 
           {/* Slices Legend */}
           <div className="space-y-1.5 text-xs">
+            {rentalMode !== "daily" && (
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[var(--muted)]">
                 <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
@@ -761,6 +765,8 @@ export function ExecutiveDashboard({
                 {occupiedMonthly} ห้อง ({Math.round((occupiedMonthly / safeTotal) * 100)}%)
               </span>
             </div>
+            )}
+            {rentalMode !== "monthly" && (
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[var(--muted)]">
                 <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
@@ -770,6 +776,7 @@ export function ExecutiveDashboard({
                 {occupiedDaily} ห้อง ({Math.round((occupiedDaily / safeTotal) * 100)}%)
               </span>
             </div>
+            )}
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[var(--muted)]">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />

@@ -39,6 +39,8 @@ interface AccountingExportViewProps {
   waterRate?: number;
   onAddExpense?: (expense: Omit<ExpenseItem, "id">) => Promise<void>;
   onDeleteExpense?: (id: string) => Promise<void>;
+  /** ประเภทการเช่าของสาขา — รายเดือนอย่างเดียวไม่แสดงแถวห้องพักรายวัน (ถ้าไม่มียอด) */
+  rentalMode?: "both" | "monthly" | "daily";
 }
 
 export function AccountingExportView({
@@ -48,6 +50,7 @@ export function AccountingExportView({
   waterRate = 18,
   onAddExpense,
   onDeleteExpense,
+  rentalMode,
 }: AccountingExportViewProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "expenses" | "receipts" | "invoices" | "utilities">("overview");
   const [selectedMonth, setSelectedMonth] = useState<string>(() => String(new Date().getMonth() + 1).padStart(2, "0"));
@@ -457,6 +460,7 @@ export function AccountingExportView({
                 </span>
               </div>
 
+              {(rentalMode !== "monthly" || dailyRoomRevenue > 0) && (
               <div className="flex justify-between items-center p-3 rounded-xl bg-[var(--subtle)]">
                 <div>
                   <div className="font-semibold text-[var(--foreground)]">ห้องพักรายวัน & มินิบาร์</div>
@@ -466,6 +470,7 @@ export function AccountingExportView({
                   {formatCurrency(dailyRoomRevenue)}
                 </span>
               </div>
+              )}
 
               <div className="flex justify-between items-center p-3 rounded-xl bg-[var(--subtle)]">
                 <div>

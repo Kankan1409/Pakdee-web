@@ -7,6 +7,13 @@ import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { useAuth } from "@/lib/auth-context";
 import { globalPopup } from "@/lib/popup-context";
 import { RENTAL_MODES, RentalMode } from "@/lib/rental-mode";
+
+// ป้ายประเภทการเช่าบนการ์ดสาขา (ผู้ใช้ขอ 2026-12-04)
+const RENTAL_BADGE: Record<RentalMode, { label: string; cls: string }> = {
+  both: { label: "รายเดือน + รายวัน", cls: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800" },
+  monthly: { label: "รายเดือนอย่างเดียว", cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800" },
+  daily: { label: "รายวันอย่างเดียว", cls: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800" },
+};
 import {
   Building2,
   Plus,
@@ -19,6 +26,8 @@ import {
   Check,
   X,
   Sparkles,
+  Crown,
+  ArrowLeft,
   Trash2,
   ShieldCheck,
   CheckCircle2,
@@ -65,6 +74,12 @@ interface BranchSelectorViewProps {
   onLogout?: () => void;
   /** เรียกหลังผูกสาขาเก่าเข้าบัญชี เพื่อให้หน้าหลักโหลดรายการสาขาใหม่ */
   onBranchesChanged?: () => void | Promise<void>;
+  /** แพ็กเกจต่อบัญชี: จำนวนสาขาที่สร้างได้ (branchLimit null = ไม่จำกัด) — ครบแล้วสร้างเพิ่มไม่ได้ ต้องอัปเกรดก่อน */
+  branchQuota?: { plan: string; branchCount: number; branchLimit: number | null };
+  /** ไปหน้า "แพ็กเกจ & อัปเกรด" */
+  onUpgrade?: () => void;
+  /** หน้าแพ็กเกจ & อัปเกรด แสดงในหน้าเลือกสาขา (เจ้าของเท่านั้น — แพ็กเกจต่อบัญชี) */
+  billingPanel?: React.ReactNode;
 }
 
 export function BranchSelectorView({
@@ -78,7 +93,17 @@ export function BranchSelectorView({
   onClose,
   onLogout,
   onBranchesChanged,
+  branchQuota,
+  onUpgrade,
+  billingPanel,
 }: BranchSelectorViewProps) {
+  // เปิดหน้าแพ็กเกจในหน้าเลือกสาขา (ผู้ใช้ขอ 2026-12-04)
+  const [showBilling, setShowBilling] = useState(false);
+  const openUpgrade = () => (billingPanel ? setShowBilling(true) : onUpgrade?.());
+  // ครบจำนวนสาขาของแพ็กเกจแล้ว (ผู้ใช้กำหนด 2026-12-04: PRO ครบ 3 ต้องซื้อก่อน)
+  const usedBranches = Math.max(branchQuota?.branchCount || 0, branches.length);
+  const branchFull = Boolean(branchQuota && branchQuota.branchLimit !== null && usedBranches >= branchQuota.branchLimit);
+  const nextPlanName = String(branchQuota?.plan || "").toLowerCase() === "starter" ? "PRO" : "ELITE";
   const { currentUser, logout: authLogout, verifyPassword } = useAuth();
 
   // สาขาเก่าที่ยังไม่มีเจ้าของ (ไม่มี owner_id/owner_phone) — ไม่โชว์ให้ทุกบัญชีเห็นอีกแล้ว ต้องกดยืนยันก่อน
@@ -320,6 +345,20 @@ export function BranchSelectorView({
 
         {/* User Profile & Actions */}
         <div className="flex items-center gap-3">
+          {billingPanel && (
+            <button
+              type="button"
+              onClick={() => setShowBilling((v) => !v)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                showBilling
+                  ? "bg-emerald-600 text-white border-emerald-600"
+                  : "text-amber-700 dark:text-amber-300 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60"
+              }`}
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{showBilling ? "กลับไปเลือกสาขา" : "แพ็กเกจ & อัปเกรด"}</span>
+            </button>
+          )}
           <div className="flex items-center gap-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 px-3.5 py-1.5 rounded-full shadow-xs text-xs font-semibold">
             <div className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px] font-bold shadow-xs">
               {currentUser?.avatarText || "พด"}
@@ -366,6 +405,18 @@ export function BranchSelectorView({
         </div>
       </header>
 
+      {showBilling && billingPanel ? (
+        <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-4">
+          <button
+            type="button"
+            onClick={() => setShowBilling(false)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> กลับไปเลือกสาขา
+          </button>
+          {billingPanel}
+        </div>
+      ) : (<>
       {/* 2. Hero Header */}
       <div className="text-center pt-10 pb-6 px-4">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-xs font-semibold mb-2">
@@ -390,13 +441,27 @@ export function BranchSelectorView({
               <span>สาขาหอพักทั้งหมดในระบบ ({branches.length} สาขา)</span>
             </div>
 
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-emerald-600/20"
-            >
-              <Plus className="w-4 h-4" />
-              <span>+ เพิ่มสาขาใหม่</span>
-            </button>
+            {branchFull ? (
+              <button
+                onClick={openUpgrade}
+                className="bg-amber-500 hover:bg-amber-400 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-amber-500/20"
+              >
+                <span>
+                  ครบ {usedBranches}/{branchQuota?.branchLimit} สาขา · อัปเกรดเป็น {nextPlanName}
+                </span>
+              </button>
+            ) : (
+              <button
+                onClick={() => setIsModalOpen(true)}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-emerald-600/20"
+              >
+                <Plus className="w-4 h-4" />
+                <span>
+                  + เพิ่มสาขาใหม่
+                  {branchQuota && branchQuota.branchLimit !== null ? ` (${usedBranches}/${branchQuota.branchLimit})` : ""}
+                </span>
+              </button>
+            )}
           </div>
 
           {ownerColumnMissing && (
@@ -458,15 +523,19 @@ export function BranchSelectorView({
                 >
                   {/* Top Bar Row: Status Badge on Left, Action Buttons on Right (No Overlap) */}
                   <div className="w-full flex items-center justify-between min-h-[32px] mb-3">
-                    <div>
-                      {isSelected ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isSelected && (
                         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500 text-white text-[11px] font-bold shadow-xs">
                           <Check className="w-3.5 h-3.5" />
                           <span>สาขาที่ใช้งานอยู่</span>
                         </div>
-                      ) : (
-                        <div className="w-2" />
                       )}
+                      {(() => {
+                        const rb = RENTAL_BADGE[DatabaseService.getBranchRentalMode(b.id)];
+                        return (
+                          <span className={`inline-flex px-2.5 py-1 rounded-full border text-[10px] font-bold ${rb.cls}`}>{rb.label}</span>
+                        );
+                      })()}
                     </div>
 
                     {/* Action Buttons: Settings, Edit & Delete */}
@@ -590,7 +659,22 @@ export function BranchSelectorView({
               </div>
             )}
 
-            {/* Add New Branch Card (Dashed Bento Card) */}
+            {/* Add New Branch Card (Dashed Bento Card) — ครบจำนวนสาขาของแพ็กเกจ = การ์ดอัปเกรดแทน */}
+            {branchFull ? (
+            <div
+              onClick={openUpgrade}
+              className="border-2 border-dashed border-amber-300 dark:border-amber-700 hover:border-amber-500 rounded-3xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition bg-amber-50/40 dark:bg-amber-950/20 min-h-[260px] group"
+            >
+              <div className="w-14 h-14 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 group-hover:scale-110 transition-transform mb-3">
+                <Plus className="w-7 h-7" />
+              </div>
+              <div className="font-bold text-sm text-slate-800 dark:text-slate-200">ครบ {usedBranches}/{branchQuota?.branchLimit} สาขาแล้ว</div>
+              <div className="text-xs text-slate-500 mt-1 max-w-[200px]">
+                แพ็กเกจ {String(branchQuota?.plan || "").toUpperCase()} สร้างได้ {branchQuota?.branchLimit} สาขา — อัปเกรดเป็น {nextPlanName} เพื่อเพิ่มสาขา
+              </div>
+              <div className="mt-3 px-4 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold">ไปหน้าแพ็กเกจ & อัปเกรด</div>
+            </div>
+            ) : (
             <div
               onClick={() => setIsModalOpen(true)}
               className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-500 dark:hover:border-emerald-500 rounded-3xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition bg-slate-50/50 hover:bg-emerald-50/20 dark:bg-slate-900/50 min-h-[260px] group"
@@ -605,9 +689,12 @@ export function BranchSelectorView({
                 ขยายหอพัก / อพาร์ตเมนต์สาขาใหม่ในระบบ PAKDEE
               </div>
             </div>
+            )}
           </div>
         </div>
       </div>
+
+      </>)}
 
       {/* 4. Modal: Add New Branch */}
       {isModalOpen && (

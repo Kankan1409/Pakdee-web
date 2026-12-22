@@ -48,6 +48,7 @@ import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
 import { firstIncompleteStep } from "@/lib/branch-setup";
 import { staffCanOpenTab } from "@/lib/staff";
 import { rentalHiddenTabs, hasDaily, hasMonthly } from "@/lib/rental-mode";
+import { bestPlan, branchLimitOf } from "@/lib/plan-rules";
 import { BillingView } from "@/components/billing/billing-view";
 import { isInvoiceSeries } from "@/lib/invoice-number";
 import { LoginView } from "@/components/auth/login-view";
@@ -737,25 +738,44 @@ export default function HomePage() {
     /** แพ็กเกจต่อบัญชี (2026-12-04): จำนวนสาขาที่มี / สร้างได้ (null = ไม่จำกัด) */
     account?: { plan: string; branchCount: number; branchLimit: number | null };
   } | null>(null);
+  // โหลดสถานะแพ็กเกจครั้งแรกเสร็จแล้วหรือยัง (สำเร็จหรือไม่ก็ได้) — ยังไม่เสร็จ = ยังไม่บล็อกปุ่มสร้างสาขา (กันปุ่มอัปเกรดแวบ)
+  const [planStatusTried, setPlanStatusTried] = useState(false);
+  type PlanStatusData = NonNullable<typeof planStatus>;
+  // เรียก /api/plan-status · คืนค่าที่ได้ (null = ตรวจไม่ได้) — ใช้ซ้ำตอนกดสร้างสาขา + หลังซื้อแพ็กเกจในหน้าเลือกสาขา
+  const loadPlanStatus = useCallback(async (): Promise<PlanStatusData | null> => {
+    if (!currentUser?.id) return null;
+    try {
+      const password = localStorage.getItem("pakdee_user_password");
+      if (!password) return null;
+      const encoded = btoa(Array.from(new TextEncoder().encode(`${currentUser.id}:${password}`), (b) => String.fromCharCode(b)).join(""));
+      const res = await fetch("/api/plan-status", { method: "POST", headers: { Authorization: `Basic ${encoded}` }, cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) return null;
+      return { isOwner: Boolean(data.isOwner), branches: data.branches || [], account: data.account };
+    } catch {
+      // ตรวจไม่ได้ = ไม่ล็อก
+      return null;
+    }
+  }, [currentUser?.id]);
+  const refreshPlanStatus = useCallback(async () => {
+    const st = await loadPlanStatus();
+    if (st) setPlanStatus(st);
+    setPlanStatusTried(true);
+    return st;
+  }, [loadPlanStatus]);
   useEffect(() => {
     if (!currentUser?.id) return;
     let cancelled = false;
     (async () => {
-      try {
-        const password = localStorage.getItem("pakdee_user_password");
-        if (!password) return;
-        const encoded = btoa(Array.from(new TextEncoder().encode(`${currentUser.id}:${password}`), (b) => String.fromCharCode(b)).join(""));
-        const res = await fetch("/api/plan-status", { method: "POST", headers: { Authorization: `Basic ${encoded}` }, cache: "no-store" });
-        const data = await res.json().catch(() => null);
-        if (!cancelled && data?.ok) setPlanStatus({ isOwner: Boolean(data.isOwner), branches: data.branches || [], account: data.account });
-      } catch {
-        // ตรวจไม่ได้ = ไม่ล็อก
-      }
+      const st = await loadPlanStatus();
+      if (cancelled) return;
+      if (st) setPlanStatus(st);
+      setPlanStatusTried(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [currentUser?.id, property.id, currentTab === "billing"]);
+  }, [currentUser?.id, property.id, currentTab === "billing", loadPlanStatus]);
   const branchPlan = planStatus?.branches.find((b) => b.id === property.id) || null;
   const planLocked = Boolean(branchPlan?.locked);
   const canBuyPlan = Boolean(planStatus?.isOwner) && !financeHidden;
@@ -1160,6 +1180,8 @@ export default function HomePage() {
       if (success) {
         const refreshed = await DatabaseService.getAllProperties();
         setBranches(refreshed);
+        // โหลดจำนวนสาขาของบัญชีใหม่ — ไม่งั้นยังนับสาขาที่ลบไปแล้ว ("ครบ 3/3" ทั้งที่เหลือ 2) จนกว่าจะรีเฟรชหน้า
+        void refreshPlanStatus();
         showToast(`ลบสาขา "${branchName}" เรียบร้อยแล้ว`, "success");
         if (property.id === branchId) {
           if (refreshed.length > 0) {
@@ -3367,6 +3389,21 @@ export default function HomePage() {
   };
 
   // Handler: Create New Branch
+  // จำนวนสาขาที่สร้างได้ของบัญชี — จากเซิร์ฟเวอร์ (plan-status)
+  // ยังโหลดอยู่ = ยังไม่จำกัด (ตอนกดสร้างจะเช็กอีกรอบ) · โหลดไม่ได้ = คิดจากแพ็กเกจของสาขาที่มี (กันสร้างเกิน)
+  const computeBranchQuota = (
+    account: PlanStatusData["account"] | undefined,
+    pending: boolean
+  ): { plan: string; branchCount: number; branchLimit: number | null } => {
+    const branchCount = Math.max(account?.branchCount || 0, branches.length);
+    if (account) return { plan: account.plan, branchCount, branchLimit: account.branchLimit };
+    const plan = bestPlan(branches.map((b) => b.plan));
+    if (pending) return { plan, branchCount, branchLimit: null };
+    const lim = branchLimitOf(plan);
+    return { plan, branchCount, branchLimit: Number.isFinite(lim) ? lim : null };
+  };
+  const branchQuota = computeBranchQuota(planStatus?.account, !planStatusTried);
+
   const handleCreateBranch = async (branchData: {
     name: string;
     address: string;
@@ -3383,8 +3420,11 @@ export default function HomePage() {
     // (เอากล่อง "Starter 1 สาขา → อัปเกรดเป็น Pro ฟรีแล้วสร้างสาขา" ออก 2026-12-03 — แพ็กเกจเสียเงินต่อสาขาแล้ว
     //  สาขาใหม่: บัญชีใหม่ได้ทดลองฟรี 30 วัน (สาขาแรก) / ที่เหลือซื้อแพ็กเกจที่หน้า "แพ็กเกจ & อัปเกรด" — src/lib/billing.ts)
     // แพ็กเกจต่อบัญชี: STARTER 1 · PRO 3 · ELITE ไม่จำกัด สาขา (ผู้ใช้กำหนด 2026-12-04)
-    const acct = planStatus?.account;
-    if (acct && acct.branchLimit !== null && acct.branchCount >= acct.branchLimit) {
+    // ยังไม่มีข้อมูลบัญชีจากเซิร์ฟเวอร์ → ลองโหลดใหม่ก่อน (ได้ = ใช้ค่าจริง · ไม่ได้ = คิดจากแพ็กเกจของสาขา)
+    let account = planStatus?.account;
+    if (!account) account = (await refreshPlanStatus())?.account;
+    const acct = computeBranchQuota(account, false);
+    if (acct.branchLimit !== null && acct.branchCount >= acct.branchLimit) {
       globalPopup.error(
         "สร้างสาขาเพิ่มไม่ได้",
         `แพ็กเกจ ${String(acct.plan).toUpperCase()} ของบัญชีนี้สร้างได้ ${acct.branchLimit} สาขา (มีอยู่ ${acct.branchCount} สาขาแล้ว) — อัปเกรดแพ็กเกจที่หน้า "แพ็กเกจ & อัปเกรด" เพื่อเพิ่มสาขา`
@@ -3397,6 +3437,7 @@ export default function HomePage() {
       await DatabaseService.refreshFromServer();
       const allProps = await DatabaseService.getAllProperties();
       setBranches(allProps);
+      void refreshPlanStatus();
       const found = allProps.find((b) => b.id === created.id);
       if (found) {
         // สร้างเสร็จ → ไปหน้า "ตั้งค่าหอพักสาขานี้" ก่อน (ผู้ใช้ขอ 2026-12-03) ให้ตั้งข้อมูลหอ/ค่าน้ำไฟ/บัญชีรับเงินให้ครบ
@@ -3496,7 +3537,20 @@ export default function HomePage() {
           onDeleteBranch={handleDeleteBranch}
           onLogout={handleLogoutPrompt}
           onClose={handleCloseBranchSelector}
-          onBranchesChanged={async () => setBranches(await DatabaseService.getAllProperties())}
+          onBranchesChanged={async () => {
+            setBranches(await DatabaseService.getAllProperties());
+            void refreshPlanStatus();
+          }}
+          branchQuota={branchQuota}
+          // หน้าแพ็กเกจในหน้าเลือกสาขา (เจ้าของเท่านั้น · dev ที่เข้าบัญชีแทนไม่เห็น) — ผู้ใช้ขอ 2026-12-04
+          billingPanel={(currentUser?.role || "owner") === "owner" && !financeHidden ? <BillingView activePropertyId={property.id} onPlanChanged={refreshPlanStatus} /> : undefined}
+          onUpgrade={() => {
+            if (planStatus && !planStatus.isOwner) {
+              showToast("ครบจำนวนสาขาของแพ็กเกจแล้ว — ให้เจ้าของหออัปเกรดแพ็กเกจ", "warning");
+              return;
+            }
+            syncNavigation("billing", false, true);
+          }}
         />
         {/* Global Bento Confirmation Modal (Rendered here so it shows on branch screen!) */}
         <ConfirmModal
@@ -3669,6 +3723,7 @@ export default function HomePage() {
           {currentTab === "dashboard" && !financeHidden && (
             <ExecutiveDashboard
               rooms={rooms}
+              rentalMode={branchSettings.rentalMode}
               invoices={invoices}
               property={property}
               onOpenQuickMeter={() => {
@@ -3693,6 +3748,7 @@ export default function HomePage() {
             <div className="space-y-6">
               <OverviewMetrics
                 rooms={rooms}
+                rentalMode={branchSettings.rentalMode}
                 invoices={invoices}
                 overdueAmount={
                   financeHidden
@@ -3848,6 +3904,7 @@ export default function HomePage() {
           {currentTab === "tenants" && (
             <TenantsListView
               rooms={rooms}
+              rentalMode={branchSettings.rentalMode}
               tenants={tenants}
               contracts={contracts}
               invoices={invoices}
@@ -3980,6 +4037,7 @@ export default function HomePage() {
           {currentTab === "reports" && !financeHidden && (
             <AccountingExportView
               invoices={invoices}
+              rentalMode={branchSettings.rentalMode}
               expenses={expenses}
               electricRate={property.electricRate}
               waterRate={property.waterRate}

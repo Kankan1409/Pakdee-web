@@ -272,7 +272,10 @@ export function RoomMatrix({
           >
             ทั้งหมด ({rooms.length})
           </button>
-          {(Object.keys(statusConfig) as RoomStatus[]).map((st) => {
+          {(Object.keys(statusConfig) as RoomStatus[])
+            // ประเภทการเช่าของสาขา: ไม่แสดงตัวกรองของแบบที่ไม่ได้ใช้ (ผู้ใช้แจ้ง 2026-12-04)
+            .filter((st) => !(rentalMode === "monthly" && st === "daily") && !(rentalMode === "daily" && st === "occupied"))
+            .map((st) => {
             const count =
               st === "overdue"
                 ? rooms.filter(

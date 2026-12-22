@@ -127,7 +127,14 @@ async function requestBilling(action: string, body: Record<string, unknown> = {}
   return data;
 }
 
-export function BillingView({ activePropertyId }: { activePropertyId?: string }) {
+export function BillingView({
+  activePropertyId,
+  onPlanChanged,
+}: {
+  activePropertyId?: string;
+  /** เรียกหลังชำระสำเร็จ — ให้หน้าหลักโหลดจำนวนสาขาที่สร้างได้ใหม่ (หน้าเลือกสาขา) */
+  onPlanChanged?: () => void | Promise<unknown>;
+}) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -194,6 +201,7 @@ export function BillingView({ activePropertyId }: { activePropertyId?: string })
       const r = await requestBilling("pay", { plan: checkout.plan, period, image: slip });
       setDone({ plan: r.plan, expiresAt: r.expiresAt, branch: r.branch });
       await load();
+      void onPlanChanged?.();
     } catch (e: any) {
       setPayError(e.message);
     } finally {
