@@ -27,6 +27,8 @@ interface AddRoomModalProps {
   roomTypes?: RoomTypeConfig[];
   /** เลขห้องที่มีอยู่แล้วในสาขา — โหมดหลายห้องจะข้ามให้ (ไม่เขียนทับ) */
   existingRoomNumbers?: string[];
+  /** ยังไม่มีประเภทห้อง → ปุ่มไปหน้าตั้งค่า */
+  onGoToRoomTypes?: () => void;
 }
 
 /**
@@ -61,7 +63,7 @@ export function buildBatchRoomNumbers(opts: {
   return out;
 }
 
-export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, roomTypes= defaultRoomTypes, existingRoomNumbers = [], rentalMode }: AddRoomModalProps) {
+export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, roomTypes= defaultRoomTypes, existingRoomNumbers = [], rentalMode, onGoToRoomTypes }: AddRoomModalProps) {
   // ประเภทการเช่าของสาขา: ซ่อนช่องราคาของแบบที่ไม่ได้ใช้ (ผู้ใช้ขอ 2026-12-04)
   const showMonthly = rentalMode !== "daily";
   const showDaily = rentalMode !== "monthly";
@@ -79,6 +81,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
   useEffect(() => {
     if (isOpen) {
       const def = activeRoomTypes.find((r) => r.isDefault) || activeRoomTypes[0];
+      if (!def) return;
       setType(def.name);
       setMonthlyRate(def.monthlyRate);
       setDailyRate(def.dailyRate);
@@ -125,6 +128,45 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  // ยังไม่มีประเภทห้อง (สาขาใหม่ไม่มีตัวอย่างให้แล้ว 2026-12-22) → ให้ไปเพิ่มที่ตั้งค่าก่อน
+  if (activeRoomTypes.length === 0) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+        <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-sm shadow-2xl p-6 text-center space-y-3">
+          <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+            <Building className="w-5 h-5" />
+          </div>
+          <h3 className="font-bold text-sm text-[var(--foreground)]">ยังไม่มีประเภทห้องพัก</h3>
+          <p className="text-xs text-[var(--muted)] leading-relaxed">
+            เพิ่มประเภทห้องและค่าเช่าก่อน ที่ <strong>ตั้งค่าหอพัก → ประเภทห้องพัก &amp; ราคา</strong> แล้วกด &quot;บันทึกการตั้งค่า&quot;
+            จากนั้นกลับมาเพิ่มห้องได้เลย
+          </p>
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-2 rounded-xl bg-[var(--subtle)] text-[var(--muted)] text-xs font-semibold cursor-pointer"
+            >
+              ปิด
+            </button>
+            {onGoToRoomTypes && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onGoToRoomTypes();
+                }}
+                className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+              >
+                ไปตั้งค่าประเภทห้อง
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const MAX_BATCH = 300;
   // คำนำหน้าของชั้น: แก้รายชั้น → คำนำหน้าทุกชั้น · ว่าง = ไม่มีคำนำหน้า (ผู้ใช้ขอ 2026-12-04)

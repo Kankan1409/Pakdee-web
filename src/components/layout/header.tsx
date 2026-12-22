@@ -21,7 +21,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { NotificationDropdown } from "@/components/layout/notification-dropdown";
+import { NotificationDropdown, type PlanAlert } from "@/components/layout/notification-dropdown";
 import { Room, Invoice, RepairItem } from "@/types/dormitory";
 
 const ROOM_STATUS_CONFIG: Record<
@@ -83,6 +83,8 @@ interface HeaderProps {
   repairs?: RepairItem[];
   /** Current branch id (for slip-verification failure notifications) */
   propertyId?: string;
+  /** แพ็กเกจ / ทดลองฟรี ใกล้หมด → รายการในกระดิ่ง */
+  planAlert?: PlanAlert | null;
   onSelectRoom?: (room: Room) => void;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
@@ -110,6 +112,7 @@ export function Header({
   invoices,
   repairs,
   propertyId,
+  planAlert,
   onSelectRoom,
   searchQuery,
   onSearchChange,
@@ -510,6 +513,7 @@ export function Header({
           invoices={invoices}
           repairs={repairs}
           propertyId={propertyId}
+          planAlert={planAlert}
         />
 
         {/* Quick Logout Button */}

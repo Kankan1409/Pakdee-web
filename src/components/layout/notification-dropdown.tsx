@@ -32,7 +32,17 @@ export interface NotificationItem {
   actionText?: string;
 }
 
+/** แพ็กเกจ / ทดลองฟรี ใกล้หมด (คำนวณใน src/app/page.tsx) — id เปลี่ยนทุกรอบ 7/3/1 วัน */
+export interface PlanAlert {
+  id: string;
+  title: string;
+  description: string;
+  /** ไม่มี = ลูกน้อง (ซื้อเองไม่ได้) กดแล้วไม่พาไปไหน */
+  targetTab?: string;
+}
+
 interface NotificationDropdownProps {
+  planAlert?: PlanAlert | null;
   onNavigateToTab?: (tab: string) => void;
   rooms?: Room[];
   invoices?: Invoice[];
@@ -47,6 +57,7 @@ export function NotificationDropdown({
   invoices = [],
   repairs = [],
   propertyId = "",
+  planAlert = null,
 }: NotificationDropdownProps) {
   const { entries: failedSlipEntries } = useFailedSlips(propertyId, invoices);
   const signedContracts = useSignedContracts(propertyId);
@@ -68,6 +79,21 @@ export function NotificationDropdown({
   // Combine dynamic live system alerts with default alerts (User Requirement 1: เข้าในส่วนของกระดิ่งแจ้งเตือนทั้งหมด)
   const notifications = useMemo(() => {
     const list: NotificationItem[] = [];
+
+    // 0. แพ็กเกจ / ทดลองฟรี ใกล้หมด (ผู้ใช้ขอ 2026-12-22) — ขึ้นบนสุด
+    if (planAlert) {
+      list.push({
+        id: planAlert.id,
+        title: planAlert.title,
+        description: planAlert.description,
+        type: "urgent",
+        category: "general",
+        targetTab: planAlert.targetTab,
+        time: "แพ็กเกจ",
+        isRead: readIds.includes(planAlert.id),
+        actionText: planAlert.targetTab ? "ไปที่แพ็กเกจ & อัปเกรด" : undefined,
+      });
+    }
 
     // 1. Live Cleaning alerts
     const cleaningRooms = rooms.filter((r) => r.status === "cleaning");
@@ -178,7 +204,7 @@ export function NotificationDropdown({
     });
 
     return list;
-  }, [rooms, invoices, repairs, readIds, failedSlipEntries, signedContracts]);
+  }, [rooms, invoices, repairs, readIds, failedSlipEntries, signedContracts, planAlert?.id, planAlert?.title, planAlert?.description, planAlert?.targetTab]);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
@@ -230,6 +256,8 @@ export function NotificationDropdown({
   const handleNotificationClick = (notif: NotificationItem) => {
     markAsRead(notif.id);
     setIsOpen(false);
+    // เตือนแพ็กเกจใกล้หมดของลูกน้อง: ไม่มีหน้าให้ไป (ซื้อเองไม่ได้)
+    if (notif.id.startsWith("plan-expiry-") && !notif.targetTab) return;
 
     // Determine target page/tab from notification
     const destination =

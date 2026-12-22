@@ -189,14 +189,37 @@ export function BranchSelectorView({
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
+    const apply = (result: string) => {
       if (target === "edit") {
         setEditForm((prev) => ({ ...prev, imageUrl: result }));
       } else {
         setForm((prev) => ({ ...prev, imageUrl: result }));
       }
+    };
+    const reader = new FileReader();
+    reader.onload = () => {
+      const original = reader.result as string;
+      // ย่อรูปก่อนเก็บ (ด้านยาวสุด 512px, JPEG) — รูปเก็บในฐาน branch_settings.image_url ทุกครั้งที่บันทึกตั้งค่าสาขา
+      // ไฟล์เต็ม 5MB จะหนักเกิน · ย่อไม่ได้ = ใช้รูปเดิม
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, 512 / Math.max(img.width, img.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return apply(original);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          apply(canvas.toDataURL("image/jpeg", 0.85));
+        } catch {
+          apply(original);
+        }
+      };
+      img.onerror = () => apply(original);
+      img.src = original;
     };
     reader.readAsDataURL(file);
   };

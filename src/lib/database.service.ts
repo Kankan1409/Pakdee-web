@@ -12,6 +12,7 @@ import {
   BranchSettingsDetail,
   DailyBooking,
   defaultRoomTypes,
+  LEGACY_SAMPLE_ROOM_TYPES,
   tenantTypeOf,
 } from "@/types/dormitory";
 import {
@@ -218,7 +219,26 @@ function stripLegacySampleSettings<T extends Record<string, any> | null>(setting
       cleaned[field] = "";
     }
   }
+  // ประเภทห้องตัวอย่าง 4 แบบชุดเดิม (ผู้ใช้ขอล้างออก 2026-12-22) — ล้างเฉพาะอันที่ยังเหมือนตัวอย่างทุกช่อง
+  if (Array.isArray(cleaned.roomTypes) && cleaned.roomTypes.length > 0) {
+    const kept = cleaned.roomTypes.filter((rt: any) => !isLegacySampleRoomType(rt));
+    if (kept.length !== cleaned.roomTypes.length) {
+      if (kept.length > 0 && !kept.some((rt: any) => rt.isDefault)) kept[0] = { ...kept[0], isDefault: true };
+      cleaned.roomTypes = kept;
+    }
+  }
   return cleaned as T;
+}
+
+function isLegacySampleRoomType(rt: any): boolean {
+  if (!rt || typeof rt !== "object") return false;
+  return LEGACY_SAMPLE_ROOM_TYPES.some(
+    (s) =>
+      String(rt.name || "").trim() === s.name &&
+      Number(rt.monthlyRate) === s.monthlyRate &&
+      Number(rt.dailyRate) === s.dailyRate &&
+      String(rt.description || "").trim() === s.description
+  );
 }
 
 function getLocal<T>(key: string, fallback: T): T {
@@ -706,6 +726,8 @@ export const DatabaseService = {
         phone: bSettings?.phone || p.phone,
         promptpayNumber: bSettings?.promptpayNumber || p.promptpayNumber,
         promptpayName: bSettings?.promptpayName || p.promptpayName,
+        // รูปสาขาเก็บใน branch_settings (ตาราง properties ไม่มีคอลัมน์รูป → รีเฟรชแล้ว p.imageUrl หาย)
+        imageUrl: bSettings?.imageUrl || p.imageUrl,
       };
     });
 

@@ -779,6 +779,45 @@ export default function HomePage() {
   const branchPlan = planStatus?.branches.find((b) => b.id === property.id) || null;
   const planLocked = Boolean(branchPlan?.locked);
   const canBuyPlan = Boolean(planStatus?.isOwner) && !financeHidden;
+  // ---------- แพ็กเกจ / ทดลองฟรี ใกล้หมด (ผู้ใช้ขอ 2026-12-22) ----------
+  // เหลือ ≤ 7 วัน → แถบเตือนบนทุกหน้า + กระดิ่ง (รอบ 7 / 3 / 1 วัน เหมือนเตือนทาง LINE ใน src/lib/system-line.ts)
+  // แพ็กเกจเป็นของบัญชี (ทุกสาขาหมดพร้อมกัน) · ไม่มีวันหมดอายุ = ไม่เตือน
+  const PLAN_WARN_DAYS = 7;
+  const planExpiry = (() => {
+    if (!branchPlan?.expiresAt || planLocked) return null;
+    const exp = new Date(branchPlan.expiresAt).getTime();
+    if (!Number.isFinite(exp)) return null;
+    const daysLeft = Math.max(0, Math.ceil((exp - Date.now()) / 86_400_000));
+    if (daysLeft > PLAN_WARN_DAYS) return null;
+    const bucket = [7, 3, 1].filter((d) => daysLeft <= d).pop() ?? 7;
+    const dateText = new Date(exp).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" });
+    const what = branchPlan.trial ? "ทดลองใช้ฟรี" : `แพ็กเกจ ${String(branchPlan.plan || "").toUpperCase()}`;
+    const left = daysLeft <= 0 ? "หมดวันนี้" : `เหลืออีก ${daysLeft} วัน`;
+    return {
+      trial: branchPlan.trial,
+      daysLeft,
+      // id เปลี่ยนตามรอบ 7/3/1 → กระดิ่งเด้งใหม่ทุกรอบ แม้เคยกดอ่านแล้ว
+      id: `plan-expiry-${branchPlan.trial ? "trial" : "paid"}-${branchPlan.expiresAt}-${bucket}`,
+      title: `${what}ใกล้หมด — ${left}`,
+      description: branchPlan.trial
+        ? `ทดลองใช้ฟรีหมดวันที่ ${dateText} · ซื้อแพ็กเกจก่อนหมด วันทดลองที่เหลือไม่หาย — หมดแล้วทุกสาขาจะถูกล็อก (ข้อมูลยังอยู่ครบ)`
+        : `ใช้ได้ถึง ${dateText} · ต่ออายุก่อนหมด ไม่งั้นทุกสาขาจะถูกล็อก (ข้อมูลยังอยู่ครบ)`,
+    };
+  })();
+  // ปิดแถบเตือนได้ทีละรอบ (รอบ 7/3/1 ถัดไปขึ้นใหม่)
+  const [dismissedPlanAlert, setDismissedPlanAlert] = useState<string>(() => {
+    try {
+      return typeof window !== "undefined" ? localStorage.getItem("pakdee_plan_alert_dismissed") || "" : "";
+    } catch {
+      return "";
+    }
+  });
+  const dismissPlanAlert = (id: string) => {
+    setDismissedPlanAlert(id);
+    try {
+      localStorage.setItem("pakdee_plan_alert_dismissed", id);
+    } catch {}
+  };
   useEffect(() => {
     if (!planLocked) return;
     const allowed = canBuyPlan ? "billing" : "plan-locked";
@@ -3643,6 +3682,16 @@ export default function HomePage() {
           invoices={invoices}
           repairs={repairs}
           propertyId={property.id}
+          planAlert={
+            planExpiry
+              ? {
+                  id: planExpiry.id,
+                  title: planExpiry.title,
+                  description: canBuyPlan ? planExpiry.description : `${planExpiry.description} — แจ้งเจ้าของหอให้ต่ออายุ`,
+                  targetTab: canBuyPlan ? "billing" : undefined,
+                }
+              : null
+          }
         />
 
         {/* Scrollable Content Workspace */}
@@ -3705,6 +3754,40 @@ export default function HomePage() {
               🔒 สาขา <b>{branchPlan?.name}</b>{" "}
               {branchPlan?.expiresAt ? `หมดอายุเมื่อ ${new Date(branchPlan.expiresAt).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" })}` : "ยังไม่ได้ซื้อแพ็กเกจ"}
               {" "}— ใช้งานส่วนอื่นได้อีกครั้งเมื่อชำระแพ็กเกจ (ข้อมูลทั้งหมดยังอยู่ครบ)
+            </div>
+          )}
+          {planExpiry && dismissedPlanAlert !== planExpiry.id && (
+            <div
+              className={`p-4 rounded-2xl border text-sm flex flex-wrap items-center gap-3 ${
+                planExpiry.daysLeft <= 1
+                  ? "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-400"
+                  : "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300"
+              }`}
+            >
+              <div className="flex-1 min-w-[240px]">
+                <div className="font-bold">⏰ {planExpiry.title}</div>
+                <div className="text-xs mt-0.5 opacity-90">
+                  {planExpiry.description}
+                  {!canBuyPlan && " — กรุณาแจ้งเจ้าของหอให้ต่ออายุ"}
+                </div>
+              </div>
+              {canBuyPlan && currentTab !== "billing" && (
+                <button
+                  type="button"
+                  onClick={() => handleTabChange("billing")}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  {planExpiry.trial ? "ซื้อแพ็กเกจ" : "ต่ออายุแพ็กเกจ"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => dismissPlanAlert(planExpiry.id)}
+                className="px-3 py-2 rounded-xl text-xs font-semibold opacity-70 hover:opacity-100 cursor-pointer"
+                title="ซ่อนแถบนี้ (จะขึ้นอีกครั้งในรอบเตือนถัดไป)"
+              >
+                ✕ ซ่อน
+              </button>
             </div>
           )}
           {currentTab === "plan-locked" && (
@@ -4353,6 +4436,7 @@ export default function HomePage() {
         onAddBatchRooms={handleAddBatchRooms}
         roomTypes={branchSettings.roomTypes || defaultRoomTypes}
         existingRoomNumbers={rooms.map((r) => r.roomNumber)}
+        onGoToRoomTypes={() => handleTabChange("settings")}
       />
 
       {/* Database Inspector Modal (ดูข้อมูลจริงใน Supabase Cloud) */}

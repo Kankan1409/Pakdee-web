@@ -503,6 +503,9 @@ export async function syncBranchSettingsToSupabase(
     room_types: Array.isArray(settings.roomTypes) && settings.roomTypes.length > 0 ? settings.roomTypes : null,
     // docs/supabase_branch_rental_mode.sql — ยังไม่รัน SQL = safeUpsert ตัดทิ้ง (เก็บในเครื่องไปก่อน)
     rental_mode: settings.rentalMode || "both",
+    // รูปสาขา (data URL ย่อเหลือด้านยาวสุด 512px ตอนอัปโหลด) — docs/supabase_branch_image.sql · ยังไม่รัน SQL = safeUpsert ตัดทิ้ง
+    // เดิมไม่ได้ส่งเลย → รูปอยู่แค่ในเบราว์เซอร์ รีเฟรช (โหลดใหม่จากฐาน) แล้วรูปหาย
+    image_url: settings.imageUrl || "",
     updated_at: new Date().toISOString(),
   };
 
@@ -1337,6 +1340,9 @@ export async function loadFromRelationalTables(
             sRow.rental_mode === "monthly" || sRow.rental_mode === "daily" || sRow.rental_mode === "both"
               ? sRow.rental_mode
               : existingSetting.rentalMode,
+          // ฐานยังไม่มีคอลัมน์ image_url (ยังไม่รัน SQL) → ใช้รูปที่ค้างในเครื่อง
+          // (มีคอลัมน์แล้ว = ใช้ค่าจากฐานเสมอ ลบรูปจากเครื่องอื่นจะได้หายด้วย)
+          imageUrl: ("image_url" in sRow ? sRow.image_url : existingSetting.imageUrl) || undefined,
         } satisfies BranchSettingsDetail;
       }
     }

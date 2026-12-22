@@ -40,7 +40,6 @@ import {
   Plus,
   Trash2,
   Edit2,
-  RotateCcw,
   Star,
   Check,
   AlertCircle,
@@ -443,10 +442,7 @@ export function BranchSettingsView({
     globalPopup.info("เปลี่ยนประเภทห้องเริ่มต้น", "ตั้งค่าประเภทห้องเริ่มต้นสำหรับสร้างห้องพักใหม่เรียบร้อยแล้ว");
   };
 
-  const handleResetRoomTypesToDefault = () => {
-    handleChange("roomTypes", defaultRoomTypes);
-    globalPopup.info("คืนค่าเริ่มต้นสำเร็จ", "รีเซ็ตประเภทห้องพักเป็นค่ามาตรฐาน 4 ประเภทเรียบร้อยแล้ว");
-  };
+  // (เอาปุ่ม "คืนค่าเริ่มต้น" 4 ประเภทตัวอย่างออก 2026-12-22 — ไม่มีตัวอย่างแล้ว ผู้ใช้เพิ่มประเภทห้องเอง)
 
   /**
    * LINE OA หนึ่งตัวใช้ได้กับบัญชีเดียว (สาขาหลายสาขาของบัญชีเดียวกันใช้ร่วมกันได้)
@@ -650,15 +646,6 @@ export function BranchSettingsView({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleResetRoomTypesToDefault}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--subtle)] hover:bg-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] text-xs font-medium transition cursor-pointer"
-                  title="คืนค่าประเภทห้องมาตรฐาน 4 ประเภท"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>คืนค่าเริ่มต้น</span>
-                </button>
-                <button
-                  type="button"
                   onClick={handleOpenAddRoomType}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-bold shadow-md shadow-emerald-500/20 transition cursor-pointer"
                 >
@@ -687,7 +674,9 @@ export function BranchSettingsView({
               <div className="p-3.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)]">
                 <div className="text-[11px] text-[var(--muted)] font-medium">ช่วงราคาค่าเช่า</div>
                 <div className="text-sm font-bold text-[var(--foreground)] mt-1">
-                  ฿{Math.min(...roomTypesList.map((r) => r.monthlyRate || 0)).toLocaleString()} - ฿{Math.max(...roomTypesList.map((r) => r.monthlyRate || 0)).toLocaleString()}
+                  {roomTypesList.length === 0
+                    ? "-"
+                    : `฿${Math.min(...roomTypesList.map((r) => r.monthlyRate || 0)).toLocaleString()} - ฿${Math.max(...roomTypesList.map((r) => r.monthlyRate || 0)).toLocaleString()}`}
                 </div>
               </div>
 
@@ -819,6 +808,23 @@ export function BranchSettingsView({
                 );
               })}
             </div>
+
+            {/* ยังไม่มีประเภทห้อง (สาขาใหม่ไม่มีตัวอย่างให้แล้ว — ผู้ใช้ขอ 2026-12-22) */}
+            {roomTypesList.length === 0 && (
+              <button
+                type="button"
+                onClick={handleOpenAddRoomType}
+                className="w-full p-8 rounded-2xl border-2 border-dashed border-[var(--border)] hover:border-emerald-500/50 hover:bg-emerald-500/5 transition cursor-pointer flex flex-col items-center gap-2 text-center"
+              >
+                <div className="w-11 h-11 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+                  <Plus className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-bold text-[var(--foreground)]">ยังไม่มีประเภทห้องพัก</div>
+                <div className="text-xs text-[var(--muted)]">
+                  เพิ่มประเภทห้องและค่าเช่าของหอคุณ เช่น ห้องแอร์ / ห้องพัดลม — ใช้ตอนสร้างห้องพักใหม่
+                </div>
+              </button>
+            )}
 
             {/* Note banner */}
             <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-400 flex items-start gap-2.5 leading-relaxed">
@@ -1401,10 +1407,7 @@ export function BranchSettingsView({
                       className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] text-xs" />
                   </div>
 
-                  <label className={`${rowCls} flex items-center gap-3 cursor-pointer`}>
-                    <input type="checkbox" checked={ns.notifyRepairUpdates} onChange={(e) => setNs({ notifyRepairUpdates: e.target.checked })} className="rounded text-emerald-600" />
-                    <span className="text-[var(--foreground)] font-medium">แจ้งความคืบหน้างานซ่อม (ช่างรับงาน / ซ่อมเสร็จ)</span>
-                  </label>
+                  {/* (เอาช่อง "แจ้งความคืบหน้างานซ่อม" ออก 2026-12-22 — ผู้ใช้ขอ · ค่านี้ไม่มีโค้ดส่วนไหนอ่านไปใช้) */}
 
                   <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-700 dark:text-amber-300">
                     กด &quot;บันทึกการตั้งค่า&quot; ก่อน ระบบจะเริ่มส่งเตือนตามค่าที่บันทึก (สาขาที่ยังไม่เคยบันทึกหน้านี้จะไม่ถูกส่งเตือน)

@@ -453,7 +453,17 @@ export interface RoomTypeConfig {
   isDefault?: boolean;
 }
 
-export const defaultRoomTypes: RoomTypeConfig[] = [
+/**
+ * ประเภทห้องเริ่มต้นของสาขาใหม่ = ไม่มี — ให้เจ้าของหอเพิ่มเอง (ผู้ใช้ขอ 2026-12-22)
+ * เดิมแจกตัวอย่าง 4 ประเภท (ดู LEGACY_SAMPLE_ROOM_TYPES) ซึ่งราคา/รายละเอียดไม่ตรงกับหอจริง
+ */
+export const defaultRoomTypes: RoomTypeConfig[] = [];
+
+/**
+ * ประเภทห้องตัวอย่างชุดเดิม — ใช้แค่จำว่าอันไหนเป็นตัวอย่างที่ยังไม่ได้แก้ เพื่อล้างออกจากสาขาเดิม
+ * (src/lib/database.service.ts stripLegacySampleSettings) · ประเภทที่ผู้ใช้แก้ชื่อ/ราคา/รายละเอียดแล้วจะไม่ถูกล้าง
+ */
+export const LEGACY_SAMPLE_ROOM_TYPES: RoomTypeConfig[] = [
   {
     id: "rt-1",
     name: "ห้องแอร์ (มาตรฐาน)",
