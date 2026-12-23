@@ -9,6 +9,7 @@ import { ContractItem, DailyBooking, Room, Tenant } from "@/types/dormitory";
 import { formatCurrency, formatDateThai } from "@/lib/utils";
 import { contractsOfTenant, roomOfTenant } from "@/lib/tenant-links";
 import { X, FileSignature } from "lucide-react";
+import { userTenantNote } from "@/lib/tenant-notes";
 
 export interface TenantDetailTarget {
   type: "monthly" | "daily";
@@ -355,10 +356,10 @@ export function TenantDetailModal({ target, onClose, rooms, contracts, legacyCla
           ) : null}
 
           {/* Notes */}
-          {t?.notes ? (
+          {userTenantNote(t?.notes) ? (
             <section>
               <SectionTitle no={++sectionNo}>หมายเหตุ</SectionTitle>
-              <div className="text-xs whitespace-pre-wrap border border-[var(--border)] rounded-lg p-3 bg-[var(--subtle)]">{t.notes}</div>
+              <div className="text-xs whitespace-pre-wrap border border-[var(--border)] rounded-lg p-3 bg-[var(--subtle)]">{userTenantNote(t?.notes)}</div>
             </section>
           ) : null}
         </div>

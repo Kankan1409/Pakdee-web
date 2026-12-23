@@ -7,6 +7,7 @@ import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { useAuth } from "@/lib/auth-context";
 import { globalPopup } from "@/lib/popup-context";
 import { RENTAL_MODES, RentalMode } from "@/lib/rental-mode";
+import { ThaiAddressFields } from "@/components/ui/thai-address-fields";
 
 // ป้ายประเภทการเช่าบนการ์ดสาขา (ผู้ใช้ขอ 2026-12-04)
 const RENTAL_BADGE: Record<RentalMode, { label: string; cls: string }> = {
@@ -873,15 +874,13 @@ export function BranchSelectorView({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  ที่อยู่ / ทำเลที่ตั้ง
-                </label>
-                <input
-                  type="text"
-                  placeholder="เช่น 456 ซอยสุขุมวิท 71 กรุงเทพฯ"
+                <ThaiAddressFields
+                  compact
+                  title="ที่อยู่ / ทำเลที่ตั้ง"
                   value={form.address}
-                  onChange={(e) => setForm({ ...form, address: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-500 text-slate-900 dark:text-white"
+                  onChange={(v) => setForm({ ...form, address: v })}
+                  labelClassName="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                  inputClassName="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500 text-slate-900 dark:text-white"
                 />
               </div>
 
@@ -1105,15 +1104,13 @@ export function BranchSelectorView({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  ที่อยู่ / ทำเลที่ตั้ง
-                </label>
-                <input
-                  type="text"
-                  placeholder="เช่น 123/45 ซอยสุขุมวิท 71 แขวงพระโขนงเหนือ"
+                <ThaiAddressFields
+                  compact
+                  title="ที่อยู่ / ทำเลที่ตั้ง"
                   value={editForm.address}
-                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-500 text-slate-900 dark:text-white"
+                  onChange={(v) => setEditForm({ ...editForm, address: v })}
+                  labelClassName="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                  inputClassName="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500 text-slate-900 dark:text-white"
                 />
               </div>
 

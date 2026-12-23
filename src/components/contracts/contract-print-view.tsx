@@ -462,7 +462,7 @@ export function ContractPrintView({
     // เฉพาะที่ติ๊ก (ไม่ติ๊ก = ไม่เขียน — เดิมไม่ติ๊กสัตว์เลี้ยงจะกลายเป็น "ห้ามนำสัตว์เลี้ยง…")
     const petSmokeRules = petSmokeRuleList(data.allowPets, data.noSmoking);
 
-    return data.clauses.map((clause) => {
+    return data.clauses.filter((clause) => clause.enabled !== false).map((clause) => {
       const resolvedContent = applyPetSmokeRules(clause.content, petSmokeRules)
         .replace(/\[หมายเลขห้อง\]/g, data.roomNumber)
         .replace(/\[ชั้น\]/g, String(data.floor))

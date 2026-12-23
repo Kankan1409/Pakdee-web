@@ -25,6 +25,7 @@ import { isDateAfter, isValidThaiPhone, formatThaiPhone } from "@/lib/validators
 import { applyPetSmokeRules, contractRuleList, numberToThaiBahtText, petSmokeRuleList, STANDARD_14_CLAUSES } from "@/components/contracts/contract-print-view";
 import { requestContractSign } from "@/lib/payment-slips-client";
 import { ReviseContractModal, describeContractChanges } from "@/components/contracts/revise-contract-modal";
+import { roomAllowsMonthly } from "@/lib/rental-mode";
 
 interface ContractManagementViewProps {
   contracts: ContractItem[];
@@ -56,6 +57,8 @@ interface ContractManagementViewProps {
   /** สัญญาเก่าที่ไม่ได้บันทึกวันครบกำหนด/ค่าปรับ → ใช้ค่าจาก ตั้งค่า → รอบบิล & ค่าปรับ */
   defaultPaymentDueDay?: number;
   defaultLateFeePerDay?: number;
+  /** ประเภทการเช่าของสาขา — ห้องที่กำหนดเป็นรายวันไม่ขึ้นในรายการทำสัญญา (2026-12-23) */
+  rentalMode?: "both" | "monthly" | "daily";
 }
 
 interface SignRequestStatus {
@@ -86,6 +89,7 @@ export function ContractManagementView({
   onClosePreview,
   defaultPaymentDueDay = 5,
   defaultLateFeePerDay = 0,
+  rentalMode,
 }: ContractManagementViewProps) {
   const landlordName = propertyName ? `หอพัก ${propertyName}` : "หอพัก";
 
@@ -690,11 +694,11 @@ export function ContractManagementView({
                     onChange={(e) => handleRoomChange(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
                   >
-                    {rooms.filter((r) => r.status === "vacant" && !r.currentTenant).length === 0 ? (
+                    {rooms.filter((r) => r.status === "vacant" && !r.currentTenant && roomAllowsMonthly(r, rentalMode)).length === 0 ? (
                       <option value="" disabled>-- ไม่มีห้องว่างสำหรับทำสัญญา (ทุกห้องมีผู้เช่าหรือรอทำความสะอาด) --</option>
                     ) : (
                       rooms
-                        .filter((r) => r.status === "vacant" && !r.currentTenant)
+                        .filter((r) => r.status === "vacant" && !r.currentTenant && roomAllowsMonthly(r, rentalMode))
                         .map((r) => (
                           <option key={r.id} value={r.roomNumber}>
                             ห้อง {r.roomNumber} ({r.type}) — [ห้องว่าง ✨]
@@ -871,7 +875,7 @@ export function ContractManagementView({
             ? previewContract.clauses
             : STANDARD_14_CLAUSES;
 
-        const resolvedClauses = rawClauses.map((cl) => ({
+        const resolvedClauses = rawClauses.filter((cl) => cl.enabled !== false).map((cl) => ({
           ...cl,
           resolvedContent: applyPetSmokeRules(cl.content, petSmokeRules)
             .replace(/\[หมายเลขห้อง\]/g, previewContract.roomNumber)

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Room, Tenant, ContractClause, AdditionalFeeItem } from "@/types/dormitory";
+import { Room, Tenant, ContractClause, AdditionalFeeItem, LeaseConditionDefaults } from "@/types/dormitory";
 import {
   ArrowLeft,
   UserPlus,
@@ -34,6 +34,8 @@ import {
   HelpCircle,
   FileSignature,
   Printer,
+  Lock,
+  CheckCircle2 as LockedIcon,
 } from "lucide-react";
 import {
   isValidThaiIdCard,
@@ -179,6 +181,13 @@ interface TenantRegistrationViewProps {
   defaultPaymentDueDay?: number;
   /** ตั้งค่า → รอบบิล & ค่าปรับ: ค่าปรับต่อวัน (lateFeePerDay) */
   defaultLateFeePerDay?: number;
+  /** ข้อสัญญาที่ล็อกไว้เป็นค่าเริ่มต้นของสาขา (ตั้งค่าสาขา contractClauses) */
+  savedClauses?: ContractClause[];
+  /** กด "ล็อกชุดนี้" → บันทึกข้อสัญญาชุดนี้เป็นค่าเริ่มต้นของสาขา */
+  onSaveDefaultClauses?: (clauses: ContractClause[]) => Promise<void> | void;
+  /** เงื่อนไขสัญญาเช่า (ข้อ 5) ที่ล็อกไว้ของสาขา */
+  savedLeaseConditions?: LeaseConditionDefaults;
+  onSaveDefaultLeaseConditions?: (conditions: LeaseConditionDefaults) => Promise<void> | void;
 }
 
 export function TenantRegistrationView({
@@ -190,6 +199,10 @@ export function TenantRegistrationView({
   propertyName = "",
   defaultPaymentDueDay = 5,
   defaultLateFeePerDay = 0,
+  savedClauses,
+  onSaveDefaultClauses,
+  savedLeaseConditions,
+  onSaveDefaultLeaseConditions,
 }: TenantRegistrationViewProps) {
   // Vacant rooms only
   const vacantRooms = rooms.filter((r) => r.status === "vacant" && !r.currentTenant);
@@ -216,12 +229,11 @@ export function TenantRegistrationView({
 
   // Lease Dates
   const todayStr = new Date().toISOString().split("T")[0];
-  const nextYear = new Date();
-  nextYear.setFullYear(nextYear.getFullYear() + 1);
-  const nextYearStr = nextYear.toISOString().split("T")[0];
 
   const [startDate, setStartDate] = useState<string>(todayStr);
-  const [endDate, setEndDate] = useState<string>(nextYearStr);
+  // วันสิ้นสุดเริ่มว่าง (แสดง mm/dd/yyyy) — ต้องเลือกในปฏิทิน หรือติ๊ก "ไม่มีวันสิ้นสุด" ถึงบันทึกได้ (ผู้ใช้ขอ 2026-12-23)
+  const [endDate, setEndDate] = useState<string>("");
+  const [endDateMissing, setEndDateMissing] = useState<boolean>(false);
 
   // Feature Toggles: Deposit, TV, Fridge, Common Fee, WiFi, Parking
   const [hasDeposit, setHasDeposit] = useState<boolean>(true);
@@ -274,18 +286,95 @@ export function TenantRegistrationView({
   const [isContinuous, setIsContinuous] = useState<boolean>(false);
 
   // Lease Conditions (Image 5)
-  const [noticeDays, setNoticeDays] = useState<number>(30);
-  const [depositRefundDays, setDepositRefundDays] = useState<number>(7);
-  const [overdueGraceDays, setOverdueGraceDays] = useState<number>(7);
-  const [allowPets, setAllowPets] = useState<boolean>(false);
-  const [noSmoking, setNoSmoking] = useState<boolean>(true);
+  // เริ่มจากค่าที่ล็อกไว้ของสาขา (ถ้ามี) — ผู้ใช้ขอ 2026-12-23 ล็อกข้อ 5 เหมือนข้อ 6
+  const LEASE_FALLBACK: LeaseConditionDefaults = {
+    noticeDays: 30,
+    depositRefundDays: 7,
+    overdueGraceDays: 7,
+    allowPets: false,
+    noSmoking: true,
+    additionalRules: [],
+  };
+  const leaseStart = { ...LEASE_FALLBACK, ...(savedLeaseConditions || {}) };
+  const [noticeDays, setNoticeDays] = useState<number>(leaseStart.noticeDays);
+  const [depositRefundDays, setDepositRefundDays] = useState<number>(leaseStart.depositRefundDays);
+  const [overdueGraceDays, setOverdueGraceDays] = useState<number>(leaseStart.overdueGraceDays);
+  const [allowPets, setAllowPets] = useState<boolean>(leaseStart.allowPets);
+  const [noSmoking, setNoSmoking] = useState<boolean>(leaseStart.noSmoking);
   const [newRuleInput, setNewRuleInput] = useState<string>("");
-  const [additionalRules, setAdditionalRules] = useState<string[]>([]);
+  const [additionalRules, setAdditionalRules] = useState<string[]>(leaseStart.additionalRules || []);
+  const currentLease: LeaseConditionDefaults = {
+    noticeDays: Number(noticeDays) || 0,
+    depositRefundDays: Number(depositRefundDays) || 0,
+    overdueGraceDays: Number(overdueGraceDays) || 0,
+    allowPets,
+    noSmoking,
+    additionalRules,
+  };
+  const leaseKey = (c: LeaseConditionDefaults) =>
+    JSON.stringify([c.noticeDays, c.depositRefundDays, c.overdueGraceDays, c.allowPets, c.noSmoking, c.additionalRules || []]);
+  const leaseLocked = Boolean(savedLeaseConditions) && leaseKey({ ...LEASE_FALLBACK, ...savedLeaseConditions! }) === leaseKey(currentLease);
+  const [isLockingLease, setIsLockingLease] = useState(false);
+  useEffect(() => {
+    // ตั้งค่าสาขาโหลดมาทีหลัง → ใช้ค่าที่ล็อกไว้ ถ้ายังไม่ได้แก้อะไร (ยังเป็นค่าตั้งต้นอยู่)
+    if (!savedLeaseConditions || leaseKey(currentLease) !== leaseKey(LEASE_FALLBACK)) return;
+    const s = { ...LEASE_FALLBACK, ...savedLeaseConditions };
+    setNoticeDays(s.noticeDays);
+    setDepositRefundDays(s.depositRefundDays);
+    setOverdueGraceDays(s.overdueGraceDays);
+    setAllowPets(s.allowPets);
+    setNoSmoking(s.noSmoking);
+    setAdditionalRules(s.additionalRules || []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedLeaseConditions]);
+  const handleLockLease = async () => {
+    if (!onSaveDefaultLeaseConditions || isLockingLease) return;
+    setIsLockingLease(true);
+    try {
+      // กฎที่พิมพ์ค้างไว้ (ยังไม่กด "เพิ่มกฎใหม่") ล็อกไปด้วย
+      await onSaveDefaultLeaseConditions({ ...currentLease, additionalRules: rulesWithPendingFor(additionalRules) });
+      if (newRuleInput.trim()) {
+        setAdditionalRules(rulesWithPendingFor(additionalRules));
+        setNewRuleInput("");
+      }
+    } finally {
+      setIsLockingLease(false);
+    }
+  };
+  const rulesWithPendingFor = (rules: string[]) =>
+    newRuleInput.trim() && !rules.includes(newRuleInput.trim()) ? [...rules, newRuleInput.trim()] : rules;
   // กฎที่พิมพ์ค้างไว้แต่ยังไม่ได้กด "เพิ่มกฎใหม่" → ใส่ในสัญญาด้วย (กันกฎหาย — 2026-12-22)
   const rulesWithPending = newRuleInput.trim() && !additionalRules.includes(newRuleInput.trim()) ? [...additionalRules, newRuleInput.trim()] : additionalRules;
 
   // 14 Standard Contract Clauses (Images 3 & 4)
-  const [clauses, setClauses] = useState<ContractClause[]>(DEFAULT_CONTRACT_CLAUSES);
+  // เริ่มจากชุดที่ล็อกไว้ของสาขา (ถ้ามี) — ผู้ใช้ขอ 2026-12-23: ติ๊กออก/แก้ครั้งเดียวแล้วล็อก คนอื่นไม่ต้องทำซ้ำ
+  const [clauses, setClauses] = useState<ContractClause[]>(
+    savedClauses && savedClauses.length > 0 ? savedClauses : DEFAULT_CONTRACT_CLAUSES
+  );
+  const clausesTouched = useRef(false);
+  useEffect(() => {
+    // ค่าตั้งค่าสาขาโหลดมาทีหลัง → ใช้ชุดที่ล็อกไว้ ถ้ายังไม่ได้แก้อะไร
+    if (!clausesTouched.current && savedClauses && savedClauses.length > 0) setClauses(savedClauses);
+  }, [savedClauses]);
+  const [isLockingClauses, setIsLockingClauses] = useState(false);
+  const clauseKey = (list: ContractClause[]) =>
+    JSON.stringify(list.map((c) => [c.title, c.content, c.enabled !== false]));
+  const clausesLocked =
+    Boolean(savedClauses && savedClauses.length > 0) && clauseKey(savedClauses || []) === clauseKey(clauses);
+  const enabledClauseCount = clauses.filter((c) => c.enabled !== false).length;
+  const handleToggleClauseEnabled = (id: number) => {
+    clausesTouched.current = true;
+    setClauses((prev) => prev.map((c) => (c.id === id ? { ...c, enabled: c.enabled === false } : c)));
+  };
+  const handleLockClauses = async () => {
+    if (!onSaveDefaultClauses || isLockingClauses) return;
+    setIsLockingClauses(true);
+    try {
+      await onSaveDefaultClauses(clauses);
+    } finally {
+      setIsLockingClauses(false);
+    }
+  };
   const [expandedClauseIds, setExpandedClauseIds] = useState<number[]>([1]);
 
   const handleToggleClauseExpand = (id: number) => {
@@ -295,22 +384,26 @@ export function TenantRegistrationView({
   };
 
   const handleUpdateClauseTitle = (id: number, title: string) => {
+    clausesTouched.current = true;
     setClauses((prev) =>
       prev.map((c) => (c.id === id ? { ...c, title } : c))
     );
   };
 
   const handleUpdateClauseContent = (id: number, content: string) => {
+    clausesTouched.current = true;
     setClauses((prev) =>
       prev.map((c) => (c.id === id ? { ...c, content } : c))
     );
   };
 
   const handleDeleteClause = (id: number) => {
+    clausesTouched.current = true;
     setClauses((prev) => prev.filter((c) => c.id !== id));
   };
 
   const handleAddClause = () => {
+    clausesTouched.current = true;
     const nextId = clauses.length > 0 ? Math.max(...clauses.map((c) => c.id)) + 1 : 1;
     const newClause: ContractClause = {
       id: nextId,
@@ -464,6 +557,11 @@ export function TenantRegistrationView({
       reportError("กรุณาระบุอายุที่ถูกต้อง (1 - 120 ปี)");
       return;
     }
+    if (!isContinuous && !endDate) {
+      setEndDateMissing(true);
+      reportError("กรุณาเลือกวันสิ้นสุดสัญญาในปฏิทิน หรือติ๊ก \"ไม่มีวันสิ้นสุดสัญญา (สัญญาต่อเนื่อง)\"");
+      return;
+    }
     if (!isContinuous && !isDateAfter(endDate, startDate)) {
       reportError("วันสิ้นสุดสัญญาต้องอยู่หลังวันเริ่มต้นสัญญา");
       return;
@@ -471,7 +569,7 @@ export function TenantRegistrationView({
 
     setIsSubmitting(true);
     try {
-      const resolvedClauses = clauses.map((c) => ({
+      const resolvedClauses = clauses.filter((c) => c.enabled !== false).map((c) => ({
         ...c,
         content: c.content
           .replace(/\[หมายเลขห้อง\]/g, selectedRoom?.roomNumber || "-")
@@ -975,7 +1073,10 @@ export function TenantRegistrationView({
                     <input
                       type="checkbox"
                       checked={isContinuous}
-                      onChange={(e) => setIsContinuous(e.target.checked)}
+                      onChange={(e) => {
+                        setIsContinuous(e.target.checked);
+                        if (e.target.checked) setEndDateMissing(false);
+                      }}
                       className="rounded text-emerald-600 cursor-pointer"
                     />
                     <span>ไม่มีวันสิ้นสุดสัญญา (สัญญาต่อเนื่อง)</span>
@@ -985,8 +1086,11 @@ export function TenantRegistrationView({
                   type="date"
                   disabled={isContinuous}
                   value={isContinuous ? "" : endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full text-xs bg-[var(--subtle)] border border-[var(--border)] rounded-xl px-3 py-2 focus:outline-emerald-500 disabled:opacity-40"
+                  onChange={(e) => {
+                    setEndDate(e.target.value);
+                    if (e.target.value) setEndDateMissing(false);
+                  }}
+                  className={`w-full text-xs bg-[var(--subtle)] border rounded-xl px-3 py-2 focus:outline-emerald-500 disabled:opacity-40 ${endDateMissing && !isContinuous ? "border-rose-500 ring-1 ring-rose-500/40 bg-rose-500/5" : "border-[var(--border)]"}`}
                   required={!isContinuous}
                 />
               </div>
@@ -1012,6 +1116,9 @@ export function TenantRegistrationView({
                   />
                   <span className="absolute right-2.5 top-2 text-[11px] text-[var(--muted)]">ของเดือน</span>
                 </div>
+                <p className="mt-1 text-[10px] text-[var(--muted)] leading-tight">
+                  {paymentDueDay === defaultPaymentDueDay ? "ดึงจาก ตั้งค่า → รอบบิล & ค่าปรับ" : `แก้เฉพาะสัญญานี้ (ตั้งค่าสาขา: วันที่ ${defaultPaymentDueDay})`}
+                </p>
               </div>
 
               <div>
@@ -1032,6 +1139,9 @@ export function TenantRegistrationView({
                   />
                   <span className="absolute right-2.5 top-2 text-[11px] text-[var(--muted)]">฿</span>
                 </div>
+                <p className="mt-1 text-[10px] text-[var(--muted)] leading-tight">
+                  {lateFeePerDay === defaultLateFeePerDay ? "ดึงจาก ตั้งค่า → รอบบิล & ค่าปรับ" : `แก้เฉพาะสัญญานี้ (ตั้งค่าสาขา: ${defaultLateFeePerDay} บาท/วัน)`}
+                </p>
               </div>
 
               <div>
@@ -1395,7 +1505,7 @@ export function TenantRegistrationView({
 
           {/* Card 5: Lease Conditions (Image 5) */}
           <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 space-y-4">
-            <div className="border-b border-[var(--border)] pb-3">
+            <div className="border-b border-[var(--border)] pb-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center font-bold text-xs">
                   <ShieldCheck className="w-4 h-4" />
@@ -1405,10 +1515,13 @@ export function TenantRegistrationView({
                     5. เงื่อนไขสัญญาเช่า (Lease Conditions)
                   </h2>
                   <p className="text-[11px] text-[var(--muted)]">
-                    กำหนดระเบียบการบอกเลิกสัญญา การคืนเงินประกัน และกฎระเบียบภายในอาคาร
+                    กำหนดระเบียบการบอกเลิกสัญญา การคืนเงินประกัน และกฎระเบียบภายในอาคาร · กด &quot;ล็อกชุดนี้&quot; เพื่อใช้เป็นค่าเริ่มต้นของสาขา
                   </p>
                 </div>
               </div>
+              {onSaveDefaultLeaseConditions && (
+                <LockDefaultButton locked={leaseLocked} busy={isLockingLease} onClick={handleLockLease} what="เงื่อนไขสัญญาเช่าชุดนี้ (รวมกฎเพิ่มเติม)" />
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1539,13 +1652,37 @@ export function TenantRegistrationView({
                 </div>
                 <div>
                   <h2 className="font-bold text-sm text-[var(--foreground)]">
-                    6. แก้ไขข้อสัญญา ({clauses.length} ข้อ)
+                    6. แก้ไขข้อสัญญา (ใส่ในสัญญา {enabledClauseCount} จาก {clauses.length} ข้อ)
                   </h2>
                   <p className="text-[11px] text-[var(--muted)]">
-                    ข้อกำหนดมาตรฐาน 14 ข้อ สามารถแก้ไขหัวข้อและเนื้อหาข้อสัญญาได้อย่างอิสระ
+                    ติ๊กออก = เก็บข้อไว้แต่ไม่ใส่ในสัญญา · กด &quot;ล็อกชุดนี้&quot; เพื่อใช้เป็นค่าเริ่มต้นของสาขา (คนถัดไปไม่ต้องแก้ซ้ำ)
                   </p>
                 </div>
               </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+              {onSaveDefaultClauses && (
+                clausesLocked ? (
+                  <span
+                    className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                    title="ข้อสัญญาชุดนี้เป็นค่าเริ่มต้นของสาขาแล้ว"
+                  >
+                    <LockedIcon className="w-3.5 h-3.5" />
+                    <span>ล็อกแล้ว</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleLockClauses}
+                    disabled={isLockingClauses}
+                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                    title="บันทึกข้อสัญญาชุดนี้ (รวมข้อที่ติ๊กออก) เป็นค่าเริ่มต้นของสาขา"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{isLockingClauses ? "กำลังล็อก..." : "ล็อกชุดนี้"}</span>
+                  </button>
+                )
+              )}
 
               <button
                 type="button"
@@ -1555,15 +1692,19 @@ export function TenantRegistrationView({
                 <Plus className="w-3.5 h-3.5" />
                 <span>เพิ่มข้อใหม่</span>
               </button>
+              </div>
             </div>
 
             <div className="space-y-2.5">
               {clauses.map((clause, index) => {
                 const isExpanded = expandedClauseIds.includes(clause.id);
+                const isOn = clause.enabled !== false;
+                // เลขข้อในสัญญานับเฉพาะข้อที่ติ๊กไว้
+                const contractNo = clauses.slice(0, index + 1).filter((c) => c.enabled !== false).length;
                 return (
                   <div
                     key={clause.id}
-                    className="rounded-xl border border-[var(--border)] bg-[var(--subtle)] overflow-hidden transition"
+                    className={`rounded-xl border border-[var(--border)] overflow-hidden transition ${isOn ? "bg-[var(--subtle)]" : "bg-[var(--subtle)]/40 border-dashed"}`}
                   >
                     {/* Clause Header Bar */}
                     <div
@@ -1571,10 +1712,25 @@ export function TenantRegistrationView({
                       className="p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--card)] transition select-none"
                     >
                       <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                        <span className="font-mono font-bold text-[11px] bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded shrink-0">
-                          ข้อ {index + 1}
+                        <input
+                          type="checkbox"
+                          checked={isOn}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => handleToggleClauseEnabled(clause.id)}
+                          aria-label={`ใส่ข้อ "${clause.title}" ในสัญญา`}
+                          title={isOn ? "ติ๊กออก = เก็บไว้แต่ไม่ใส่ในสัญญา" : "ติ๊กเพื่อใส่ข้อนี้ในสัญญา"}
+                          className="w-4 h-4 rounded accent-emerald-600 cursor-pointer shrink-0"
+                        />
+                        <span
+                          className={`font-mono font-bold text-[11px] px-2 py-0.5 rounded shrink-0 ${
+                            isOn
+                              ? "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300"
+                              : "bg-slate-200/70 dark:bg-slate-800 text-slate-500"
+                          }`}
+                        >
+                          {isOn ? `ข้อ ${contractNo}` : "ไม่ใส่"}
                         </span>
-                        <span className="font-bold text-xs text-[var(--foreground)] truncate">
+                        <span className={`font-bold text-xs truncate ${isOn ? "text-[var(--foreground)]" : "text-[var(--muted)] line-through"}`}>
                           {clause.title || "ไม่มีหัวข้อ"}
                         </span>
                       </div>
@@ -1659,7 +1815,7 @@ export function TenantRegistrationView({
               <div className="text-[11px] text-[var(--muted)] mt-1 flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-emerald-600" />
                 <span>
-                  {startDate} ถึง {endDate}
+                  {startDate} ถึง {isContinuous ? "ไม่มีกำหนด (สัญญาต่อเนื่อง)" : endDate || "ยังไม่ได้เลือกวันสิ้นสุด"}
                 </span>
               </div>
             </div>
@@ -1822,7 +1978,7 @@ export function TenantRegistrationView({
                       allowPets,
                       noSmoking,
                       additionalRules: rulesWithPending,
-                      clauses,
+                      clauses: clauses.filter((c) => c.enabled !== false),
                     };
                     localStorage.setItem("pakdee_contract_print_draft", JSON.stringify(draft));
                   } catch {
@@ -1848,5 +2004,32 @@ export function TenantRegistrationView({
         </div>
       </form>
     </div>
+  );
+}
+
+/** ปุ่ม "ล็อกชุดนี้" / ป้าย "ล็อกแล้ว" — บันทึกเป็นค่าเริ่มต้นของสาขา (2026-12-23) */
+function LockDefaultButton({ locked, busy, onClick, what }: { locked: boolean; busy: boolean; onClick: () => void; what: string }) {
+  if (locked) {
+    return (
+      <span
+        className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0"
+        title={`${what} เป็นค่าเริ่มต้นของสาขาแล้ว`}
+      >
+        <LockedIcon className="w-3.5 h-3.5" />
+        <span>ล็อกแล้ว</span>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 shrink-0"
+      title={`บันทึก${what} เป็นค่าเริ่มต้นของสาขา`}
+    >
+      <Lock className="w-3.5 h-3.5" />
+      <span>{busy ? "กำลังล็อก..." : "ล็อกชุดนี้"}</span>
+    </button>
   );
 }

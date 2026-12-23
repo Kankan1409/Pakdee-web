@@ -270,6 +270,8 @@ export interface ContractClause {
   id: number;
   title: string;
   content: string;
+  /** false = เก็บไว้แต่ไม่ใส่ในสัญญา (ติ๊กออก — 2026-12-23) · ไม่มีค่า = ใส่ */
+  enabled?: boolean;
 }
 
 // 2. Lease Contract
@@ -369,6 +371,10 @@ export interface ActivityLogItem {
 // 6. Branch Settings 10 Tabs
 export interface BranchSettingsDetail {
   id?: string;
+  /** ข้อสัญญาที่ล็อกไว้เป็นค่าเริ่มต้นของสาขา (หน้าลงทะเบียนผู้เช่า — 2026-12-23) */
+  contractClauses?: ContractClause[];
+  /** เงื่อนไขสัญญาเช่า (ข้อ 5 หน้าลงทะเบียนผู้เช่า) ที่ล็อกไว้เป็นค่าเริ่มต้นของสาขา (2026-12-23) */
+  leaseConditions?: LeaseConditionDefaults;
   /** ประเภทการเช่า: both (ค่าเริ่มต้น) / monthly / daily — src/lib/rental-mode.ts */
   rentalMode?: "both" | "monthly" | "daily";
   branchName: string;
@@ -510,4 +516,14 @@ export const DAILY_GUEST_NOTE_MARK = "[ผู้เข้าพักราย�
 export function tenantTypeOf(t: Pick<Tenant, "tenantType" | "notes"> | undefined | null): TenantType {
   if (t?.tenantType === "daily" || t?.tenantType === "monthly") return t.tenantType;
   return t?.notes?.includes(DAILY_GUEST_NOTE_MARK) ? "daily" : "monthly";
+}
+
+/** เงื่อนไขสัญญาเช่าที่ล็อกไว้ของสาขา — หน้าลงทะเบียนผู้เช่า ข้อ 5 (2026-12-23) */
+export interface LeaseConditionDefaults {
+  noticeDays: number;
+  depositRefundDays: number;
+  overdueGraceDays: number;
+  allowPets: boolean;
+  noSmoking: boolean;
+  additionalRules: string[];
 }

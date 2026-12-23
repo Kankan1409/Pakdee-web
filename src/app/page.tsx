@@ -47,7 +47,7 @@ import { useAuth } from "@/lib/auth-context";
 import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
 import { firstIncompleteStep } from "@/lib/branch-setup";
 import { staffCanOpenTab } from "@/lib/staff";
-import { rentalHiddenTabs, hasDaily, hasMonthly } from "@/lib/rental-mode";
+import { rentalHiddenTabs, hasDaily, hasMonthly, roomAllowsDaily, roomAllowsMonthly } from "@/lib/rental-mode";
 import { bestPlan, branchLimitOf } from "@/lib/plan-rules";
 import { BillingView } from "@/components/billing/billing-view";
 import { isInvoiceSeries } from "@/lib/invoice-number";
@@ -78,6 +78,7 @@ import {
   defaultRoomTypes,
   tenantTypeOf,
 } from "@/types/dormitory";
+import { branchIdFromPath, stripBranchFromPath, withBranchPath } from "@/lib/branch-url";
 import { formatCurrency, formatDateThai, formatMonthThai, cn } from "@/lib/utils";
 import {
   RotateCcw,
@@ -115,6 +116,8 @@ export default function HomePage() {
   const [currentTab, setCurrentTab] = useState<string>("room-grid");
   const [currentBuilding, setCurrentBuilding] = useState<string>("bldg-a");
   const [property, setProperty] = useState<Property>(initialProperty);
+  /** สาขาที่ใช้สร้าง URL (/P0001/rooms) — ตั้งเมื่อโหลดข้อมูลสาขาเสร็จ / สลับสาขา (2026-12-23) */
+  const activeBranchIdRef = useRef<string | null>(null);
   const [rooms, setRooms] = useState<Room[]>(initialRooms);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [tenants, setTenants] = useState<Tenant[]>([]);
@@ -361,10 +364,19 @@ export default function HomePage() {
 
       const accessibleBranches = await DatabaseService.getAllProperties();
       setBranches(accessibleBranches);
+      // สาขาใน URL (/P0001/rooms) มาก่อนสาขาที่จำไว้ในเบราว์เซอร์ → รีเฟรช/เปิดหลายแท็บคนละสาขาได้ (2026-12-23)
+      const urlBranchId = typeof window !== "undefined" ? branchIdFromPath(window.location.pathname) : null;
       const activeId =
         typeof targetPropertyId === "string" && targetPropertyId
           ? targetPropertyId
-          : DatabaseService.getActivePropertyId();
+          : urlBranchId || DatabaseService.getActivePropertyId();
+      if (urlBranchId && !targetPropertyId && accessibleBranches.some((branch) => branch.id === urlBranchId)) {
+        // แท็บอื่นอาจสลับสาขาที่จำไว้ไปแล้ว — ให้การบันทึกของแท็บนี้ลงสาขาตาม URL
+        DatabaseService.setActivePropertyId(urlBranchId);
+      }
+      if (urlBranchId && !targetPropertyId && !accessibleBranches.some((branch) => branch.id === urlBranchId)) {
+        showToast(`ไม่พบสาขา ${urlBranchId} ในบัญชีนี้ หรือไม่มีสิทธิ์เข้าถึง — กรุณาเลือกสาขา`, "error");
+      }
       if (!accessibleBranches.some((branch) => branch.id === activeId)) {
         setRooms([]);
         setTenants([]);
@@ -636,7 +648,12 @@ export default function HomePage() {
   };
 
   const parseRouteFromUrl = useCallback((pathname: string, search: string): { tab: string; isBranches: boolean } => {
-    const clean = pathname.toLowerCase().replace(/\/$/, "");
+    // /P0001/rooms → ตัดรหัสสาขาออกก่อน (รหัสสาขาใช้ใน loadData) · /P0001 เฉยๆ = ผังห้อง
+    const hasBranch = Boolean(branchIdFromPath(pathname));
+    const clean = stripBranchFromPath(pathname).toLowerCase().replace(/\/$/, "");
+    if (hasBranch && !clean) {
+      return { tab: "room-grid", isBranches: false };
+    }
     if (clean === "/login") {
       return { tab: "login", isBranches: false };
     }
@@ -689,7 +706,9 @@ export default function HomePage() {
         const config = branchesOpen
           ? ROUTE_CONFIG["branches"]
           : ROUTE_CONFIG[tab] || ROUTE_CONFIG["room-grid"];
-        const targetPath = branchesOpen ? branchesPath : config ? config.path : "/rooms";
+        const targetPath = branchesOpen
+          ? branchesPath
+          : withBranchPath(activeBranchIdRef.current, config ? config.path : "/rooms");
         const pageTitle = config
           ? branchesOpen
             ? `${config.title} | พักดี (PAKDEE)`
@@ -896,7 +915,12 @@ export default function HomePage() {
     const config = initial.isBranches
       ? ROUTE_CONFIG["branches"]
       : ROUTE_CONFIG[initial.tab] || ROUTE_CONFIG["room-grid"];
-    const targetPath = initial.isBranches ? branchesPath : config ? config.path : branchesPath;
+    // เก็บรหัสสาขาใน URL ไว้ (ถ้ามี) — สาขาจริงตรวจสิทธิ์ใน loadData แล้วค่อยแก้ URL ใน effect ด้านล่าง
+    const targetPath = initial.isBranches
+      ? branchesPath
+      : config
+        ? withBranchPath(branchIdFromPath(window.location.pathname), config.path)
+        : branchesPath;
 
     document.title = initial.isBranches
       ? "เลือกสาขาหอพัก | พักดี (PAKDEE)"
@@ -968,6 +992,7 @@ export default function HomePage() {
     type: string;
     monthlyRate: number;
     dailyRate?: number;
+    rentalType?: "monthly" | "daily" | "both";
     status: RoomStatus;
   }) => {
     // Enforce Starter limits: 1 building / max 30 rooms
@@ -1011,7 +1036,7 @@ export default function HomePage() {
           roomNumber: roomData.roomNumber,
           floor: roomData.floor,
           type: roomData.type,
-          rentalType: "monthly",
+          rentalType: roomData.rentalType,
           monthlyRate: roomData.monthlyRate,
           dailyRate: roomData.dailyRate || 0,
           status: roomData.status || "vacant",
@@ -1038,6 +1063,7 @@ export default function HomePage() {
     type: string;
     monthlyRate: number;
     dailyRate?: number;
+    rentalType?: "monthly" | "daily" | "both";
     status: RoomStatus;
   }[]) => {
     // ห้องเลขที่มีอยู่แล้วถูกข้าม (DatabaseService.addRoomsBatch) — นับเฉพาะห้องใหม่
@@ -1351,6 +1377,34 @@ export default function HomePage() {
   };
 
   // Handler: Update room status
+  // ตั้งประเภทการเช่าของห้องที่เลือก (รายเดือน / รายวัน / ได้ทั้งคู่) — ผู้ใช้ขอ 2026-12-23 แยกชั้นรายเดือน/รายวัน
+  const handleSetRoomsRentalType = async (roomIds: string[], rentalType: "monthly" | "daily" | "both") => {
+    if (roomIds.length === 0) return;
+    const label = { monthly: "รายเดือน", daily: "รายวัน", both: "ได้ทั้งรายเดือนและรายวัน" }[rentalType];
+    // ห้องที่มีผู้เข้าพักอีกแบบอยู่ — เตือนแต่ไม่บล็อก (มีผลกับการเลือกห้องครั้งถัดไปเท่านั้น)
+    const conflicts = rooms.filter((r) => {
+      if (!roomIds.includes(r.id)) return false;
+      const isDailyGuest = r.status === "daily" || tenantTypeOf(r.currentTenant) === "daily";
+      const isMonthlyTenant = !isDailyGuest && (r.status === "occupied" || r.status === "overdue" || Boolean(r.currentTenant));
+      return (rentalType === "daily" && isMonthlyTenant) || (rentalType === "monthly" && isDailyGuest);
+    });
+    const apply = async () => {
+      setRooms((prev) => prev.map((r) => (roomIds.includes(r.id) ? { ...r, rentalType } : r)));
+      await DatabaseService.updateRoomsRentalType(roomIds, rentalType);
+      showToast(`ตั้ง ${roomIds.length} ห้องเป็น${label}แล้ว`, "success");
+    };
+    if (conflicts.length > 0) {
+      globalPopup.warning(
+        "มีห้องที่มีผู้เข้าพักอีกแบบอยู่",
+        `ห้อง ${conflicts.map((r) => r.roomNumber).join(", ")} ยังมีผู้เข้าพัก${rentalType === "daily" ? "รายเดือน" : "รายวัน"}อยู่ — ผู้เข้าพักเดิมไม่ได้รับผลกระทบ แต่ครั้งต่อไปห้องนี้จะเปิดให้เฉพาะ${label}\n\nยืนยันเปลี่ยนหรือไม่?`,
+        () => void apply(),
+        "ยกเลิก"
+      );
+      return;
+    }
+    await apply();
+  };
+
   const handleUpdateStatus = async (roomId: string, newStatus: RoomStatus) => {
     const targetRoom = rooms.find((r) => r.id === roomId || r.roomNumber === roomId);
 
@@ -2764,8 +2818,40 @@ export default function HomePage() {
   };
 
   // Handler: Branch Settings
+  // ล็อกข้อสัญญา (รวมข้อที่ติ๊กออก) เป็นค่าเริ่มต้นของสาขา — หน้าลงทะเบียนผู้เช่า (2026-12-23)
+  const handleSaveDefaultClauses = async (clauses: import("@/types/dormitory").ContractClause[]) => {
+    const contractClauses = clauses.map((c) => ({ ...c }));
+    setBranchSettings((prev) => ({ ...prev, contractClauses }));
+    try {
+      await DatabaseService.updateBranchSettings({ contractClauses }, property.id);
+      showToast("ล็อกข้อสัญญาชุดนี้เป็นค่าเริ่มต้นของสาขาแล้ว — สัญญาถัดไปจะเริ่มจากชุดนี้", "success");
+    } catch (err) {
+      console.error("Error saving contract clauses:", err);
+      showToast("ล็อกข้อสัญญาไม่สำเร็จ", "error");
+    }
+  };
+
+  // ล็อกเงื่อนไขสัญญาเช่า (ข้อ 5 หน้าลงทะเบียนผู้เช่า) เป็นค่าเริ่มต้นของสาขา (2026-12-23)
+  const handleSaveDefaultLeaseConditions = async (conditions: import("@/types/dormitory").LeaseConditionDefaults) => {
+    const leaseConditions = { ...conditions, additionalRules: [...(conditions.additionalRules || [])] };
+    setBranchSettings((prev) => ({ ...prev, leaseConditions }));
+    try {
+      await DatabaseService.updateBranchSettings({ leaseConditions }, property.id);
+      showToast("ล็อกเงื่อนไขสัญญาเช่าชุดนี้เป็นค่าเริ่มต้นของสาขาแล้ว", "success");
+    } catch (err) {
+      console.error("Error saving lease conditions:", err);
+      showToast("ล็อกเงื่อนไขสัญญาเช่าไม่สำเร็จ", "error");
+    }
+  };
+
   const handleSaveBranchSettings = async (updated: Partial<BranchSettingsDetail>) => {
-    const merged = { ...branchSettings, ...updated };
+    // ข้อสัญญาที่ล็อกไว้แก้จากหน้าลงทะเบียนผู้เช่าเท่านั้น — ฟอร์มตั้งค่าอาจถือค่าเก่าอยู่ ห้ามเขียนทับ
+    const merged = {
+      ...branchSettings,
+      ...updated,
+      contractClauses: branchSettings.contractClauses,
+      leaseConditions: branchSettings.leaseConditions,
+    };
     setBranchSettings(merged);
 
     // Synchronize Property state and database so rates & details update everywhere!
@@ -3306,6 +3392,7 @@ export default function HomePage() {
       return;
     }
     DatabaseService.setActivePropertyId(branch.id);
+    activeBranchIdRef.current = branch.id;
     setProperty(branch);
 
     // Load isolated data specific to this branch
@@ -3404,6 +3491,38 @@ export default function HomePage() {
       showToast(`สลับไปใช้งานสาขา "${branch.name}" เรียบร้อยแล้ว (โหลดข้อมูลเฉพาะสาขานี้)`, "success");
     }
   };
+
+  // URL มีรหัสสาขาเสมอ (/P0001/rooms — ผู้ใช้ขอ 2026-12-23)
+  // โหลดสาขาเสร็จ → แก้ URL ให้ตรงกับสาขาที่ใช้อยู่จริง (ลิงก์เก่า /rooms → /P0001/rooms)
+  useEffect(() => {
+    if (typeof window === "undefined" || !isAuthenticated || isLoading || isBranchSelectorOpen) return;
+    if (currentTab === "login" || currentTab === "branches") return;
+    if (!branches.some((b) => b.id === property.id)) return;
+    activeBranchIdRef.current = property.id;
+    const config = ROUTE_CONFIG[currentTab] || ROUTE_CONFIG["room-grid"];
+    const desired = withBranchPath(property.id, config.path);
+    if (window.location.pathname !== desired) {
+      window.history.replaceState({ ...(window.history.state || {}), tab: currentTab, isBranchSelectorOpen: false }, "", desired);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, isLoading, isBranchSelectorOpen, currentTab, property.id, branches]);
+
+  // กดย้อนกลับ/ไปข้างหน้าไปหน้าของอีกสาขา (/P0002/rooms) → สลับสาขาตาม URL
+  const selectBranchRef = useRef(handleSelectBranch);
+  selectBranchRef.current = handleSelectBranch;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPop = () => {
+      const urlBranch = branchIdFromPath(window.location.pathname);
+      if (!urlBranch || urlBranch === activeBranchIdRef.current) return;
+      const target = branches.find((b) => b.id === urlBranch);
+      if (!target) return;
+      const route = parseRouteFromUrl(window.location.pathname, window.location.search);
+      void selectBranchRef.current(target, route.isBranches ? "room-grid" : route.tab);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [branches, parseRouteFromUrl]);
 
   // Handler: Update Branch Details (แก้ไขข้อมูลสาขา)
   const handleUpdateBranch = async (
@@ -3830,6 +3949,7 @@ export default function HomePage() {
                 onQuickGenerateStandardRooms={handleQuickGenerateStandardRooms}
                 onDeleteRoom={handleDeleteRoom}
                 onDeleteRooms={handleDeleteRooms}
+                onSetRoomsRentalType={handleSetRoomsRentalType}
                 property={property}
               />
             </div>
@@ -3839,9 +3959,9 @@ export default function HomePage() {
           {currentTab === "daily" && (
             <DailyCalendarView
               dailyBookings={dailyBookings}
-              rooms={rooms}
+              rooms={rooms.filter((r) => r.status === "daily" || roomAllowsDaily(r, branchSettings.rentalMode))}
               onOpenNewBooking={() => {
-                const firstVacant = rooms.find((r) => r.status === "vacant");
+                const firstVacant = rooms.find((r) => r.status === "vacant" && roomAllowsDaily(r, branchSettings.rentalMode));
                 setNewBookingForm({
                   bookingType: "daily",
                   roomNumber: firstVacant?.roomNumber || "",
@@ -3865,7 +3985,7 @@ export default function HomePage() {
           {currentTab === "meter" && (
             <MeterSpreadsheetView
               propertyId={property.id}
-              rooms={rooms}
+              rooms={rooms.filter((r) => roomAllowsMonthly(r, branchSettings.rentalMode))}
               dailyBookings={dailyBookings}
               electricRate={property.electricRate}
               waterRate={property.waterRate}
@@ -3989,12 +4109,16 @@ export default function HomePage() {
           {/* VIEW: Tenant Registration Full-Page View */}
           {currentTab === "tenant-new" && (
             <TenantRegistrationView
-              rooms={rooms}
+              rooms={rooms.filter((r) => r.currentTenant || roomAllowsMonthly(r, branchSettings.rentalMode))}
               initialRoomId={initialAddTenantRoomId}
               existingTenants={tenants}
               propertyName={property.name}
               defaultPaymentDueDay={Number(branchSettings.billDueDay) || 5}
               defaultLateFeePerDay={Number(branchSettings.lateFeePerDay ?? 0) || 0}
+              savedClauses={branchSettings.contractClauses}
+              onSaveDefaultClauses={handleSaveDefaultClauses}
+              savedLeaseConditions={branchSettings.leaseConditions}
+              onSaveDefaultLeaseConditions={handleSaveDefaultLeaseConditions}
               onBack={() => handleTabChange("tenants")}
               onSubmit={handleAddTenantComplete}
             />
@@ -4004,6 +4128,7 @@ export default function HomePage() {
           {currentTab === "leases" && (
             <ContractManagementView
               contracts={contracts}
+              rentalMode={branchSettings.rentalMode}
               defaultPaymentDueDay={Number(branchSettings.billDueDay) || 5}
               defaultLateFeePerDay={Number(branchSettings.lateFeePerDay ?? 0) || 0}
               openContractId={contractToOpen}
@@ -4393,7 +4518,7 @@ export default function HomePage() {
           setIsAddTenantOpen(false);
           setInitialAddTenantRoomId(undefined);
         }}
-        rooms={rooms}
+        rooms={rooms.filter((r) => r.currentTenant || roomAllowsMonthly(r, branchSettings.rentalMode))}
         initialRoomId={initialAddTenantRoomId}
         existingTenants={tenants}
         onAddTenant={handleAddTenantComplete}
@@ -4444,7 +4569,7 @@ export default function HomePage() {
               {/* กรองเฉพาะห้องที่ว่างจริงเท่านั้น (Status = vacant และไม่มีผู้เช่า) */}
               {(() => {
                 const availableRooms = rooms.filter(
-                  (r) => r.status === "vacant" && !r.currentTenant
+                  (r) => r.status === "vacant" && !r.currentTenant && (newBookingForm.bookingType === "monthly" ? roomAllowsMonthly(r, branchSettings.rentalMode) : roomAllowsDaily(r, branchSettings.rentalMode))
                 );
                 const hasNoRooms = availableRooms.length === 0;
 

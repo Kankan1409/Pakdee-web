@@ -1003,6 +1003,7 @@ export const DatabaseService = {
     type: string;
     monthlyRate: number;
     dailyRate?: number;
+    rentalType?: "monthly" | "daily" | "both";
     status: RoomStatus;
     buildingId?: string;
     propertyId?: string;
@@ -1023,6 +1024,7 @@ export const DatabaseService = {
       type: roomData.type,
       monthlyRate: roomData.monthlyRate,
       dailyRate: roomData.dailyRate || 0,
+      rentalType: roomData.rentalType,
       status: roomData.status || "vacant",
       currentElectricMeter: existingIdx >= 0 ? allRooms[existingIdx].currentElectricMeter : 0,
       currentWaterMeter: existingIdx >= 0 ? allRooms[existingIdx].currentWaterMeter : 0,
@@ -1062,6 +1064,7 @@ export const DatabaseService = {
       type: string;
       monthlyRate: number;
       dailyRate?: number;
+      rentalType?: "monthly" | "daily" | "both";
       status: RoomStatus;
       buildingId?: string;
       propertyId?: string;
@@ -1090,6 +1093,7 @@ export const DatabaseService = {
         type: rData.type,
         monthlyRate: rData.monthlyRate,
         dailyRate: rData.dailyRate || 0,
+        rentalType: rData.rentalType,
         status: rData.status || "vacant",
         currentElectricMeter: existingIdx >= 0 ? currentAll[existingIdx].currentElectricMeter : 0,
         currentWaterMeter: existingIdx >= 0 ? currentAll[existingIdx].currentWaterMeter : 0,
@@ -1128,6 +1132,26 @@ export const DatabaseService = {
     );
 
     return createdRooms;
+  },
+
+  /** ตั้งประเภทการเช่าของห้อง (รายเดือน / รายวัน / ได้ทั้งคู่) — เลือกหลายห้องในผังห้อง (2026-12-23) */
+  async updateRoomsRentalType(roomIds: string[], rentalType: "monthly" | "daily" | "both"): Promise<boolean> {
+    const ids = new Set(roomIds);
+    const allRooms = this.getAllRawRooms();
+    const changed = allRooms.filter((r) => ids.has(r.id) && (r.rentalType || "both") !== rentalType);
+    if (changed.length === 0) return true;
+    setLocal(
+      KEYS.ROOMS,
+      allRooms.map((r) => (ids.has(r.id) ? { ...r, rentalType } : r))
+    );
+    const th = { monthly: "รายเดือน", daily: "รายวัน", both: "ได้ทั้งรายเดือนและรายวัน" } as const;
+    await this.logActivity(
+      "UPDATE",
+      "ROOM",
+      `ตั้งประเภทการเช่าห้อง ${changed.map((r) => r.roomNumber).join(", ")} เป็น${th[rentalType]}`,
+      changed[0]?.propertyId
+    );
+    return true;
   },
 
   async updateRoomStatus(roomId: string, status: RoomStatus): Promise<boolean> {

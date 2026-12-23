@@ -506,6 +506,9 @@ export async function syncBranchSettingsToSupabase(
     // รูปสาขา (data URL ย่อเหลือด้านยาวสุด 512px ตอนอัปโหลด) — docs/supabase_branch_image.sql · ยังไม่รัน SQL = safeUpsert ตัดทิ้ง
     // เดิมไม่ได้ส่งเลย → รูปอยู่แค่ในเบราว์เซอร์ รีเฟรช (โหลดใหม่จากฐาน) แล้วรูปหาย
     image_url: settings.imageUrl || "",
+    // ข้อสัญญาที่ล็อกไว้ (JSONB — docs/supabase_branch_contract_clauses.sql) · ยังไม่รัน SQL = safeUpsert ตัดทิ้ง
+    contract_clauses: Array.isArray(settings.contractClauses) && settings.contractClauses.length > 0 ? settings.contractClauses : null,
+    lease_conditions: settings.leaseConditions && typeof settings.leaseConditions === "object" ? settings.leaseConditions : null,
     updated_at: new Date().toISOString(),
   };
 
@@ -700,6 +703,7 @@ export async function syncRoomsToSupabase(
       type: (r.type || "Standard").slice(0, 50),
       monthly_rate: Number(r.monthlyRate || 0),
       daily_rate: Number(r.dailyRate || 0),
+      rental_type: r.rentalType === "monthly" || r.rentalType === "daily" ? r.rentalType : null,
       status: (r.status || "vacant").slice(0, 30),
       current_electric_meter: Number(r.currentElectricMeter || 0),
       current_water_meter: Number(r.currentWaterMeter || 0),
@@ -1343,6 +1347,14 @@ export async function loadFromRelationalTables(
           // ฐานยังไม่มีคอลัมน์ image_url (ยังไม่รัน SQL) → ใช้รูปที่ค้างในเครื่อง
           // (มีคอลัมน์แล้ว = ใช้ค่าจากฐานเสมอ ลบรูปจากเครื่องอื่นจะได้หายด้วย)
           imageUrl: ("image_url" in sRow ? sRow.image_url : existingSetting.imageUrl) || undefined,
+          contractClauses:
+            Array.isArray(sRow.contract_clauses) && sRow.contract_clauses.length > 0
+              ? sRow.contract_clauses
+              : existingSetting.contractClauses,
+          leaseConditions:
+            sRow.lease_conditions && typeof sRow.lease_conditions === "object"
+              ? sRow.lease_conditions
+              : existingSetting.leaseConditions,
         } satisfies BranchSettingsDetail;
       }
     }
@@ -1430,6 +1442,12 @@ export async function loadFromRelationalTables(
         type: rRow.type || existingRoom?.type || "Standard",
         monthlyRate: Number(rRow.monthly_rate ?? existingRoom?.monthlyRate ?? 4000),
         dailyRate: Number(rRow.daily_rate ?? existingRoom?.dailyRate ?? 650),
+        rentalType:
+          "rental_type" in rRow
+            ? rRow.rental_type === "monthly" || rRow.rental_type === "daily"
+              ? rRow.rental_type
+              : undefined
+            : existingRoom?.rentalType,
         status: (rRow.status || "vacant") as RoomStatus,
         currentElectricMeter: Number(rRow.current_electric_meter ?? existingRoom?.currentElectricMeter ?? 0),
         currentWaterMeter: Number(rRow.current_water_meter ?? existingRoom?.currentWaterMeter ?? 0),

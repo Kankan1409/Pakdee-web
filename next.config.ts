@@ -49,6 +49,9 @@ const nextConfig: NextConfig = {
       { source: "/broadcast", destination: "/" },
       { source: "/settings", destination: "/" },
       { source: "/billing", destination: "/" },
+      // รหัสสาขาใน URL (/P0001/rooms, /P0001/tenants/new) — ต้องตรงกับ src/lib/branch-url.ts (2026-12-23)
+      { source: "/:branchId(P\\d{1,10}|p\\d{1,10}|prop-\\d{1,10})", destination: "/" },
+      { source: "/:branchId(P\\d{1,10}|p\\d{1,10}|prop-\\d{1,10})/:path*", destination: "/" },
     ];
   },
 };

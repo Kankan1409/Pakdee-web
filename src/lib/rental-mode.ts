@@ -23,3 +23,25 @@ export function rentalHiddenTabs(mode: unknown): string[] {
   if (m === "daily") return ["meter", "leases", "checkout"];
   return [];
 }
+
+/**
+ * ประเภทการเช่าของ "ห้อง" (ผู้ใช้ขอ 2026-12-23: แยกชั้นรายเดือน/รายวัน เช่น ชั้น 1 รายเดือน ชั้น 2 รายวัน)
+ * ใช้เฉพาะสาขาแบบ "รายเดือน + รายวัน" — สาขาแบบเดียว ห้องทุกห้องเป็นแบบของสาขา
+ * ห้องไม่ได้กำหนด (ห้องเก่า) = ได้ทั้งสองแบบ
+ */
+export function roomRentalMode(room: { rentalType?: unknown } | null | undefined, branchMode: unknown): RentalMode {
+  const b = normalizeRentalMode(branchMode);
+  if (b !== "both") return b;
+  return normalizeRentalMode(room?.rentalType);
+}
+export const roomAllowsMonthly = (room: { rentalType?: unknown } | null | undefined, branchMode: unknown) =>
+  hasMonthly(roomRentalMode(room, branchMode));
+export const roomAllowsDaily = (room: { rentalType?: unknown } | null | undefined, branchMode: unknown) =>
+  hasDaily(roomRentalMode(room, branchMode));
+
+/** ตัวเลือกประเภทการเช่าของห้อง (ฟอร์มเพิ่มห้อง / แก้ไขห้อง) */
+export const ROOM_RENTAL_OPTIONS: { id: RentalMode; label: string }[] = [
+  { id: "monthly", label: "รายเดือน" },
+  { id: "daily", label: "รายวัน" },
+  { id: "both", label: "ได้ทั้งคู่" },
+];

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Room, RoomStatus, RoomTypeConfig, defaultRoomTypes } from "@/types/dormitory";
 import { Plus, Building, Layers, DollarSign, Zap, Droplets } from "lucide-react";
+import { RentalMode, ROOM_RENTAL_OPTIONS, hasDaily, hasMonthly, normalizeRentalMode } from "@/lib/rental-mode";
 
 interface AddRoomModalProps {
   isOpen: boolean;
@@ -14,6 +15,7 @@ interface AddRoomModalProps {
     type: string;
     monthlyRate: number;
     dailyRate?: number;
+    rentalType?: RentalMode;
     status: RoomStatus;
   }) => Promise<void> | void;
   onAddBatchRooms?: (roomsList: {
@@ -22,6 +24,7 @@ interface AddRoomModalProps {
     type: string;
     monthlyRate: number;
     dailyRate?: number;
+    rentalType?: RentalMode;
     status: RoomStatus;
   }[]) => Promise<void> | void;
   roomTypes?: RoomTypeConfig[];
@@ -65,8 +68,15 @@ export function buildBatchRoomNumbers(opts: {
 
 export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, roomTypes= defaultRoomTypes, existingRoomNumbers = [], rentalMode, onGoToRoomTypes }: AddRoomModalProps) {
   // ประเภทการเช่าของสาขา: ซ่อนช่องราคาของแบบที่ไม่ได้ใช้ (ผู้ใช้ขอ 2026-12-04)
-  const showMonthly = rentalMode !== "daily";
-  const showDaily = rentalMode !== "monthly";
+  const branchMode = normalizeRentalMode(rentalMode);
+  // สาขา "รายเดือน + รายวัน" → เลือกได้ว่าห้อง/ชั้นไหนเป็นรายเดือนหรือรายวัน (ผู้ใช้ขอ 2026-12-23)
+  const canPickRoomRental = branchMode === "both";
+  const [singleRental, setSingleRental] = useState<RentalMode>("both");
+  const [floorRentals, setFloorRentals] = useState<Record<number, RentalMode>>({});
+  const rentalOfFloor = (fl: number): RentalMode => (canPickRoomRental ? floorRentals[fl] ?? "both" : branchMode);
+  const singleMode: RentalMode = canPickRoomRental ? singleRental : branchMode;
+  const showMonthly = hasMonthly(singleMode);
+  const showDaily = hasDaily(singleMode);
   const activeRoomTypes = roomTypes && roomTypes.length > 0 ? roomTypes : defaultRoomTypes;
   const defaultTypeObj = activeRoomTypes.find((r) => r.isDefault) || activeRoomTypes[0];
   const [mode, setMode] = useState<"single" | "batch">("single");
@@ -124,6 +134,8 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
       setFloorPrefixes({});
       setFloorRanges({});
       setFloorRooms({});
+      setFloorRentals({});
+      setSingleRental("both");
     }
   }, [isOpen]);
 
@@ -267,6 +279,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
           type,
           monthlyRate: Number(monthlyRate) || 0,
           dailyRate: Number(dailyRate) || 0,
+          rentalType: singleMode,
           status: "vacant",
         });
         onClose();
@@ -280,6 +293,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
         type: string;
         monthlyRate: number;
         dailyRate?: number;
+        rentalType?: RentalMode;
         status: RoomStatus;
       }[] = [];
 
@@ -291,6 +305,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
           type: typeOfFloor(item.floor),
           monthlyRate: Number(monthlyOfFloor(item.floor)) || 0,
           dailyRate: Number(dailyOfFloor(item.floor)) || 0,
+          rentalType: rentalOfFloor(item.floor),
           status: "vacant" as RoomStatus,
         });
       }
@@ -447,7 +462,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                 <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                   ตัวอย่างเลขห้อง · {batchByFloor.length} ชั้น · รวม {batchPlan.length} ห้อง
                 </div>
-                <div className="text-[10px] text-[var(--muted)]">เลขห้อง = คำนำหน้า + ลำดับ · แก้คำนำหน้า ช่วงห้อง ประเภทห้อง และราคา แยกแต่ละชั้นได้</div>
+                <div className="text-[10px] text-[var(--muted)]">เลขห้อง = คำนำหน้า + ลำดับ · แก้คำนำหน้า ช่วงห้อง ประเภทห้อง และราคา แยกแต่ละชั้นได้{canPickRoomRental ? " · เลือกได้ว่าชั้นไหนเป็นรายเดือน / รายวัน" : ""}</div>
                 <div className="max-h-80 overflow-y-auto space-y-1.5 pt-1">
                   {batchByFloor.map((fl) => (
                     <div key={fl.floor} className="p-2 rounded-lg bg-[var(--card)]/60 border border-[var(--border)] space-y-1.5">
@@ -498,6 +513,12 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                       </span>
                       <span className="text-[10px] text-[var(--muted)]">({fl.count})</span>
                     </div>
+                    {canPickRoomRental && (
+                      <div className="flex items-center gap-2 text-[11px] pl-12">
+                        <span className="text-[var(--muted)] shrink-0 font-medium">ปล่อยเช่า</span>
+                        <RentalSegment value={rentalOfFloor(fl.floor)} onChange={(v) => setFloorRentals((p) => ({ ...p, [fl.floor]: v }))} />
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--foreground)] pl-12">
                       <select
                         aria-label={`ประเภทห้อง ชั้น ${fl.floor}`}
@@ -513,7 +534,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                           </option>
                         ))}
                       </select>
-                      {showMonthly && (<>
+                      {hasMonthly(rentalOfFloor(fl.floor)) && (<>
                       <span className="text-[var(--muted)] shrink-0 font-medium">ค่าเช่ารายเดือน ฿</span>
                       <input
                         type="number"
@@ -526,7 +547,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                         }`}
                       />
                       </>)}
-                      {showDaily && (<>
+                      {hasDaily(rentalOfFloor(fl.floor)) && (<>
                       <span className="text-[var(--muted)] shrink-0 font-medium">ค่าห้องรายวัน ฿</span>
                       <input
                         type="number"
@@ -574,6 +595,12 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
           {/* โหมดหลายห้อง: ประเภท/ราคาตั้งในแถวของแต่ละชั้นแล้ว — ไม่ต้องมีช่องรวม (ผู้ใช้ขอ 2026-12-04) */}
           {mode === "single" && (
           <>
+            {canPickRoomRental && (
+              <div>
+                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ปล่อยเช่าแบบ *</label>
+                <RentalSegment size="md" value={singleRental} onChange={setSingleRental} />
+              </div>
+            )}
             <div>
               <label className="block text-xs font-medium text-[var(--muted)] mb-1">ประเภทห้อง *</label>
               <select
@@ -645,6 +672,31 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+/** ปุ่มเลือกประเภทการเช่าของห้อง: รายเดือน / รายวัน / ได้ทั้งคู่ (2026-12-23) */
+function RentalSegment({ value, onChange, size = "sm" }: { value: RentalMode; onChange: (v: RentalMode) => void; size?: "sm" | "md" }) {
+  const tone: Record<RentalMode, string> = {
+    monthly: "bg-emerald-600 text-white shadow-sm",
+    daily: "bg-blue-600 text-white shadow-sm",
+    both: "bg-slate-700 dark:bg-slate-200 text-white dark:text-slate-900 shadow-sm",
+  };
+  return (
+    <div className={`inline-flex rounded-lg bg-[var(--subtle)] border border-[var(--border)] p-0.5 ${size === "md" ? "w-full" : ""}`}>
+      {ROOM_RENTAL_OPTIONS.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          onClick={() => onChange(o.id)}
+          className={`${size === "md" ? "flex-1 py-1.5 text-xs" : "px-2.5 py-1 text-[11px]"} rounded-md font-semibold transition cursor-pointer ${
+            value === o.id ? tone[o.id] : "text-[var(--muted)] hover:text-[var(--foreground)]"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }

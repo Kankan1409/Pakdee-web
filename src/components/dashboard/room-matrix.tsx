@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Room, RoomStatus, Property, DailyBooking, Invoice } from "@/types/dormitory";
 import { formatCurrency, cn } from "@/lib/utils";
+import { normalizeRentalMode, roomRentalMode } from "@/lib/rental-mode";
 import {
   Check,
   Sparkles,
@@ -34,6 +35,8 @@ interface RoomMatrixProps {
   onQuickGenerateStandardRooms?: () => void;
   onDeleteRoom?: (roomId: string) => void;
   onDeleteRooms?: (roomIds: string[]) => void;
+  /** ตั้งประเภทการเช่าให้ห้องที่เลือก (สาขา "รายเดือน + รายวัน" — 2026-12-23) */
+  onSetRoomsRentalType?: (roomIds: string[], rentalType: "monthly" | "daily" | "both") => void;
   property?: Property;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
@@ -51,6 +54,7 @@ export function RoomMatrix({
   onQuickGenerateStandardRooms,
   onDeleteRoom,
   onDeleteRooms,
+  onSetRoomsRentalType,
   property,
   searchQuery,
   onSearchChange,
@@ -381,6 +385,30 @@ export function RoomMatrix({
               ล้างการเลือก
             </button>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+          {onSetRoomsRentalType && normalizeRentalMode(rentalMode) === "both" && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[var(--muted)] font-medium">ตั้งเป็น</span>
+              {([
+                { id: "monthly", label: "รายเดือน", cls: "bg-emerald-600 hover:bg-emerald-500" },
+                { id: "daily", label: "รายวัน", cls: "bg-blue-600 hover:bg-blue-500" },
+                { id: "both", label: "ได้ทั้งคู่", cls: "bg-slate-600 hover:bg-slate-500" },
+              ] as const).map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => {
+                    onSetRoomsRentalType(selectedRoomIds, o.id);
+                    setSelectedRoomIds([]);
+                    setIsMultiSelectMode(false);
+                  }}
+                  className={`px-3 py-2 rounded-xl text-white font-bold transition cursor-pointer ${o.cls}`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             onClick={handleBatchDelete}
@@ -389,6 +417,7 @@ export function RoomMatrix({
             <Trash2 className="w-4 h-4" />
             <span>ลบ {selectedRoomIds.length} ห้องที่เลือก</span>
           </button>
+          </div>
         </div>
       )}
 
@@ -554,6 +583,11 @@ export function RoomMatrix({
                             )}
                           >
                             {isOverdue ? `ค้าง ${formatCurrency(totalOverdueAmount)}` : room.type}
+                            {!isOverdue && normalizeRentalMode(rentalMode) === "both" && roomRentalMode(room, rentalMode) !== "both" && (
+                              <span className={cn("ml-1.5 px-1.5 py-px rounded text-[10px] font-semibold", roomRentalMode(room, rentalMode) === "daily" ? "bg-blue-500/10 text-blue-600 dark:text-blue-400" : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400")}>
+                                {roomRentalMode(room, rentalMode) === "daily" ? "รายวัน" : "รายเดือน"}
+                              </span>
+                            )}
                           </div>
                         </div>
                       )}
@@ -692,7 +726,7 @@ export function RoomMatrix({
                     {/* Footer: Price & Quick Action/Status */}
                     <div className="mt-3 pt-2.5 border-t border-[var(--border)] flex items-center justify-between text-[11px]">
                       <span className="text-[var(--muted)] font-medium">
-                        {rentalMode === "daily" || (rentalMode !== "monthly" && room.rentalType === "daily")
+                        {roomRentalMode(room, rentalMode) === "daily"
                           ? `${formatCurrency(room.dailyRate)}/คืน`
                           : `${formatCurrency(room.monthlyRate)}/ด.`}
                       </span>

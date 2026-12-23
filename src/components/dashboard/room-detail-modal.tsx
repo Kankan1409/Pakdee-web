@@ -6,7 +6,8 @@ import { formatCurrency } from "@/lib/utils";
 import { initialProperty } from "@/lib/defaults";
 import type { DocumentType } from "@/components/documents/document-viewer-modal";
 import { globalPopup } from "@/lib/popup-context";
-import { hasDaily, hasMonthly } from "@/lib/rental-mode";
+import { roomAllowsDaily, roomAllowsMonthly } from "@/lib/rental-mode";
+import { userTenantNote } from "@/lib/tenant-notes";
 import {
   X,
   User,
@@ -79,8 +80,9 @@ export function RoomDetailModal({
   onViewReceipt,
   rentalMode,
 }: RoomDetailModalProps) {
-  const showMonthly = hasMonthly(rentalMode);
-  const showDaily = hasDaily(rentalMode);
+  // ห้องกำหนดรายเดือน/รายวันเองได้ (สาขาแบบ "รายเดือน + รายวัน" — 2026-12-23)
+  const showMonthly = roomAllowsMonthly(room, rentalMode);
+  const showDaily = roomAllowsDaily(room, rentalMode);
   if (!room) return null;
 
   const tenant = room.currentTenant;
@@ -290,9 +292,9 @@ export function RoomDetailModal({
                       </a>
                     </div>
                   )}
-                  {tenant.notes && (
+                  {userTenantNote(tenant.notes) && (
                     <div className="col-span-full p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-[11px]">
-                      <strong>หมายเหตุ:</strong> {tenant.notes}
+                      <strong>หมายเหตุ:</strong> {userTenantNote(tenant.notes)}
                     </div>
                   )}
                 </div>

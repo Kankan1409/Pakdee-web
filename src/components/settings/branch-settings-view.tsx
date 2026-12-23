@@ -15,6 +15,8 @@ import { isFinanceHidden } from "@/lib/dev-privacy";
 import QRCodeLib from "qrcode";
 import { copyText } from "@/lib/copy-text";
 import { setupSteps, branchStepIssues } from "@/lib/branch-setup";
+import { thaiAddressIssues } from "@/lib/thai-address";
+import { ThaiAddressFields } from "@/components/ui/thai-address-fields";
 import { RENTAL_MODES, normalizeRentalMode, hasDaily, hasMonthly } from "@/lib/rental-mode";
 import {
   Settings,
@@ -105,8 +107,8 @@ export function BranchSettingsView({
     isDefault: boolean;
   }>({
     name: "",
-    monthlyRate: 4000,
-    dailyRate: 650,
+    monthlyRate: 0,
+    dailyRate: 0,
     dailyBookingFee: 0,
     dailyKeyDeposit: 0,
     description: "",
@@ -147,7 +149,13 @@ export function BranchSettingsView({
   const bankStepRequired = canEditBank && !isFinanceHidden(currentUser);
   const SETUP_STEPS: string[] = setupSteps(bankStepRequired);
   // เงื่อนไขอยู่ที่ src/lib/branch-setup.ts (ใช้ร่วมกับการล็อกเมนูอื่นใน page.tsx)
-  const stepIssues = (id: string) => branchStepIssues(formData, id);
+  // ที่อยู่แยกช่อง (2026-12-23): ตอนกด "ถัดไป" ต้องกรอกบ้านเลขที่/ตำบล/อำเภอ/จังหวัด/รหัสไปรษณีย์ให้ครบ
+  // (เมนูอื่นใน page.tsx ยังเช็คแค่ว่าที่อยู่ไม่ว่าง — สาขาเก่าที่พิมพ์ที่อยู่สั้นๆ จะไม่ถูกล็อกเมนู)
+  const stepIssues = (id: string) => {
+    const base = branchStepIssues(formData, id);
+    if (id !== "building") return base;
+    return [...base.filter((e) => e.key !== "address"), ...thaiAddressIssues(formData.address)];
+  };
   const stepErrors = (id: string): string[] => stepIssues(id).map((e) => e.label);
   const [stepErrorTab, setStepErrorTab] = useState<string | null>(null);
   /** ช่องที่ต้องกรอก (*) แต่ยังว่าง/ผิด → ขอบแดง (หลังกด "ถัดไป" แล้วไม่ผ่าน) */
@@ -337,8 +345,8 @@ export function BranchSettingsView({
     setEditingRoomTypeId(null);
     setRoomTypeForm({
       name: "",
-      monthlyRate: 4000,
-      dailyRate: 650,
+      monthlyRate: 0,
+      dailyRate: 0,
       dailyBookingFee: 0,
       dailyKeyDeposit: 0,
       description: "",
@@ -383,6 +391,14 @@ export function BranchSettingsView({
     const kDep = Number(roomTypeForm.dailyKeyDeposit) || 0;
     if (mRate < 0 || dRate < 0 || bFee < 0 || kDep < 0) {
       globalPopup.error("ราคาไม่ถูกต้อง", "ราคา / ค่าจอง / มัดจำ ต้องไม่ติดลบ (อย่างน้อย 0 บาท)");
+      return;
+    }
+    // บังคับกรอกราคา (> 0) ของแบบที่สาขาเปิดใช้ (ผู้ใช้ขอ 2026-12-23 — ค่าเริ่มต้นเป็น 0 แล้ว)
+    const missingRates: string[] = [];
+    if (hasMonthly(formData.rentalMode) && mRate <= 0) missingRates.push("ค่าเช่ารายเดือน");
+    if (hasDaily(formData.rentalMode) && dRate <= 0) missingRates.push("ค่าเช่ารายวัน");
+    if (missingRates.length > 0) {
+      globalPopup.error("กรุณากรอกค่าเช่า", `ยังไม่ได้กรอก: ${missingRates.join(", ")} (ต้องมากกว่า 0 บาท)`);
       return;
     }
     if (dRate > 0 && bFee > dRate) {
@@ -607,13 +623,15 @@ export function BranchSettingsView({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[var(--muted)] mb-1">ที่อยู่ของหอพัก <span className="text-rose-500">*</span></label>
-                <textarea
-                  rows={2}
-                  maxLength={300}
-                  value={formData.address}
-                  onChange={(e) => handleChange("address", e.target.value)}
-                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)] ${bad("address")}`}
+                {/* ที่อยู่แยกช่อง (2026-12-23) */}
+                <ThaiAddressFields
+                  value={formData.address || ""}
+                  onChange={(v) => handleChange("address", v)}
+                  showRequired
+                  title="ที่อยู่ของหอพัก"
+                  errorClass={bad}
+                  labelClassName="block text-xs font-medium text-[var(--muted)] mb-1"
+                  inputClassName="w-full px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs text-[var(--foreground)] focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
@@ -729,11 +747,30 @@ export function BranchSettingsView({
 
               <div className="p-3.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)]">
                 <div className="text-[11px] text-[var(--muted)] font-medium">ช่วงราคาค่าเช่า</div>
-                <div className="text-sm font-bold text-[var(--foreground)] mt-1">
-                  {roomTypesList.length === 0
-                    ? "-"
-                    : `฿${Math.min(...roomTypesList.map((r) => r.monthlyRate || 0)).toLocaleString()} - ฿${Math.max(...roomTypesList.map((r) => r.monthlyRate || 0)).toLocaleString()}`}
-                </div>
+                {/* ช่วงราคาตามประเภทการเช่าของสาขา (2026-12-23): รายวันอย่างเดียว → ราคา/คืน ไม่ใช่ราคารายเดือน */}
+                {(() => {
+                  const range = (vals: number[]) => {
+                    const v = vals.filter((n) => n > 0);
+                    if (v.length === 0) return "-";
+                    const lo = Math.min(...v);
+                    const hi = Math.max(...v);
+                    return lo === hi ? `฿${lo.toLocaleString()}` : `฿${lo.toLocaleString()} - ฿${hi.toLocaleString()}`;
+                  };
+                  const rows: { label: string; text: string }[] = [];
+                  if (hasMonthly(formData.rentalMode)) rows.push({ label: "/เดือน", text: range(roomTypesList.map((r) => Number(r.monthlyRate) || 0)) });
+                  if (hasDaily(formData.rentalMode)) rows.push({ label: "/คืน", text: range(roomTypesList.map((r) => Number(r.dailyRate) || 0)) });
+                  if (roomTypesList.length === 0) return <div className="text-sm font-bold text-[var(--foreground)] mt-1">-</div>;
+                  return (
+                    <div className="mt-1 space-y-0.5">
+                      {rows.map((row) => (
+                        <div key={row.label} className="text-sm font-bold text-[var(--foreground)]">
+                          {row.text}
+                          {row.text !== "-" && <span className="text-[11px] font-normal text-[var(--muted)]"> {row.label}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="p-3.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)]">
@@ -1640,7 +1677,7 @@ export function BranchSettingsView({
                 {hasDaily(formData.rentalMode) && (
                 <div>
                   <label className="block text-xs font-semibold text-[var(--foreground)] mb-1">
-                    ค่าเช่ารายวัน (บาท){hasMonthly(formData.rentalMode) ? "" : " *"}
+                    ค่าเช่ารายวัน (บาท) *
                   </label>
                   <input
                     type="number"
