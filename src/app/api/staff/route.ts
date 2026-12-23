@@ -142,7 +142,7 @@ export async function POST(req: NextRequest) {
       const phone = cleanPhone(body.phone);
       const password = String(body.password || "");
       if (!name) return fail("กรุณากรอกชื่อลูกน้อง");
-      if (!/^0\d{8,9}$/.test(phone)) return fail("เบอร์โทรต้องเป็นตัวเลข 9–10 หลัก ขึ้นต้นด้วย 0");
+      if (!/^0[689]\d{8}$/.test(phone)) return fail("เบอร์โทรต้องเป็นเบอร์มือถือ 10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09");
       if (password.length < 6) return fail("รหัสผ่านต้องยาวอย่างน้อย 6 ตัว");
       const picked = pickBranches(body.branches);
       if (typeof picked === "string") return fail(picked);

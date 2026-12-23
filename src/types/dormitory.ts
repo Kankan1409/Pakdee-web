@@ -441,6 +441,8 @@ export interface NotificationSettings {
   remindOverdueMaxTimes: number;
   /** เวลาส่ง "HH:MM" */
   sendTime: string;
+  /** เตือนบันทึกบิลค่าไฟ/ค่าน้ำที่หอจ่ายทุกเดือน (ในเว็บ — src/lib/utility-bill-reminder.ts) · ไม่มีค่า = เปิด */
+  utilityBillReminder?: boolean;
   /** แจ้งความคืบหน้างานซ่อม */
   notifyRepairUpdates: boolean;
 }

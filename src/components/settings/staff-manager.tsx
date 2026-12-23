@@ -98,6 +98,10 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
 
   const save = async () => {
     if (!form) return;
+    if (!form.id && !/^0[689]\d{8}$/.test(form.phone)) {
+      setFormError("เบอร์โทรต้องเป็นเบอร์มือถือ 10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09");
+      return;
+    }
     if (form.pages.length === 0) {
       setFormError("เลือกหน้าที่ให้ลูกน้องเข้าได้อย่างน้อย 1 หน้า");
       return;
@@ -321,11 +325,25 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
               <input
                 value={form.phone}
                 disabled={Boolean(form.id)}
-                onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/[^0-9]/g, "") })}
-                className={input + " font-mono disabled:opacity-50"}
+                onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/[^0-9]/g, "").slice(0, 10) })}
+                className={
+                  input +
+                  " font-mono disabled:opacity-50" +
+                  (!form.id && form.phone && !/^0([689]\d{0,8})?$/.test(form.phone) ? " border-rose-500" : "")
+                }
                 placeholder="08xxxxxxxx"
+                type="tel"
                 inputMode="numeric"
+                maxLength={10}
+                autoComplete="off"
               />
+              {!form.id && form.phone && (() => {
+                if (!/^0[689]/.test(form.phone) && form.phone.length >= 2)
+                  return <span className="text-[10px] text-rose-500">ต้องเป็นเบอร์มือถือ ขึ้นต้นด้วย 06, 08 หรือ 09</span>;
+                if (form.phone.length < 10)
+                  return <span className="text-[10px] text-[var(--muted)]">กรอกตัวเลขอีก {10 - form.phone.length} หลัก</span>;
+                return null;
+              })()}
               {form.id && <span className="text-[10px] text-[var(--muted)]">เปลี่ยนเบอร์ไม่ได้ — ถ้าเปลี่ยนเบอร์ ให้ปิดบัญชีเดิมแล้วเพิ่มใหม่</span>}
             </label>
             <label className="block space-y-1">

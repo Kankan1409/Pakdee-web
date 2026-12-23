@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ExpenseItem } from "@/types/dormitory";
 import {
   X,
@@ -24,6 +24,8 @@ interface AddExpenseModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddExpense: (expense: Omit<ExpenseItem, "id">) => Promise<void>;
+  /** เปิดมาพร้อมเลือกหมวดนี้ (จากการเตือนบิลค่าน้ำ-ไฟ — 2026-12-23) */
+  initialCategory?: ExpenseItem["category"];
 }
 
 const CATEGORIES: {
@@ -104,6 +106,7 @@ export function AddExpenseModal({
   isOpen,
   onClose,
   onAddExpense,
+  initialCategory,
 }: AddExpenseModalProps) {
   const [category, setCategory] = useState<ExpenseItem["category"]>("electric");
   const [title, setTitle] = useState("");
@@ -113,6 +116,19 @@ export function AddExpenseModal({
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // เปิดจากการเตือน "ยังไม่ได้บันทึกค่าไฟ/ค่าน้ำ" → เลือกหมวด + เติมชื่อรายการให้
+  useEffect(() => {
+    if (!isOpen || !initialCategory) return;
+    setCategory(initialCategory);
+    if (initialCategory === "electric") {
+      setTitle("บิลค่าไฟฟ้าการไฟฟ้านครหลวง");
+      setPaidTo("การไฟฟ้านครหลวง (MEA)");
+    } else if (initialCategory === "water") {
+      setTitle("บิลค่าน้ำประปาการประปานครหลวง");
+      setPaidTo("การประปานครหลวง (MWA)");
+    }
+  }, [isOpen, initialCategory]);
 
   if (!isOpen) return null;
 

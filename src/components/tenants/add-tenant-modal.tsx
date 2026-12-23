@@ -80,7 +80,10 @@ export function AddTenantModal({
   const [taxId, setTaxId] = useState<string>("");
   const [email, setEmail] = useState<string>("");
   const [address, setAddress] = useState<string>("");
-  const [emergencyContact, setEmergencyContact] = useState<string>("");
+  // ผู้ติดต่อฉุกเฉิน: แยกชื่อ / เบอร์ (2026-12-23) — เก็บรวมเป็นข้อความเดียว "ชื่อ เบอร์"
+  const [emergencyName, setEmergencyName] = useState<string>("");
+  const [emergencyPhone, setEmergencyPhone] = useState<string>("");
+  const emergencyContact = [emergencyName.trim(), emergencyPhone.trim()].filter(Boolean).join(" ");
   const [vehiclePlate, setVehiclePlate] = useState<string>("");
   const [invoiceLang, setInvoiceLang] = useState<"TH" | "EN">("TH");
   const [notes, setNotes] = useState<string>("");
@@ -110,7 +113,8 @@ export function AddTenantModal({
     setTaxId("");
     setEmail("");
     setAddress("");
-    setEmergencyContact("");
+    setEmergencyName("");
+    setEmergencyPhone("");
     setVehiclePlate("");
     setNotes("");
     setIdCardImage(null);
@@ -217,6 +221,10 @@ export function AddTenantModal({
     const cleanPhone = phone.replace(/\D/g, "");
     if (!isValidThaiPhone(cleanPhone)) {
       reportError("เบอร์โทรศัพท์ไม่ถูกต้อง (ต้องเป็น 10 หลัก ขึ้นต้นด้วย 0)");
+      return;
+    }
+    if (emergencyPhone.trim() && !isValidThaiPhone(emergencyPhone.replace(/\D/g, ""))) {
+      reportError("เบอร์ผู้ติดต่อฉุกเฉินไม่ถูกต้อง (ต้องเป็น 10 หลัก ขึ้นต้นด้วย 0)");
       return;
     }
     if (!roomId) {
@@ -572,16 +580,30 @@ export function AddTenantModal({
               />
             </div>
 
-            <div>
-              <label className="block font-medium text-[var(--muted)] mb-1">ผู้ติดต่อฉุกเฉิน (ชื่อ & เบอร์)</label>
-              <input
-                type="text"
-                maxLength={100}
-                placeholder="เช่น บิดา (081-xxx-xxxx)"
-                value={emergencyContact}
-                onChange={(e) => setEmergencyContact(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-[var(--foreground)] focus:outline-emerald-500"
-              />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block font-medium text-[var(--muted)] mb-1">ผู้ติดต่อฉุกเฉิน (ชื่อ)</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  placeholder="เช่น บิดา คุณสมชาย"
+                  value={emergencyName}
+                  onChange={(e) => setEmergencyName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-[var(--foreground)] focus:outline-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-[var(--muted)] mb-1">เบอร์ผู้ติดต่อฉุกเฉิน</label>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  maxLength={12}
+                  placeholder="081-234-5678"
+                  value={emergencyPhone}
+                  onChange={(e) => setEmergencyPhone(formatThaiPhone(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-[var(--foreground)] focus:outline-emerald-500 font-mono"
+                />
+              </div>
             </div>
 
             <div>

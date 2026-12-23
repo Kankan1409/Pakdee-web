@@ -23,6 +23,7 @@ import {
 import { cn } from "@/lib/utils";
 import { NotificationDropdown, type PlanAlert } from "@/components/layout/notification-dropdown";
 import { Room, Invoice, RepairItem } from "@/types/dormitory";
+import type { UtilityBillCategory, UtilityBillReminder } from "@/lib/utility-bill-reminder";
 
 const ROOM_STATUS_CONFIG: Record<
   string,
@@ -86,6 +87,9 @@ interface HeaderProps {
   propertyId?: string;
   /** แพ็กเกจ / ทดลองฟรี ใกล้หมด → รายการในกระดิ่ง */
   planAlert?: PlanAlert | null;
+  /** บิลค่าไฟ/ค่าน้ำของหอที่เดือนนี้ยังไม่ได้บันทึก → กระดิ่ง */
+  utilityAlerts?: UtilityBillReminder[];
+  onUtilityAlert?: (category: UtilityBillCategory, action: "add" | "snooze" | "skip") => void;
   onSelectRoom?: (room: Room) => void;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
@@ -114,6 +118,8 @@ export function Header({
   repairs,
   propertyId,
   planAlert,
+  utilityAlerts,
+  onUtilityAlert,
   onSelectRoom,
   searchQuery,
   onSearchChange,
@@ -517,6 +523,8 @@ export function Header({
           repairs={repairs}
           propertyId={propertyId}
           planAlert={planAlert}
+          utilityAlerts={utilityAlerts}
+          onUtilityAlert={onUtilityAlert}
         />
 
         {/* Quick Logout Button */}

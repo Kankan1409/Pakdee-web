@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Invoice, ExpenseItem } from "@/types/dormitory";
 import {
   FileSpreadsheet,
@@ -31,6 +31,7 @@ import {
 import { formatCurrency, formatDateThai } from "@/lib/utils";
 import { AddExpenseModal } from "./add-expense-modal";
 import { isDailyInvoice } from "@/lib/daily-payments";
+import type { UtilityBillCategory, UtilityBillReminder } from "@/lib/utility-bill-reminder";
 
 interface AccountingExportViewProps {
   invoices: Invoice[];
@@ -41,6 +42,12 @@ interface AccountingExportViewProps {
   onDeleteExpense?: (id: string) => Promise<void>;
   /** ประเภทการเช่าของสาขา — รายเดือนอย่างเดียวไม่แสดงแถวห้องพักรายวัน (ถ้าไม่มียอด) */
   rentalMode?: "both" | "monthly" | "daily";
+  /** บิลค่าไฟ/ค่าน้ำของหอที่เดือนนี้ยังไม่ได้บันทึก (src/lib/utility-bill-reminder.ts — 2026-12-23) */
+  utilityMissing?: UtilityBillReminder[];
+  onUtilityAction?: (category: UtilityBillCategory, action: "snooze" | "skip") => void;
+  /** เปิดฟอร์มรายจ่ายพร้อมหมวด (กดจากกระดิ่ง) */
+  openAddCategory?: ExpenseItem["category"] | null;
+  onOpenAddHandled?: () => void;
 }
 
 export function AccountingExportView({
@@ -51,6 +58,10 @@ export function AccountingExportView({
   onAddExpense,
   onDeleteExpense,
   rentalMode,
+  utilityMissing = [],
+  onUtilityAction,
+  openAddCategory,
+  onOpenAddHandled,
 }: AccountingExportViewProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "expenses" | "receipts" | "invoices" | "utilities">("overview");
   const [selectedMonth, setSelectedMonth] = useState<string>(() => String(new Date().getMonth() + 1).padStart(2, "0"));
@@ -58,6 +69,19 @@ export function AccountingExportView({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedExpenseCategory, setSelectedExpenseCategory] = useState<string>("all");
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
+  const [addCategory, setAddCategory] = useState<ExpenseItem["category"] | undefined>(undefined);
+  useEffect(() => {
+    if (!openAddCategory) return;
+    setAddCategory(openAddCategory);
+    setIsAddExpenseOpen(true);
+    onOpenAddHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openAddCategory]);
+  const openAddFor = (cat: ExpenseItem["category"]) => {
+    setAddCategory(cat);
+    setIsAddExpenseOpen(true);
+  };
+  const missingOf = (cat: UtilityBillCategory) => utilityMissing.find((u) => u.category === cat);
 
   // Financial calculations
   const paidInvoices = invoices.filter((i) => i.status === "paid");
@@ -274,7 +298,10 @@ export function AccountingExportView({
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
-            onClick={() => setIsAddExpenseOpen(true)}
+            onClick={() => {
+              setAddCategory(undefined);
+              setIsAddExpenseOpen(true);
+            }}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white font-bold text-xs shadow-md shadow-rose-600/20 transition cursor-pointer"
           >
             <PlusCircle className="w-4 h-4" />
@@ -522,31 +549,56 @@ export function AccountingExportView({
             </h3>
 
             <div className="space-y-2.5 text-xs">
-              <div className="flex justify-between items-center p-3 rounded-xl bg-[var(--subtle)]">
-                <div className="flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-amber-500" />
-                  <div>
-                    <div className="font-semibold text-[var(--foreground)]">บิลค่าไฟฟ้าการไฟฟ้า (MEA/PEA)</div>
-                    <div className="text-[10px] text-[var(--muted)]">หม้อแปลงหลักหอพัก</div>
+              {([
+                { cat: "electric" as const, Icon: Zap, iconCls: "text-amber-500", title: "บิลค่าไฟฟ้าการไฟฟ้า (MEA/PEA)", sub: "หม้อแปลงหลักหอพัก", amount: electricBillsPaid },
+                { cat: "water" as const, Icon: Droplets, iconCls: "text-blue-500", title: "บิลค่าน้ำประปาการประปา (MWA/PWA)", sub: "มิเตอร์หลักหอพัก", amount: waterBillsPaid },
+              ]).map(({ cat, Icon, iconCls, title, sub, amount }) => {
+                const missing = missingOf(cat);
+                return (
+                  <div
+                    key={cat}
+                    className={`p-3 rounded-xl ${missing ? "bg-amber-500/10 border border-amber-500/30" : "bg-[var(--subtle)]"}`}
+                  >
+                    <div className="flex justify-between items-center">
+                      <div className="flex items-center gap-2">
+                        <Icon className={`w-4 h-4 ${iconCls}`} />
+                        <div>
+                          <div className="font-semibold text-[var(--foreground)]">{title}</div>
+                          <div className="text-[10px] text-[var(--muted)]">{sub}</div>
+                        </div>
+                      </div>
+                      {missing ? (
+                        <span className="font-bold text-amber-700 dark:text-amber-400 text-[11px]">⚠ เดือน {missing.monthLabel} ยังไม่ได้กรอก</span>
+                      ) : (
+                        <span className="font-bold text-rose-600 dark:text-rose-400">{formatCurrency(amount)}</span>
+                      )}
+                    </div>
+                    {missing && (
+                      <div className="mt-2 flex flex-wrap items-center justify-end gap-2 text-[11px]">
+                        {onUtilityAction && (
+                          <>
+                            <button type="button" onClick={() => onUtilityAction(cat, "skip")} className="text-[var(--muted)] hover:text-[var(--foreground)] underline cursor-pointer">
+                              เดือนนี้ไม่มีจ่าย
+                            </button>
+                            <button type="button" onClick={() => onUtilityAction(cat, "snooze")} className="text-[var(--muted)] hover:text-[var(--foreground)] underline cursor-pointer">
+                              เตือนอีกครั้งพรุ่งนี้
+                            </button>
+                          </>
+                        )}
+                        {onAddExpense && (
+                          <button
+                            type="button"
+                            onClick={() => openAddFor(cat)}
+                            className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer"
+                          >
+                            บันทึกเลย
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
-                <span className="font-bold text-rose-600 dark:text-rose-400">
-                  {formatCurrency(electricBillsPaid)}
-                </span>
-              </div>
-
-              <div className="flex justify-between items-center p-3 rounded-xl bg-[var(--subtle)]">
-                <div className="flex items-center gap-2">
-                  <Droplets className="w-4 h-4 text-blue-500" />
-                  <div>
-                    <div className="font-semibold text-[var(--foreground)]">บิลค่าน้ำประปาการประปา (MWA/PWA)</div>
-                    <div className="text-[10px] text-[var(--muted)]">มิเตอร์หลักหอพัก</div>
-                  </div>
-                </div>
-                <span className="font-bold text-rose-600 dark:text-rose-400">
-                  {formatCurrency(waterBillsPaid)}
-                </span>
-              </div>
+                );
+              })}
 
               <div className="flex justify-between items-center p-3 rounded-xl bg-[var(--subtle)]">
                 <div className="flex items-center gap-2">
@@ -943,6 +995,7 @@ export function AccountingExportView({
           isOpen={isAddExpenseOpen}
           onClose={() => setIsAddExpenseOpen(false)}
           onAddExpense={onAddExpense}
+          initialCategory={addCategory}
         />
       )}
     </div>

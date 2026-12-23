@@ -1522,6 +1522,21 @@ export function BranchSettingsView({
 
                 {/* ตัวอย่างกำหนดการแจ้งเตือน + ข้อความ */}
                 <div className="space-y-3">
+                  {/* เตือนบันทึกบิลค่าน้ำ-ไฟของหอ (ในเว็บเท่านั้น ไม่ส่ง LINE — 2026-12-23) */}
+                  <label className={`${rowCls} flex items-start gap-2.5 cursor-pointer`}>
+                    <input
+                      type="checkbox"
+                      checked={ns.utilityBillReminder !== false}
+                      onChange={(e) => setNs({ utilityBillReminder: e.target.checked })}
+                      className="mt-0.5 w-4 h-4 accent-emerald-600 cursor-pointer"
+                    />
+                    <span className="space-y-0.5">
+                      <span className="block font-semibold text-[var(--foreground)]">เตือนให้บันทึกบิลค่าไฟ / ค่าน้ำที่หอจ่าย ทุกเดือน</span>
+                      <span className="block text-[11px] text-[var(--muted)] leading-snug">
+                        แจ้งในกระดิ่ง + เมนูบัญชีรายรับ-รายจ่าย ถ้าเดือนนี้ยังไม่ได้กรอก · เริ่มเตือนตามวันที่เคยจ่าย (ยังไม่มีประวัติ = วันที่ 20) · แจ้งในเว็บเท่านั้น ไม่ส่ง LINE · ปิดได้ถ้าหอไม่ได้จ่ายค่าน้ำ-ไฟเอง
+                      </span>
+                    </span>
+                  </label>
                   <h3 className="text-sm font-bold text-[var(--foreground)] border-b border-[var(--border)] pb-2">
                     ตัวอย่าง: บิลครบกำหนดวันที่ {dueDay}
                   </h3>

@@ -44,6 +44,8 @@ interface SidebarProps {
   dailyCount?: number;
   overdueCount?: number;
   cleaningCount?: number;
+  /** บิลค่าไฟ/ค่าน้ำของหอที่เดือนนี้ยังไม่ได้บันทึก (src/lib/utility-bill-reminder.ts) */
+  utilityBillsMissing?: number;
   repairsCount?: number;
   onLogout?: () => void;
   isCollapsed?: boolean;
@@ -76,6 +78,7 @@ export function Sidebar({
   dailyCount,
   overdueCount,
   cleaningCount,
+  utilityBillsMissing,
   repairsCount,
   onLogout,
   isCollapsed = false,
@@ -194,6 +197,8 @@ export function Sidebar({
           id: "reports",
           label: "บัญชีรายรับ-รายจ่าย & กำไรขาดทุน",
           icon: BarChart3,
+          badgeText: utilityBillsMissing && utilityBillsMissing > 0 ? `ค้างกรอก ${utilityBillsMissing}` : null,
+          badgeType: "warning",
         },
         {
           id: "broadcast",

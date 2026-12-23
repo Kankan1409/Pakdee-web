@@ -22,10 +22,9 @@ const METHOD_LABEL: Record<string, string> = {
 /** ประเภทบิลของใบเสร็จ (ผู้ใช้ขอ 2026-12-04: บอกว่าเป็นมัดจำหรือค่าอะไร) */
 function receiptKind(inv: Invoice): { label: string; cls: string } {
   const no = inv.invoiceNumber || "";
-  const teal = "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800";
-  const violet = "bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800";
-  const emerald = "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800";
-  const rose = "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800";
+  // ผู้ใช้ขอ 2026-12-23: สีเยอะเกินไป → ป้ายประเภทใช้สีกลางสีเดียว
+  const neutral = "bg-slate-100 text-slate-600 border-transparent dark:bg-slate-800 dark:text-slate-300";
+  const teal = neutral, violet = neutral, emerald = neutral, rose = neutral;
   if (no.startsWith("INV-DBK-")) return { label: "ค่าจองห้อง (รายวัน)", cls: teal };
   if (no.startsWith("INV-DCI-")) {
     const hasDeposit = inv.items?.some((it) => /มัดจำ|ประกัน/.test(it.name || "") && Number(it.amount) > 0);
@@ -98,7 +97,7 @@ export function ReceiptsListView({ invoices, onOpenReceipt, onSendReceiptLine }:
                     className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
                       inv.paymentMethod === "cash"
                         ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
-                        : "bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
+                        : "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800"
                     }`}
                   >
                     {METHOD_LABEL[inv.paymentMethod] || inv.paymentMethod}
@@ -139,7 +138,7 @@ export function ReceiptsListView({ invoices, onOpenReceipt, onSendReceiptLine }:
                 <button
                   type="button"
                   onClick={() => onOpenReceipt(inv)}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer flex items-center gap-1.5 shadow-xs"
+                  className="bg-[var(--card)] hover:bg-black/5 dark:hover:bg-white/5 text-[var(--foreground)] border border-[var(--border)] px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>พิมพ์ใบเสร็จ</span>

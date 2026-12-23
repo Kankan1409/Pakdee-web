@@ -19,6 +19,7 @@ import {
 import { Room, Invoice, RepairItem } from "@/types/dormitory";
 import { useFailedSlips } from "@/lib/use-failed-slips";
 import { useSignedContracts } from "@/lib/use-signed-contracts";
+import type { UtilityBillCategory, UtilityBillReminder } from "@/lib/utility-bill-reminder";
 
 export interface NotificationItem {
   id: string;
@@ -43,6 +44,9 @@ export interface PlanAlert {
 
 interface NotificationDropdownProps {
   planAlert?: PlanAlert | null;
+  /** บิลค่าไฟ/ค่าน้ำของหอที่เดือนนี้ยังไม่ได้บันทึก (2026-12-23) */
+  utilityAlerts?: UtilityBillReminder[];
+  onUtilityAlert?: (category: UtilityBillCategory, action: "add" | "snooze" | "skip") => void;
   onNavigateToTab?: (tab: string) => void;
   rooms?: Room[];
   invoices?: Invoice[];
@@ -58,6 +62,8 @@ export function NotificationDropdown({
   repairs = [],
   propertyId = "",
   planAlert = null,
+  utilityAlerts = [],
+  onUtilityAlert,
 }: NotificationDropdownProps) {
   const { entries: failedSlipEntries } = useFailedSlips(propertyId, invoices);
   const signedContracts = useSignedContracts(propertyId);
@@ -94,6 +100,23 @@ export function NotificationDropdown({
         actionText: planAlert.targetTab ? "ไปที่แพ็กเกจ & อัปเกรด" : undefined,
       });
     }
+
+    // 0.5 บิลค่าไฟ/ค่าน้ำของหอที่เดือนนี้ยังไม่ได้บันทึก (ในเว็บเท่านั้น — 2026-12-23)
+    utilityAlerts.forEach((u) => {
+      list.push({
+        id: u.id,
+        title: `ยังไม่ได้บันทึก${u.label}เดือน ${u.monthLabel}`,
+        description: u.learned
+          ? `ปกติจ่ายราววันที่ ${Math.max(1, u.remindFromDay - 3)} — กรอกบิลที่จ่ายให้${u.category === "electric" ? "การไฟฟ้า" : "การประปา"} เพื่อให้กำไรขาดทุนถูกต้อง`
+          : `กรอกบิลที่จ่ายให้${u.category === "electric" ? "การไฟฟ้า" : "การประปา"}เดือนนี้ เพื่อให้กำไรขาดทุนถูกต้อง`,
+        type: "warning",
+        category: "billing",
+        targetTab: "reports",
+        time: "รายจ่ายหอพัก",
+        isRead: readIds.includes(u.id),
+        actionText: "บันทึกเลย",
+      });
+    });
 
     // 1. Live Cleaning alerts
     const cleaningRooms = rooms.filter((r) => r.status === "cleaning");
@@ -204,7 +227,7 @@ export function NotificationDropdown({
     });
 
     return list;
-  }, [rooms, invoices, repairs, readIds, failedSlipEntries, signedContracts, planAlert?.id, planAlert?.title, planAlert?.description, planAlert?.targetTab]);
+  }, [utilityAlerts, rooms, invoices, repairs, readIds, failedSlipEntries, signedContracts, planAlert?.id, planAlert?.title, planAlert?.description, planAlert?.targetTab]);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
@@ -259,6 +282,12 @@ export function NotificationDropdown({
     setIsOpen(false);
     // เตือนแพ็กเกจใกล้หมดของลูกน้อง: ไม่มีหน้าให้ไป (ซื้อเองไม่ได้)
     if (notif.id.startsWith("plan-expiry-") && !notif.targetTab) return;
+    // บิลค่าน้ำ-ไฟของหอ → เปิดฟอร์มรายจ่ายพร้อมเลือกหมวด
+    const utility = utilityAlerts.find((u) => u.id === notif.id);
+    if (utility && onUtilityAlert) {
+      onUtilityAlert(utility.category, "add");
+      return;
+    }
 
     // Determine target page/tab from notification
     const destination =
@@ -451,6 +480,27 @@ export function NotificationDropdown({
                         <span>{notif.time}</span>
                       </span>
 
+                      {utilityAlerts.some((u) => u.id === notif.id) && onUtilityAlert && (() => {
+                        const u = utilityAlerts.find((x) => x.id === notif.id)!;
+                        return (
+                          <span className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); onUtilityAlert(u.category, "snooze"); }}
+                              className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline cursor-pointer"
+                            >
+                              พรุ่งนี้
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); onUtilityAlert(u.category, "skip"); }}
+                              className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline cursor-pointer"
+                            >
+                              เดือนนี้ไม่มีจ่าย
+                            </button>
+                          </span>
+                        );
+                      })()}
                       {notif.actionText && (
                         <span className="font-semibold text-emerald-600 dark:text-emerald-400 group-hover:translate-x-0.5 transition flex items-center gap-1 whitespace-nowrap shrink-0">
                           <span>{notif.actionText}</span>

@@ -79,6 +79,12 @@ import {
   tenantTypeOf,
 } from "@/types/dormitory";
 import { branchIdFromPath, stripBranchFromPath, withBranchPath } from "@/lib/branch-url";
+import {
+  UtilityBillCategory,
+  skipUtilityReminderThisMonth,
+  snoozeUtilityReminder,
+  utilityBillReminders,
+} from "@/lib/utility-bill-reminder";
 import { formatCurrency, formatDateThai, formatMonthThai, cn } from "@/lib/utils";
 import {
   RotateCcw,
@@ -795,6 +801,78 @@ export default function HomePage() {
   const branchPlan = planStatus?.branches.find((b) => b.id === property.id) || null;
   const planLocked = Boolean(branchPlan?.locked);
   const canBuyPlan = Boolean(planStatus?.isOwner) && !financeHidden;
+
+  // เตือนบันทึกบิลค่าไฟ/ค่าน้ำที่หอจ่าย (ผู้ใช้ขอ 2026-12-23) — ในเว็บเท่านั้น ไม่ส่ง LINE
+  // แสดงเฉพาะคนที่เปิดหน้าบัญชีรายรับ-รายจ่ายได้ · ปิดได้ที่ ตั้งค่า → ระบบแจ้งเตือน
+  const [utilityPrefsTick, setUtilityPrefsTick] = useState(0);
+  const [openExpenseCategory, setOpenExpenseCategory] = useState<ExpenseItem["category"] | null>(null);
+  useEffect(() => {
+    const bump = () => setUtilityPrefsTick((n) => n + 1);
+    window.addEventListener("pakdee_utility_reminder_changed", bump);
+    const timer = setInterval(bump, 60 * 60 * 1000); // ข้ามวัน/ข้ามเดือนโดยไม่รีเฟรช
+    return () => {
+      window.removeEventListener("pakdee_utility_reminder_changed", bump);
+      clearInterval(timer);
+    };
+  }, []);
+  const canSeeUtilityReminders =
+    isAuthenticated && !financeHidden && staffCanOpenTab(currentUser?.allowedTabs, "reports");
+  // ระหว่างโหลดซ้ำ (สลับหน้าต่าง/realtime) ใช้ผลเดิมไว้ ไม่งั้นแถบเตือนหาย-โผล่ = กระพริบ
+  const lastUtilityRemindersRef = useRef<{ pid: string; list: ReturnType<typeof utilityBillReminders> }>({ pid: "", list: [] });
+  const utilityReminders = React.useMemo(
+    () => {
+      if (!canSeeUtilityReminders) return [];
+      const last = lastUtilityRemindersRef.current;
+      if (isLoading) return last.pid === property.id ? last.list : [];
+      // สาขาใหม่ที่ยังไม่เปิดใช้จริง (ไม่มีห้อง / ไม่มีผู้เช่า / ไม่เคยออกบิล) ยังไม่ต้องเตือน (ผู้ใช้ขอ 2026-12-23)
+      const branchInUse =
+        rooms.length > 0 &&
+        (rooms.some((r) => r.currentTenant) ||
+          invoices.length > 0 ||
+          expenses.some((e) => e.category === "electric" || e.category === "water"));
+      const list = !branchInUse ? [] : utilityBillReminders(expenses, property.id, {
+        enabled: branchSettings.notificationSettings?.utilityBillReminder !== false,
+      });
+      lastUtilityRemindersRef.current = { pid: property.id, list };
+      return list;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [canSeeUtilityReminders, isLoading, expenses, rooms, invoices, property.id, branchSettings.notificationSettings?.utilityBillReminder, utilityPrefsTick]
+  );
+  // แถบเตือนบนทุกหน้า: "ซ่อนวันนี้" แยกต่อสาขา (เก็บในเครื่อง)
+  const todayStr = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  })();
+  const utilityBannerKey = `pakdee_utility_banner_hidden_${property.id}`;
+  const [utilityBannerHiddenOn, setUtilityBannerHiddenOn] = useState<string>("");
+  useEffect(() => {
+    try {
+      setUtilityBannerHiddenOn(localStorage.getItem(utilityBannerKey) || "");
+    } catch {
+      setUtilityBannerHiddenOn("");
+    }
+  }, [utilityBannerKey]);
+  const hideUtilityBannerToday = () => {
+    setUtilityBannerHiddenOn(todayStr);
+    try {
+      localStorage.setItem(utilityBannerKey, todayStr);
+    } catch {}
+  };
+  const handleUtilityAlert = (category: UtilityBillCategory, action: "add" | "snooze" | "skip") => {
+    if (action === "snooze") {
+      snoozeUtilityReminder(property.id, category);
+      showToast("จะเตือนอีกครั้งพรุ่งนี้", "info");
+      return;
+    }
+    if (action === "skip") {
+      skipUtilityReminderThisMonth(property.id, category);
+      showToast(`ไม่เตือน${category === "electric" ? "ค่าไฟ" : "ค่าน้ำ"}หอพักในเดือนนี้แล้ว`, "info");
+      return;
+    }
+    setOpenExpenseCategory(category);
+    handleTabChange("reports");
+  };
   // ---------- แพ็กเกจ / ทดลองฟรี ใกล้หมด (ผู้ใช้ขอ 2026-12-22) ----------
   // เหลือ ≤ 7 วัน → แถบเตือนบนทุกหน้า + กระดิ่ง (รอบ 7 / 3 / 1 วัน เหมือนเตือนทาง LINE ใน src/lib/system-line.ts)
   // แพ็กเกจเป็นของบัญชี (ทุกสาขาหมดพร้อมกัน) · ไม่มีวันหมดอายุ = ไม่เตือน
@@ -3772,6 +3850,7 @@ export default function HomePage() {
         )}
         overdueCount={invoices.filter((i) => i.status !== "paid" && i.status !== "carried_forward").length}
         cleaningCount={rooms.filter((r) => r.status === "cleaning").length}
+        utilityBillsMissing={utilityReminders.length}
         repairsCount={repairs.filter((r) => r.status !== "completed").length}
         onLogout={handleLogoutPrompt}
         isCollapsed={isSidebarCollapsed}
@@ -3812,6 +3891,8 @@ export default function HomePage() {
           invoices={invoices}
           repairs={repairs}
           propertyId={property.id}
+          utilityAlerts={utilityReminders}
+          onUtilityAlert={handleUtilityAlert}
           planAlert={
             planExpiry
               ? {
@@ -3871,6 +3952,38 @@ export default function HomePage() {
                 title="ซ่อนแถบนี้ (จะขึ้นอีกครั้งในรอบเตือนถัดไป)"
               >
                 ✕ ซ่อน
+              </button>
+            </div>
+          )}
+          {/* เตือนบิลค่าไฟ/ค่าน้ำของหอที่ยังไม่ได้บันทึก — ทุกหน้า (ยกเว้นหน้ารายงานที่มีแถวเตือนอยู่แล้ว)
+              ผู้ใช้ขอ 2026-12-23: เข้าระบบแล้วไม่ได้เปิดหน้ารายงาน ก็ต้องเห็น · "ซ่อนวันนี้" ซ่อนแค่แถบนี้ (กระดิ่ง/ป้ายเมนูยังอยู่) */}
+          {utilityReminders.length > 0 && currentTab !== "reports" && utilityBannerHiddenOn !== todayStr && (
+            <div className="p-4 rounded-2xl border text-sm flex flex-wrap items-center gap-3 bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300">
+              <div className="flex-1 min-w-[240px]">
+                <div className="font-bold">
+                  🧾 ยังไม่ได้บันทึก{utilityReminders.map((u) => (u.category === "electric" ? "ค่าไฟ" : "ค่าน้ำ")).join(" และ ")}หอพักเดือน {utilityReminders[0].monthLabel}
+                </div>
+                <div className="text-xs mt-0.5 opacity-90">
+                  กรอกบิลที่จ่ายให้การไฟฟ้า / การประปา เพื่อให้รายงานกำไรขาดทุนถูกต้อง (ยังไม่กรอก = นับเป็น ฿0)
+                </div>
+              </div>
+              {utilityReminders.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => handleUtilityAlert(u.category, "add")}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  บันทึก{u.category === "electric" ? "ค่าไฟ" : "ค่าน้ำ"}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={hideUtilityBannerToday}
+                className="px-3 py-2 rounded-xl text-xs font-semibold opacity-70 hover:opacity-100 cursor-pointer"
+                title="ซ่อนแถบนี้ถึงพรุ่งนี้ (กระดิ่งและป้ายที่เมนูยังเตือนอยู่)"
+              >
+                ✕ ซ่อนวันนี้
               </button>
             </div>
           )}
@@ -4220,6 +4333,10 @@ export default function HomePage() {
               waterRate={property.waterRate}
               onAddExpense={handleAddExpense}
               onDeleteExpense={handleDeleteExpense}
+              utilityMissing={utilityReminders}
+              onUtilityAction={(cat, action) => handleUtilityAlert(cat, action)}
+              openAddCategory={openExpenseCategory}
+              onOpenAddHandled={() => setOpenExpenseCategory(null)}
             />
           )}
 
