@@ -19,7 +19,6 @@ import {
   Building2,
   Plus,
   ArrowRight,
-  Bell,
   LogOut,
   MapPin,
   Pencil,
@@ -91,7 +90,6 @@ export function BranchSelectorView({
   onCreateBranch,
   onUpdateBranch,
   onDeleteBranch,
-  onClose,
   onLogout,
   onBranchesChanged,
   branchQuota,
@@ -395,16 +393,6 @@ export function BranchSelectorView({
             </div>
           </div>
 
-          <div className="relative">
-            <button
-              type="button"
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-              title="ไม่มีการแจ้งเตือนด่วน"
-            >
-              <Bell className="w-4 h-4" />
-            </button>
-          </div>
-
           {/* Logout Button */}
           <button
             onClick={handleLogout}
@@ -415,17 +403,6 @@ export function BranchSelectorView({
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">ออกจากระบบ</span>
           </button>
-
-          {onClose && branches.length > 0 && (
-            <button
-              onClick={onClose}
-              type="button"
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer border border-slate-200 dark:border-slate-800"
-              title="กลับไปหน้าแดชบอร์ด"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
         </div>
       </header>
 
@@ -468,7 +445,7 @@ export function BranchSelectorView({
             {branchFull ? (
               <button
                 onClick={openUpgrade}
-                className="bg-amber-500 hover:bg-amber-400 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-amber-500/20"
+                className="bg-slate-600 hover:bg-slate-500 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm"
               >
                 <span>
                   ครบ {usedBranches}/{branchQuota?.branchLimit} สาขา · อัปเกรดเป็น {nextPlanName}
@@ -687,16 +664,16 @@ export function BranchSelectorView({
             {branchFull ? (
             <div
               onClick={openUpgrade}
-              className="border-2 border-dashed border-amber-300 dark:border-amber-700 hover:border-amber-500 rounded-3xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition bg-amber-50/40 dark:bg-amber-950/20 min-h-[260px] group"
+              className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-slate-400 rounded-3xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition bg-slate-50/60 dark:bg-slate-900/40 min-h-[260px] group"
             >
-              <div className="w-14 h-14 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 group-hover:scale-110 transition-transform mb-3">
+              <div className="w-14 h-14 rounded-2xl bg-slate-500 text-white flex items-center justify-center shadow-md group-hover:scale-110 transition-transform mb-3">
                 <Plus className="w-7 h-7" />
               </div>
               <div className="font-bold text-sm text-slate-800 dark:text-slate-200">ครบ {usedBranches}/{branchQuota?.branchLimit} สาขาแล้ว</div>
               <div className="text-xs text-slate-500 mt-1 max-w-[200px]">
                 แพ็กเกจ {String(branchQuota?.plan || "").toUpperCase()} สร้างได้ {branchQuota?.branchLimit} สาขา — อัปเกรดเป็น {nextPlanName} เพื่อเพิ่มสาขา
               </div>
-              <div className="mt-3 px-4 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold">ไปหน้าแพ็กเกจ & อัปเกรด</div>
+              <div className="mt-3 px-4 py-1.5 rounded-xl bg-slate-600 text-white text-xs font-bold">ไปหน้าแพ็กเกจ & อัปเกรด</div>
             </div>
             ) : (
             <div

@@ -2,34 +2,79 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * ธีม "ครีม + เขียวป่า" ให้เข้าชุดกับหน้าเข้าสู่ระบบ (ผู้ใช้ขอ 2026-12-23)
+ * - emerald / teal ทั้งแอป → เขียวเข้มชุดเดียว (#1f5a43 = emerald-600 = สีปุ่มหลักหน้า login)
+ * - slate → เทาอมน้ำตาลอุ่น เข้ากับพื้นครีม
+ * แก้สีที่นี่ที่เดียว มีผลทุกหน้า (ไม่ต้องไล่แก้ทีละคอมโพเนนต์)
+ */
 @theme {
   --font-prompt: 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif-th: 'Noto Serif Thai', 'Prompt', serif;
+
+  --color-emerald-50: #eef4f0;
+  --color-emerald-100: #d9e7de;
+  --color-emerald-200: #b5d0bf;
+  --color-emerald-300: #88b29a;
+  --color-emerald-400: #5b9175;
+  --color-emerald-500: #367457;
+  --color-emerald-600: #1f5a43;
+  --color-emerald-700: #194b38;
+  --color-emerald-800: #143c2d;
+  --color-emerald-900: #102f24;
+  --color-emerald-950: #091c15;
+
+  --color-teal-50: #edf4f2;
+  --color-teal-100: #d6e7e2;
+  --color-teal-200: #b0d0c6;
+  --color-teal-300: #82b1a3;
+  --color-teal-400: #57907f;
+  --color-teal-500: #377462;
+  --color-teal-600: #235b4c;
+  --color-teal-700: #1c4b3f;
+  --color-teal-800: #163c33;
+  --color-teal-900: #112f28;
+  --color-teal-950: #0a1c18;
+
+  --color-slate-50: #faf8f3;
+  --color-slate-100: #f2efe6;
+  --color-slate-200: #e4dfd2;
+  --color-slate-300: #cfc8b8;
+  --color-slate-400: #a39b8a;
+  --color-slate-500: #7a7264;
+  --color-slate-600: #5d564b;
+  --color-slate-700: #474139;
+  --color-slate-800: #2f2b26;
+  --color-slate-900: #1f1c18;
+  --color-slate-950: #12100e;
 }
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
-  --card: #ffffff;
-  --card-foreground: #0f172a;
-  --border: #e2e8f0;
-  --sidebar: #ffffff;
-  --sidebar-border: #e2e8f0;
-  --header: rgba(255, 255, 255, 0.85);
-  --muted: #64748b;
-  --subtle: #f1f5f9;
+  --background: #f6f3ea;
+  --foreground: #1f2420;
+  --card: #fffdf8;
+  --card-foreground: #1f2420;
+  --border: #e2dccd;
+  --sidebar: #f1ede2;
+  --sidebar-border: #e2dccd;
+  --header: rgba(246, 243, 234, 0.9);
+  --muted: #6f685b;
+  --subtle: #f1ede2;
+  --accent: #1f5a43;
 }
 
 .dark {
-  --background: #0a0e17;
-  --foreground: #f1f5f9;
-  --card: #111726;
-  --card-foreground: #f1f5f9;
-  --border: #1e293b;
-  --sidebar: #101623;
-  --sidebar-border: #1e293b;
-  --header: rgba(16, 22, 35, 0.85);
-  --muted: #94a3b8;
-  --subtle: #161f30;
+  --background: #0f1412;
+  --foreground: #eef1ec;
+  --card: #161d1a;
+  --card-foreground: #eef1ec;
+  --border: #26302b;
+  --sidebar: #121916;
+  --sidebar-border: #26302b;
+  --header: rgba(18, 25, 22, 0.88);
+  --muted: #9aa69f;
+  --subtle: #1b2420;
+  --accent: #6fae8c;
 }
 
 body {
@@ -37,6 +82,14 @@ body {
   color: var(--foreground);
   font-family: 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
   transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* หัวข้อใช้ฟอนต์มีเชิงแบบหน้า login */
+h1,
+h2,
+h3 {
+  font-family: var(--font-serif-th);
+  letter-spacing: 0;
 }
 
 /* Custom scrollbars */
@@ -48,9 +101,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(122, 114, 100, 0.25);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(122, 114, 100, 0.4);
 }

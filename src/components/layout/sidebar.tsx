@@ -299,11 +299,11 @@ export function Sidebar({
             <div className="flex items-center gap-3">
               <PakdeeLogo size="sm" />
               <div>
-                <div className="text-base font-bold text-[var(--foreground)] tracking-tight flex items-center gap-1.5 leading-none">
+                <div className="text-lg font-bold text-emerald-600 dark:text-emerald-300 tracking-wide flex items-center gap-1.5 leading-none" style={{ fontFamily: "var(--font-serif-th)" }}>
                   PAKDEE
                   <span
                     className={cn(
-                      "text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase",
+                      "text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-normal [font-family:Prompt,sans-serif]",
                       propertyPlan === "starter"
                         ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
                         : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
