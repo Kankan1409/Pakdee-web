@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { devPanelConfigured, devUsers, identifyDev, readDevLogs, writeDevLog } from "@/lib/dev-audit";
+import { clearDevLoginFailures, devLockStatus, devPanelConfigured, devUsers, identifyDev, readDevLogs, recordDevLoginFailure, writeDevLog, type DevLockStatus } from "@/lib/dev-audit";
 import { promises as fsp } from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
@@ -657,6 +657,18 @@ function clientIp(req: NextRequest) {
   return (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || req.headers.get("x-real-ip") || "";
 }
 
+function lockedResponse(lock: DevLockStatus) {
+  const min = Math.ceil((lock.retryAfterSec || 60) / 60);
+  const error =
+    lock.scope === "global"
+      ? `มีการใส่รหัสผิดหลายครั้ง ระบบปิดหน้าผู้ดูแลระบบชั่วคราว — ลองใหม่ในอีก ${min} นาที`
+      : `ใส่รหัสผิดหลายครั้ง — ลองใหม่ในอีก ${min} นาที`;
+  return NextResponse.json(
+    { ok: false, locked: true, error },
+    { status: 429, headers: { ...noStore, "Retry-After": String(lock.retryAfterSec || 60) } }
+  );
+}
+
 export async function POST(req: NextRequest) {
   if (!devPanelConfigured()) {
     return NextResponse.json(
@@ -666,13 +678,25 @@ export async function POST(req: NextRequest) {
   }
   const body = await req.json().catch(() => ({}));
   const ip = clientIp(req);
+  // กันเดารหัส: ถูกล็อกอยู่ = ไม่ตรวจรหัสเลย (src/lib/dev-audit.ts)
+  const lock = await devLockStatus(ip);
+  if (lock.locked) return lockedResponse(lock);
   const dev = identifyDev(body.code);
   if (!dev) {
+    const after = recordDevLoginFailure(ip); // นับทันที ก่อน await (ยิงพร้อมกันก็นับครบ)
+    await writeDevLog({
+      dev: null,
+      action: "login_failed",
+      success: false,
+      ip,
+      detail: { requested: String(body.action || (body.login ? "login" : "-")).slice(0, 40), ...(after.locked ? { lockedNow: after.scope } : {}) },
+    });
     // หน่วงเวลาเล็กน้อยกันเดารหัสรัว ๆ
     await new Promise((r) => setTimeout(r, 800));
-    if (body.login) await writeDevLog({ dev: null, action: "login_failed", success: false, ip });
+    if (after.locked) return lockedResponse(after);
     return NextResponse.json({ ok: false, error: "รหัสผู้ดูแลระบบไม่ถูกต้อง" }, { status: 401, headers: noStore });
   }
+  clearDevLoginFailures(ip);
   body.__dev = dev;
 
   const res = await handleAction(req, body);

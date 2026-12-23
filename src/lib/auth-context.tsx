@@ -6,6 +6,7 @@ import { supabaseMain as supabase } from "@/lib/supabase";
 import { isReleasedDb, listDatabases, MAIN_DB_KEY } from "@/lib/db-registry";
 import { parseStaffTags, STAFF_ROLE_TITLE } from "@/lib/staff";
 import { toUuid } from "@/lib/supabase-relational";
+import { clearLocalBusinessData } from "@/lib/database.service";
 
 export type UserRole = "owner" | "manager";
 
@@ -132,6 +133,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
       } else {
         localStorage.removeItem(AUTH_STORAGE_KEY);
+        // ไม่มีผู้ใช้ล็อกอิน → ไม่เก็บข้อมูลผู้เช่า/บิล/สัญญาไว้ในเบราว์เซอร์ (2026-12-23)
+        clearLocalBusinessData();
       }
     } catch (e) {
       console.warn("Failed to write Pakdee auth session:", e);

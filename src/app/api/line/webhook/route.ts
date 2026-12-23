@@ -525,7 +525,11 @@ async function handlePOST(req: NextRequest) {
                 replyTexts.push(...(buildInvoiceMessages(latestInv, property, settings, qrDataUrl) as any[]));
               }
 
-              await sendReply(attachQuickReplyToLast(replyTexts));
+              const bindReply = await sendReply(attachQuickReplyToLast(replyTexts));
+              // บิลที่เคย "รอผูก LINE" ถูกส่งถึงผู้เช่าแล้วในข้อความนี้ → เปลี่ยนสถานะเป็นส่งแล้ว (2026-12-23)
+              if (unpaidForRoom.length > 0 && bindReply?.success) {
+                await DatabaseService.updateInvoiceLineStatus(unpaidForRoom[0].id, "sent").catch(() => null);
+              }
               continue;
             } else {
               await sendReply([

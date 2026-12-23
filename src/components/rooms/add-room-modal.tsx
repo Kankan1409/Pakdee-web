@@ -258,6 +258,9 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
     batchPlan.reduce((m, r) => m.set(r.roomNumber, (m.get(r.roomNumber) || 0) + 1), new Map<string, number>())
   ).filter(([, n]) => n > 1).map(([no]) => no);
   const existingSet = new Set(existingRoomNumbers);
+  // เพิ่มห้องเดี่ยว: เลขซ้ำห้องที่มีอยู่ → ห้ามบันทึก (เดิมเขียนทับห้องเดิม ผู้เช่าหายจากผัง — 2026-12-23)
+  const normRoomNo = (v: string) => { const c = v.trim(); return /^\d+$/.test(c) ? String(Number(c)) : c.toLowerCase(); };
+  const singleDup = roomNumber.trim() ? existingRoomNumbers.find((no) => normRoomNo(no) === normRoomNo(roomNumber)) : undefined;
   const batchNew = batchPlan.filter((r) => !existingSet.has(r.roomNumber));
   const batchSkipped = batchPlan.length - batchNew.length;
   const batchByFloor = Array.from(new Set(batchPlan.map((r) => r.floor))).map((fl) => {
@@ -270,7 +273,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
     if (isSubmitting) return;
 
     if (mode === "single") {
-      if (!roomNumber.trim()) return;
+      if (!roomNumber.trim() || singleDup) return;
       setIsSubmitting(true);
       try {
         await onAddRoom({
@@ -382,8 +385,11 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
                   placeholder="เช่น 101, 201"
                   value={roomNumber}
                   onChange={(e) => setRoomNumber(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)]"
+                  className={`w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border text-xs font-bold text-[var(--foreground)] ${singleDup ? "border-rose-500" : "border-[var(--border)]"}`}
                 />
+                {singleDup && (
+                  <p className="mt-1 text-[11px] font-semibold text-rose-600">มีห้อง {singleDup} อยู่แล้วในสาขานี้ — ใช้เลขอื่น หรือแก้ไขห้องเดิมจากผังห้อง</p>
+                )}
               </div>
 
               <div>
@@ -660,7 +666,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || (mode === "batch" && (batchNew.length === 0 || batchPlan.length > MAX_BATCH || dupNumbers.length > 0))}
+              disabled={isSubmitting || (mode === "single" && Boolean(singleDup)) || (mode === "batch" && (batchNew.length === 0 || batchPlan.length > MAX_BATCH || dupNumbers.length > 0))}
               className="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting

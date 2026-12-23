@@ -1091,6 +1091,18 @@ export default function HomePage() {
       return;
     }
 
+    // เลขห้องซ้ำ → ไม่บันทึก + บอกเหตุผล (เดิมเขียนทับห้องเดิม ผู้เช่าหายจากผัง — 2026-12-23)
+    const roomExistsPopup = (no: string) =>
+      globalPopup.error(
+        "เลขห้องซ้ำ",
+        `มีห้อง ${no} อยู่แล้วในสาขานี้ — ระบบไม่ได้บันทึก\nถ้าจะแก้ราคา/ประเภทของห้องเดิม ให้เปิดห้องนั้นจากผังห้องแล้วกดแก้ไข`
+      );
+    const dupRoom = rooms.find((r) => DatabaseService.isRoomNumberMatch(r.roomNumber, roomData.roomNumber));
+    if (dupRoom) {
+      roomExistsPopup(dupRoom.roomNumber);
+      return;
+    }
+
     try {
       const created = await DatabaseService.addRoom({
         ...roomData,
@@ -1128,7 +1140,12 @@ export default function HomePage() {
         setBranches(freshProps);
         showToast(`เพิ่มห้อง ${localRoom.roomNumber} เรียบร้อยแล้ว`, "success");
       }
-    } catch (err) {
+    } catch (err: any) {
+      const m = String(err?.message || "").match(/^ROOM_EXISTS:(.*)$/);
+      if (m) {
+        roomExistsPopup(m[1]);
+        return;
+      }
       console.error("Error adding room:", err);
       showToast("เกิดข้อผิดพลาดในการเพิ่มห้อง", "error");
     }
@@ -2148,7 +2165,16 @@ export default function HomePage() {
       });
       const data = await res.json();
       if (data.success) {
-        showToast(`📱 ${data.message} (${data.deliveredRooms?.join(", ") || ""})`, "success");
+        // แยกให้เห็นว่าห้องไหนถึงจริง / รอผูก LINE / ไม่สำเร็จ (เดิมรวมห้องที่ยังไม่ผูกว่าส่งแล้ว — 2026-12-23)
+        const list = (rs?: string[]) => (rs && rs.length ? ` (${rs.slice(0, 8).join(", ")}${rs.length > 8 ? " …" : ""})` : "");
+        const pending: string[] = data.pendingRooms || [];
+        const failed: string[] = data.failedRooms || [];
+        const summary =
+          `ส่งถึง LINE ${data.realSent ?? 0} ห้อง${list(data.deliveredRooms)}` +
+          (pending.length ? `\nยังไม่ได้ส่ง — รอผูก LINE ${pending.length} ห้อง${list(pending)}` : "") +
+          (failed.length ? `\nส่งไม่สำเร็จ ${failed.length} ห้อง${list(failed)}` : "");
+        if (pending.length || failed.length) globalPopup.show({ level: "warning", title: "ผลการส่งบิลเข้า LINE", message: summary, hideCancel: true });
+        else showToast(`📱 ${summary}`, "success");
         const freshInvs = await DatabaseService.getInvoices(property.id);
         setInvoices(freshInvs);
       } else {
@@ -4604,14 +4630,17 @@ export default function HomePage() {
         propertyPhone={property.phone}
         promptpayName={property.promptpayName}
         onMarkAsPaid={requestMarkAsPaid}
-        onInvoiceSent={(invId) => {
+        onInvoiceSent={(invId, status, error) => {
           setInvoices((prev) =>
             prev.map((i) =>
               i.id === invId
                 ? {
                     ...i,
-                    lineDeliveryStatus: "sent",
-                    lineSentAt: new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) + " น.",
+                    lineDeliveryStatus: status,
+                    lineDeliveryError: status === "failed" ? error : undefined,
+                    ...(status === "sent"
+                      ? { lineSentAt: new Date().toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" }) + " น." }
+                      : {}),
                   }
                 : i
             )

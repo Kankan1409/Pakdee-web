@@ -66,14 +66,15 @@ async function handlePOST(req: NextRequest) {
 
         if (!result.success) {
           console.error(`[SEND-INVOICE] Push failed for room ${invoice.roomNumber}:`, result.error);
-          return NextResponse.json(
-            {
-              success: false,
-              error: result.error || "LINE push failed",
-              message: `ส่ง LINE ไม่สำเร็จ: ${result.error}`,
-            },
-            { status: 400 }
-          );
+          // บันทึกว่าส่งไม่สำเร็จ (เดิมไม่บันทึก เจ้าของไม่รู้ว่าห้องไหนส่งไม่ถึง — 2026-12-23)
+          await DatabaseService.updateInvoiceLineStatus(invoice.id, "failed", undefined, result.error || "LINE push failed");
+          return NextResponse.json({
+            success: false,
+            deliveryStatus: "failed",
+            roomNumber: invoice.roomNumber,
+            error: result.error || "LINE push failed",
+            message: `ส่ง LINE ไม่สำเร็จ: ${result.error}`,
+          });
         }
 
         // อัปเดตสถานะบิลในระบบเมื่อส่งสำเร็จจริง
@@ -81,6 +82,7 @@ async function handlePOST(req: NextRequest) {
 
         return NextResponse.json({
           success: true,
+          deliveryStatus: "sent",
           invoiceId: invoice.id,
           roomNumber: invoice.roomNumber,
           tenantName: invoice.tenantName,
@@ -90,17 +92,19 @@ async function handlePOST(req: NextRequest) {
           message: `ส่งบิลเข้า LINE ของผู้เช่าห้อง ${invoice.roomNumber} เรียบร้อยแล้ว`,
         });
       } else {
-        // ผู้เช่ายังไม่ได้ผูก LINE
-        await DatabaseService.updateInvoiceLineStatus(invoice.id, "sent");
+        // ผู้เช่ายังไม่ได้ผูก LINE → ยังไม่ได้ส่ง (เดิมบันทึกว่า "sent" + ขึ้นว่าส่งสำเร็จ — 2026-12-23)
+        // ตอนผู้เช่าผูก LINE สำเร็จ webhook ส่งบิลค้างล่าสุดให้อัตโนมัติ
+        await DatabaseService.updateInvoiceLineStatus(invoice.id, "pending_link");
         return NextResponse.json({
           success: true,
+          deliveryStatus: "pending_link",
           invoiceId: invoice.id,
           roomNumber: invoice.roomNumber,
           tenantName: invoice.tenantName,
           isSimulated: true,
           hasLinkedLine: false,
           lineUserId: null,
-          message: `บันทึกการส่งบิลห้อง ${invoice.roomNumber} สำเร็จ (ผู้เช่ายังไม่ได้ผูก LINE บิลจะส่งทันทีเมื่อผู้เช่าผูกห้อง)`,
+          message: `ยังไม่ได้ส่งบิลห้อง ${invoice.roomNumber} — ผู้เช่ายังไม่ผูก LINE (ระบบจะส่งบิลค้างล่าสุดให้อัตโนมัติเมื่อผู้เช่าผูกห้อง)`,
         });
       }
     }
@@ -109,7 +113,9 @@ async function handlePOST(req: NextRequest) {
     const unpaidInvoices = allInvoices.filter((i) => i.status !== "paid" && i.status !== "carried_forward");
     let sentCount = 0;
     let simulatedCount = 0;
-    const deliveredRooms: string[] = [];
+    const deliveredRooms: string[] = []; // ถึง LINE จริงเท่านั้น
+    const pendingRooms: string[] = []; // ยังไม่ผูก LINE
+    const failedRooms: string[] = []; // LINE ปฏิเสธ
 
     for (const inv of unpaidInvoices) {
       const recipientUserId = await resolveRecipient(inv, allTenants, activePropId);
@@ -129,11 +135,13 @@ async function handlePOST(req: NextRequest) {
           sentCount++;
         } else {
           console.error(`[SEND-INVOICE] Batch push failed for room ${inv.roomNumber}:`, res.error);
+          await DatabaseService.updateInvoiceLineStatus(inv.id, "failed", undefined, res.error || "LINE push failed");
+          failedRooms.push(inv.roomNumber);
         }
       } else {
-        // ยังไม่ได้ผูก LINE บันทึกสถานะส่ง
-        await DatabaseService.updateInvoiceLineStatus(inv.id, "sent");
-        deliveredRooms.push(inv.roomNumber);
+        // ยังไม่ได้ผูก LINE → ยังไม่ได้ส่ง (ไม่นับว่าส่งถึง)
+        await DatabaseService.updateInvoiceLineStatus(inv.id, "pending_link");
+        pendingRooms.push(inv.roomNumber);
         simulatedCount++;
       }
     }
@@ -141,7 +149,7 @@ async function handlePOST(req: NextRequest) {
     await DatabaseService.logActivity(
       "SEND",
       "INVOICE",
-      `ส่งบิลเข้า LINE ทั้งหมด ${unpaidInvoices.length} ห้อง (${sentCount} บัญชีจริง, ${simulatedCount} รอผู้เช่าผูก)`,
+      `ส่งบิลเข้า LINE ทั้งหมด ${unpaidInvoices.length} ห้อง (ส่งถึง ${sentCount}, รอผูก LINE ${simulatedCount}, ไม่สำเร็จ ${failedRooms.length})`,
       activePropId
     );
 
@@ -151,7 +159,9 @@ async function handlePOST(req: NextRequest) {
       realSent: sentCount,
       simulatedSent: simulatedCount,
       deliveredRooms,
-      message: `ส่งบิลแจ้งหนี้เข้า LINE เรียบร้อยแล้ว ทั้งหมด ${unpaidInvoices.length} ห้อง (${sentCount} ห้องสำเร็จ, ${simulatedCount} รอผูก LINE)`,
+      pendingRooms,
+      failedRooms,
+      message: `ส่งถึง LINE ${sentCount} ห้อง · รอผูก LINE ${pendingRooms.length} ห้อง · ไม่สำเร็จ ${failedRooms.length} ห้อง`,
     });
   } catch (error: any) {
     console.error("[API-SEND-INVOICE-ERROR]", error);

@@ -347,6 +347,20 @@ export function InvoicesBillingView({
                       <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
                         ✓ ส่ง LINE แล้ว {inv.lineSentAt ? `(${inv.lineSentAt})` : ""}
                       </span>
+                    ) : inv.lineDeliveryStatus === "pending_link" ? (
+                      <span
+                        className="text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/30"
+                        title="ห้องนี้ยังไม่ผูก LINE — บิลยังไม่ถึงผู้เช่า ระบบจะส่งให้อัตโนมัติเมื่อผู้เช่าผูก LINE"
+                      >
+                        ⏳ รอผูก LINE (ยังไม่ได้ส่ง)
+                      </span>
+                    ) : inv.lineDeliveryStatus === "failed" ? (
+                      <span
+                        className="text-[10px] font-bold text-rose-700 dark:text-rose-300 bg-rose-500/10 px-2 py-0.5 rounded-full border border-rose-500/30"
+                        title={inv.lineDeliveryError || "LINE ปฏิเสธการส่ง"}
+                      >
+                        ✕ ส่ง LINE ไม่สำเร็จ{inv.lineDeliveryError ? `: ${inv.lineDeliveryError.slice(0, 40)}` : ""}
+                      </span>
                     ) : (
                       <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 bg-slate-500/10 px-2 py-0.5 rounded-full">
                         ยังไม่ได้ส่ง LINE

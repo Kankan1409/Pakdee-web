@@ -849,6 +849,10 @@ export async function syncInvoicesToSupabase(
       // Payment method + slip details for the receipt (docs/supabase_invoice_payment_method.sql;
       // stripped by safeUpsert if missing). Only sent when known so nothing is erased.
       ...(inv.paymentMethod ? { payment_method: inv.paymentMethod } : {}),
+      // สถานะส่ง LINE (docs/supabase_invoice_line_status.sql; safeUpsert ตัดทิ้งถ้ายังไม่รัน SQL)
+      ...(inv.lineDeliveryStatus ? { line_delivery_status: inv.lineDeliveryStatus } : {}),
+      ...(inv.lineSentAt ? { line_sent_at: inv.lineSentAt } : {}),
+      ...(inv.lineDeliveryStatus ? { line_delivery_error: inv.lineDeliveryError || null } : {}),
       ...(inv.slipTransRef ? { slip_trans_ref: inv.slipTransRef } : {}),
       ...(inv.slipBank ? { slip_bank: inv.slipBank } : {}),
     });
@@ -1554,6 +1558,9 @@ export async function loadFromRelationalTables(
         slipUrl: iRow.slip_url || existingInv?.slipUrl,
         paidAt: iRow.paid_at || existingInv?.paidAt,
         paymentMethod: iRow.payment_method || existingInv?.paymentMethod,
+        lineDeliveryStatus: iRow.line_delivery_status || existingInv?.lineDeliveryStatus,
+        lineSentAt: iRow.line_sent_at || existingInv?.lineSentAt,
+        lineDeliveryError: iRow.line_delivery_error || existingInv?.lineDeliveryError,
         slipTransRef: iRow.slip_trans_ref || existingInv?.slipTransRef,
         slipBank: iRow.slip_bank || existingInv?.slipBank,
         items: relItems.length > 0 ? relItems : existingInv?.items || [],

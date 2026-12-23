@@ -197,7 +197,9 @@ export interface Invoice {
   slipHash?: string;
   slipRejectReason?: string;
   lineSentAt?: string;
-  lineDeliveryStatus?: "sent" | "failed" | "not_sent";
+  /** sent = ถึง LINE ผู้เช่าจริง · pending_link = ห้องยังไม่ผูก LINE (ยังไม่ได้ส่ง) · failed = ส่งแล้ว LINE ปฏิเสธ (2026-12-23) */
+  lineDeliveryStatus?: "sent" | "failed" | "pending_link" | "not_sent";
+  lineDeliveryError?: string;
   payments?: Payment[];
   version?: number;
 }

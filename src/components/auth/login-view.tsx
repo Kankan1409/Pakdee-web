@@ -86,13 +86,13 @@ export function LoginView() {
         
         <div className="flex items-center gap-3">
           {/* หน้าผู้ดูแลระบบ (/developer): จัดการลูกค้า รหัสผ่าน LINE OA ทุกฐาน — ต้องใส่รหัส DEV_PANEL_CODE */}
+          {/* ซ่อนไว้เป็นไอคอนเล็ก ๆ สีจาง ไม่มีข้อความ (ผู้ใช้ขอ 2026-12-23) */}
           <Link
             href="/developer"
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-semibold transition"
-            title="สำหรับผู้ดูแลระบบ PAKDEE — ตั้งค่า LINE OA ทุกสาขา"
+            aria-label="ระบบ"
+            className="inline-flex items-center justify-center w-6 h-6 rounded-md text-slate-300 hover:text-slate-500 transition opacity-60 hover:opacity-100"
           >
             <TerminalSquare className="w-3.5 h-3.5" />
-            <span>ผู้ดูแลระบบ</span>
           </Link>
           <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 text-xs font-semibold shadow-2xs">
             <Sun className="w-3.5 h-3.5 text-amber-500 animate-spin" style={{ animationDuration: '24s' }} />

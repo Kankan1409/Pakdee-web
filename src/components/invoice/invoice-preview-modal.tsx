@@ -18,7 +18,7 @@ interface InvoicePreviewModalProps {
   propertyPhone?: string;
   promptpayName?: string;
   onMarkAsPaid?: (invoiceId: string) => void;
-  onInvoiceSent?: (invoiceId: string) => void;
+  onInvoiceSent?: (invoiceId: string, status: "sent" | "pending_link" | "failed", error?: string) => void;
 }
 
 export function InvoicePreviewModal({
@@ -62,15 +62,23 @@ export function InvoicePreviewModal({
         body: JSON.stringify({ invoiceId: invoice.id, propertyId: invoice.propertyId }),
       });
       const data = await res.json();
-      if (data.success) {
+      if (data.success && data.hasLinkedLine) {
         globalPopup.info(
           "ส่งบิลเข้า LINE สำเร็จ",
-          data.hasLinkedLine
-            ? `ส่งบิลแจ้งหนี้ห้อง ${invoice.roomNumber} พร้อม PromptPay QR ไปยัง LINE ของคุณ${invoice.tenantName} เรียบร้อยแล้ว!`
-            : `ระบบบันทึกคำสั่งส่งบิลห้อง ${invoice.roomNumber} เรียบร้อยแล้ว (บิลจะส่งทันทีเมื่อผู้เช่าผูกบัญชี LINE)`
+          `ส่งบิลแจ้งหนี้ห้อง ${invoice.roomNumber} พร้อม PromptPay QR ไปยัง LINE ของคุณ${invoice.tenantName} เรียบร้อยแล้ว!`
         );
-        onInvoiceSent?.(invoice.id);
+        onInvoiceSent?.(invoice.id, "sent");
+      } else if (data.success && data.deliveryStatus === "pending_link") {
+        // ยังไม่ได้ส่งจริง — ห้องนี้ยังไม่ผูก LINE (เดิมขึ้นว่าส่งสำเร็จ — 2026-12-23)
+        globalPopup.show({
+          level: "warning",
+          title: "ยังไม่ได้ส่ง — ห้องนี้ยังไม่ผูก LINE",
+          message: `ผู้เช่าห้อง ${invoice.roomNumber} ยังไม่ได้ผูกบัญชี LINE กับหอพัก บิลนี้จึงยังไม่ถึงผู้เช่า\n\nระบบจะส่งบิลค้างล่าสุดให้อัตโนมัติเมื่อผู้เช่าผูก LINE (ให้ผู้เช่าแอด LINE OA แล้วพิมพ์เลขห้อง) หรือแจ้งผู้เช่าด้วยวิธีอื่นไปก่อน`,
+          hideCancel: true,
+        });
+        onInvoiceSent?.(invoice.id, "pending_link");
       } else {
+        if (data.deliveryStatus === "failed") onInvoiceSent?.(invoice.id, "failed", data.error);
         globalPopup.error("ส่งบิลไม่สำเร็จ", data.error || "เกิดข้อผิดพลาดในการส่งข้อความ LINE");
       }
     } catch (e: any) {

@@ -105,3 +105,86 @@ export async function readDevLogs(
   }
   return { logs: data || [], needsSql: false };
 }
+
+/* ───────────── จำกัดการใส่รหัสผิด (กันเดารหัสหน้า /developer) — 2026-12-23 ─────────────
+ * - ผิด 5 ครั้ง / 15 นาที จาก IP เดียว → ล็อก IP นั้นจนกว่าครั้งเก่าสุดใน 15 นาทีจะพ้นไป
+ * - ผิดรวมทุก IP 20 ครั้ง / 15 นาที → ล็อกทั้งหน้า (IP ปลอมผ่าน x-forwarded-for ได้ จึงต้องมีเพดานรวม)
+ * - ระหว่างล็อก ไม่ตรวจรหัสเลย (รหัสถูกก็เข้าไม่ได้) → เดาต่อไม่มีประโยชน์
+ * - นับในหน่วยความจำ (นับทันทีก่อน await → ยิงพร้อมกันหลายร้อยครั้งก็นับครบ)
+ *   รีสตาร์ทเซิร์ฟเวอร์ → โหลดครั้งที่ผิดใน 15 นาทีล่าสุดจาก dev_audit_logs กลับมา
+ */
+export const DEV_LOCK_WINDOW_MS = 15 * 60 * 1000;
+export const DEV_LOCK_PER_IP = 5;
+export const DEV_LOCK_GLOBAL = 20;
+
+type Fail = { ip: string; t: number };
+const g = globalThis as any;
+const fails: Fail[] = (g.__pakdeeDevFails ||= []);
+let seeded: Promise<void> | null = g.__pakdeeDevFailsSeeded || null;
+
+function prune(now: number) {
+  while (fails.length && now - fails[0].t >= DEV_LOCK_WINDOW_MS) fails.shift();
+}
+
+function seedFromLog(): Promise<void> {
+  if (seeded) return seeded;
+  seeded = (async () => {
+    try {
+      const db = mainClient();
+      if (!db) return;
+      const since = new Date(Date.now() - DEV_LOCK_WINDOW_MS).toISOString();
+      const { data } = await db
+        .from("dev_audit_logs")
+        .select("ip, created_at")
+        .eq("action", "login_failed")
+        .gte("created_at", since)
+        .order("created_at", { ascending: true })
+        .limit(500);
+      const loaded = (data || []).map((r: any) => ({ ip: String(r.ip || ""), t: new Date(r.created_at).getTime() }));
+      fails.unshift(...loaded.filter((f) => Number.isFinite(f.t)));
+      fails.sort((a, b) => a.t - b.t);
+    } catch {
+      // ตาราง log ยังไม่มี/ต่อไม่ได้ → นับจากหน่วยความจำอย่างเดียว
+    }
+  })();
+  g.__pakdeeDevFailsSeeded = seeded;
+  return seeded;
+}
+
+export interface DevLockStatus {
+  locked: boolean;
+  scope?: "ip" | "global";
+  retryAfterSec?: number;
+}
+
+function statusNow(ip: string, now: number): DevLockStatus {
+  prune(now);
+  if (fails.length >= DEV_LOCK_GLOBAL) {
+    const unlockAt = fails[fails.length - DEV_LOCK_GLOBAL].t + DEV_LOCK_WINDOW_MS;
+    return { locked: true, scope: "global", retryAfterSec: Math.max(1, Math.ceil((unlockAt - now) / 1000)) };
+  }
+  const mine = fails.filter((f) => f.ip === ip);
+  if (mine.length >= DEV_LOCK_PER_IP) {
+    const unlockAt = mine[mine.length - DEV_LOCK_PER_IP].t + DEV_LOCK_WINDOW_MS;
+    return { locked: true, scope: "ip", retryAfterSec: Math.max(1, Math.ceil((unlockAt - now) / 1000)) };
+  }
+  return { locked: false };
+}
+
+/** เช็กก่อนตรวจรหัส: ถูกล็อกอยู่หรือไม่ */
+export async function devLockStatus(ip: string): Promise<DevLockStatus> {
+  await seedFromLog();
+  return statusNow(ip, Date.now());
+}
+
+/** รหัสผิด 1 ครั้ง (เรียกทันทีหลังรู้ว่าผิด ก่อน await อื่น) → คืนสถานะหลังนับครั้งนี้ */
+export function recordDevLoginFailure(ip: string): DevLockStatus {
+  const now = Date.now();
+  fails.push({ ip, t: now });
+  return statusNow(ip, now);
+}
+
+/** เข้าได้ถูกต้อง → ล้างครั้งที่ผิดของ IP นี้ (ไม่ล้างเพดานรวม) */
+export function clearDevLoginFailures(ip: string) {
+  for (let i = fails.length - 1; i >= 0; i--) if (fails[i].ip === ip) fails.splice(i, 1);
+}

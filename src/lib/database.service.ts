@@ -431,6 +431,46 @@ async function saveRepairPatchToDb(id: string, patch: Partial<RepairItem>): Prom
   if (!data || data.length === 0) throw new Error(`ไม่พบใบแจ้งซ่อม ${id} ในฐานข้อมูล (ลองรีเฟรชหน้า)`);
 }
 
+/**
+ * ล้างข้อมูลหอพักที่เก็บไว้ในเบราว์เซอร์ (localStorage + แคชในหน่วยความจำ) — เรียกตอนไม่มีผู้ใช้ล็อกอิน
+ * (ออกจากระบบ / หมดเวลา / ถูกเด้งจากเครื่องอื่น) เพื่อไม่ให้ข้อมูลผู้เช่า บิล สัญญา ค้างในเครื่อง (2026-12-23)
+ * ข้อมูลจริงอยู่ใน Supabase — ล็อกอินใหม่จะโหลดกลับมาเอง · ค่าหน้าจอ (ธีม ฯลฯ) ไม่ถูกลบ
+ */
+export function clearLocalBusinessData() {
+  dbStates.clear();
+  if (typeof window === "undefined") return;
+  try {
+    if (realtimeChannel) {
+      try { realtimeChannel.unsubscribe(); } catch {}
+      realtimeChannel = null;
+      (window as any).__PAKDEE_REALTIME_CHANNEL__ = null;
+    }
+    const keep = new Set(["pakdee_dev_code"]); // รหัสหน้าผู้ดูแลระบบ (/developer) ไม่ใช่ข้อมูลหอ
+    const all = Object.keys(localStorage);
+    const names = new Set<string>(DATA_KEY_NAMES);
+    // ทุกตาราง (cacheRelationalEntries) เขียนทั้ง pakdee_dev_<ชื่อ> และ <ชื่อ> เปล่า
+    for (const k of all) {
+      const m = k.match(/^pakdee_(?:dev|test)_(.+)$/);
+      if (m && !keep.has(k)) names.add(m[1]);
+    }
+    for (const k of all) {
+      if (keep.has(k)) continue;
+      if (
+        k.startsWith("pakdee_dev_") ||
+        k.startsWith("pakdee_test_") ||
+        k.startsWith("branch_settings") ||
+        names.has(k) ||
+        k === CACHE_DB_MARK ||
+        k === "pakdee_contract_print_draft" // ร่างสัญญา (มีชื่อ/เลขบัตรผู้เช่า)
+      ) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export const DatabaseService = {
   /**
    * Initialize ONLY core context (properties, branch_settings, tenants, rooms) for fast API routes
@@ -1014,6 +1054,13 @@ export const DatabaseService = {
     const existingIdx = allRooms.findIndex(
       (r) => (r.propertyId || "prop-1") === propId && r.roomNumber === roomData.roomNumber
     );
+    // เลขห้องซ้ำในสาขาเดียวกัน → ไม่บันทึก (เดิมเขียนทับห้องเดิม: สถานะว่าง ผู้เช่าหาย ราคาเปลี่ยน — 2026-12-23)
+    const duplicate = allRooms.find(
+      (r) => (r.propertyId || "prop-1") === propId && this.isRoomNumberMatch(r.roomNumber, roomData.roomNumber)
+    );
+    if (duplicate) {
+      throw new Error(`ROOM_EXISTS:${duplicate.roomNumber}`);
+    }
 
     const newRoom: Room = {
       id: existingIdx >= 0 ? allRooms[existingIdx].id : nextShortId("R", allRooms.map((r) => r.id)),
@@ -1578,11 +1625,14 @@ export const DatabaseService = {
   },
 
   isRoomNumberMatch(roomA?: string, roomB?: string): boolean {
+    // เดิมตัดตัวอักษรทิ้ง เทียบแต่ตัวเลข → A101 = B101 → LINE ส่งบิลห้องอื่นให้ผู้เช่า (PK-22, 2026-12-23)
+    // ตอนนี้เทียบแบบเดียวกับตอนผูก LINE: ไม่สนตัวพิมพ์/ช่องว่างหน้าหลัง · ตัวเลขล้วนไม่สน 0 นำหน้า (0101 = 101)
     if (!roomA || !roomB) return false;
-    const cleanA = roomA.replace(/\D/g, "");
-    const cleanB = roomB.replace(/\D/g, "");
-    if (cleanA && cleanB && cleanA === cleanB) return true;
-    return roomA.trim().toLowerCase() === roomB.trim().toLowerCase();
+    const norm = (v: string) => {
+      const clean = v.trim();
+      return /^\d+$/.test(clean) ? String(Number(clean)) : clean.toLowerCase();
+    };
+    return norm(roomA) === norm(roomB);
   },
 
   /**
@@ -1810,18 +1860,23 @@ export const DatabaseService = {
 
   async updateInvoiceLineStatus(
     invoiceId: string,
-    status: "sent" | "failed",
-    timestamp?: string
+    status: "sent" | "failed" | "pending_link",
+    timestamp?: string,
+    error?: string
   ): Promise<Invoice | null> {
     const all = this.getAllRawInvoices();
     const idx = all.findIndex((i) => i.id === invoiceId);
     if (idx === -1) return null;
 
-    const timeStr = timestamp || new Date().toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" }) + " น.";
+    const timeStr =
+      timestamp ||
+      new Date().toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Bangkok" }) + " น.";
     all[idx] = {
       ...all[idx],
       lineDeliveryStatus: status,
+      // เวลาที่ส่งถึงจริงครั้งล่าสุด — รอผูก/ล้มเหลว ไม่ทับเวลาเดิม
       lineSentAt: status === "sent" ? timeStr : all[idx].lineSentAt,
+      lineDeliveryError: status === "failed" ? String(error || "").slice(0, 300) : undefined,
     };
     setLocal(KEYS.INVOICES, all);
     return all[idx];
