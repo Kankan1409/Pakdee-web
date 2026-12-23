@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 
 /**
  * สถานะแพ็กเกจของสาขา (ล็อก / ทดลองฟรี / วันหมดอายุ) — แอปเรียกตอนเปิดเพื่อล็อกหน้าจอเมื่อหมดอายุ
- * ใช้ได้ทั้งเจ้าของ · ลูกน้อง (ดูสาขาของเจ้าของ) · dev ที่เข้าบัญชีแทน · ไม่ส่งข้อมูลการเงิน (ราคา/ประวัติจ่าย)
+ * ใช้ได้ทั้งเจ้าของ · ผู้ดูแล (ดูสาขาของเจ้าของ) · dev ที่เข้าบัญชีแทน · ไม่ส่งข้อมูลการเงิน (ราคา/ประวัติจ่าย)
  * ครั้งแรกที่สาขาใหม่ถูกเห็น = ได้ทดลองฟรี 30 วัน (บัญชีละครั้ง) หรือ ล็อกรอชำระ — src/lib/billing.ts
  */
 export async function POST(req: NextRequest) {
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
   if ((user.is_active !== true && !secret.startsWith(IMPERSONATION_PREFIX)) || !accountSecretMatches(String(user.id), tags.password, secret)) {
     return fail("กรุณาเข้าสู่ระบบใหม่");
   }
-  // ลูกน้อง → สถานะสาขาของเจ้าของ (เฉพาะสาขาที่ดูแล)
+  // ผู้ดูแล → สถานะสาขาของเจ้าของ (เฉพาะสาขาที่ดูแล)
   let owner = user;
   if (user.role === "manager") {
     const { data: o } = await main.from("user_profiles").select("*").eq("id", tags.ownerId).maybeSingle();

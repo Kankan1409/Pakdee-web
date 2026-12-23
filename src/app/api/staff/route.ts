@@ -7,11 +7,11 @@ import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation"
 export const runtime = "nodejs";
 
 /**
- * บัญชีลูกน้อง (src/lib/staff.ts) — เจ้าของหอสร้าง/แก้/ปิดบัญชีลูกน้องของตัวเอง
+ * บัญชีผู้ดูแล (src/lib/staff.ts) — เจ้าของหอสร้าง/แก้/ปิดบัญชีผู้ดูแลของตัวเอง
  * ยืนยันตัวตนด้วย Basic <รหัสบัญชี>:<รหัสผ่าน> แบบเดียวกับ /api/payment-slips (ไม่เชื่อ role จากเบราว์เซอร์)
  * - list / create / update : เจ้าของเท่านั้น
- * - addMyBranch            : ลูกน้องเพิ่มสาขาที่ตัวเองเพิ่งสร้าง (ต้องเป็นสาขาของเจ้าของ)
- * ไม่ส่งรหัสผ่านลูกน้องกลับไปที่เบราว์เซอร์เด็ดขาด
+ * - addMyBranch            : ผู้ดูแลเพิ่มสาขาที่ตัวเองเพิ่งสร้าง (ต้องเป็นสาขาของเจ้าของ)
+ * ไม่ส่งรหัสผ่านผู้ดูแลกลับไปที่เบราว์เซอร์เด็ดขาด
  */
 
 const noStore = { "Cache-Control": "no-store" };
@@ -77,9 +77,9 @@ export async function POST(req: NextRequest) {
   const action = String(body.action || "");
 
   try {
-    // ---------- ลูกน้อง: เพิ่มสาขาที่เพิ่งสร้างเข้ารายการของตัวเอง ----------
+    // ---------- ผู้ดูแล: เพิ่มสาขาที่เพิ่งสร้างเข้ารายการของตัวเอง ----------
     if (action === "addMyBranch") {
-      if (user.role !== STAFF_ROLE) return fail("ใช้ได้เฉพาะบัญชีลูกน้อง", 403);
+      if (user.role !== STAFF_ROLE) return fail("ใช้ได้เฉพาะบัญชีผู้ดูแล", 403);
       const tags = parseStaffTags(user.assigned_branch_ids);
       const { data: owner } = await main.from("user_profiles").select("*").eq("id", tags.ownerId).maybeSingle();
       if (!owner) return fail("ไม่พบบัญชีเจ้าของ", 404);
@@ -99,13 +99,13 @@ export async function POST(req: NextRequest) {
     }
 
     // ---------- ด้านล่าง: เจ้าของเท่านั้น ----------
-    if ((user.role || "owner") !== "owner") return fail("จัดการบัญชีลูกน้องได้เฉพาะเจ้าของหอ", 403);
+    if ((user.role || "owner") !== "owner") return fail("จัดการบัญชีผู้ดูแลได้เฉพาะเจ้าของหอ", 403);
     const branches = await ownerBranches(user);
 
     const { data: rows } = await main.from("user_profiles").select("*").eq("role", STAFF_ROLE);
     const myStaff = (rows || []).filter((r: any) => parseStaffTags(r.assigned_branch_ids).ownerId === user.id);
 
-    // โควตาลูกน้องตามแพ็กเกจของสาขา (src/lib/staff.ts) — เทียบกับลูกน้องคนอื่นที่เปิดใช้งาน
+    // โควตาผู้ดูแลตามแพ็กเกจของสาขา (src/lib/staff.ts) — เทียบกับผู้ดูแลคนอื่นที่เปิดใช้งาน
     const quotaError = (exceptId: string | null, branchesWanted: string[]) =>
       staffQuotaError(
         branches,
@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
     const pickBranches = (v: unknown): string[] | string => {
       const list = Array.isArray(v) ? v.map((x) => String(x)) : [];
       if (list.includes(ALL_BRANCHES)) return [ALL_BRANCHES];
-      if (list.length === 0) return "เลือกสาขาที่ให้ลูกน้องดูแลอย่างน้อย 1 สาขา";
+      if (list.length === 0) return "เลือกสาขาที่ให้ผู้ดูแลดูแลอย่างน้อย 1 สาขา";
       const bad = list.filter((id) => !branches.some((b) => b.id === id));
       if (bad.length) return `สาขาไม่ถูกต้อง: ${bad.join(", ")}`;
       return list;
@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
     // หน้าที่ให้เข้า / สิทธิ์เพิ่มเติม (ผู้ใช้ขอ 2026-12-04)
     const pickPages = (v: unknown): string[] | string => {
       const list = Array.isArray(v) ? v.map((x) => String(x)).filter((x) => STAFF_PAGE_IDS.includes(x)) : [];
-      if (list.length === 0) return "เลือกหน้าที่ให้ลูกน้องเข้าได้อย่างน้อย 1 หน้า";
+      if (list.length === 0) return "เลือกหน้าที่ให้ผู้ดูแลเข้าได้อย่างน้อย 1 หน้า";
       return list;
     };
     const pickPerms = (v: unknown): string[] =>
@@ -141,7 +141,7 @@ export async function POST(req: NextRequest) {
       const name = String(body.name || "").trim();
       const phone = cleanPhone(body.phone);
       const password = String(body.password || "");
-      if (!name) return fail("กรุณากรอกชื่อลูกน้อง");
+      if (!name) return fail("กรุณากรอกชื่อผู้ดูแล");
       if (!/^0[689]\d{8}$/.test(phone)) return fail("เบอร์โทรต้องเป็นเบอร์มือถือ 10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09");
       if (password.length < 6) return fail("รหัสผ่านต้องยาวอย่างน้อย 6 ตัว");
       const picked = pickBranches(body.branches);
@@ -166,7 +166,7 @@ export async function POST(req: NextRequest) {
         role: STAFF_ROLE,
         is_active: true,
         assigned_branch_ids: buildStaffTags({ ownerId: user.id, password, branches: picked, pages, perms: pickPerms(body.perms) }),
-        // ลูกน้องใช้ฐานข้อมูลเดียวกับเจ้าของ
+        // ผู้ดูแลใช้ฐานข้อมูลเดียวกับเจ้าของ
         data_db: user.data_db || null,
       });
       if (error) return fail(error.message, 500);
@@ -175,12 +175,12 @@ export async function POST(req: NextRequest) {
 
     if (action === "update") {
       const target = myStaff.find((r: any) => String(r.id) === String(body.staffId));
-      if (!target) return fail("ไม่พบบัญชีลูกน้องนี้", 404);
+      if (!target) return fail("ไม่พบบัญชีผู้ดูแลนี้", 404);
       const tags = parseStaffTags(target.assigned_branch_ids);
       const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
       if (body.name !== undefined) {
         const name = String(body.name || "").trim();
-        if (!name) return fail("กรุณากรอกชื่อลูกน้อง");
+        if (!name) return fail("กรุณากรอกชื่อผู้ดูแล");
         patch.full_name = name;
       }
       if (body.branches !== undefined) {

@@ -84,11 +84,11 @@ export function BranchSettingsView({
   propertyId,
 }: BranchSettingsViewProps) {
   const [activeTab, setActiveTab] = useState<string>("building");
-  // ลูกน้อง (src/lib/staff.ts): แก้บัญชีธนาคาร/พร้อมเพย์ไม่ได้ · จัดการลูกน้องไม่ได้
+  // ผู้ดูแล (src/lib/staff.ts): แก้บัญชีธนาคาร/พร้อมเพย์ไม่ได้ · จัดการผู้ดูแลไม่ได้
   const { currentUser } = useAuth();
   const isOwner = (currentUser?.role || "owner") === "owner";
   const canEditBank = currentUser?.permissions?.canEditBankSettings ?? isOwner;
-  // เปลี่ยนประเภทการเช่า: เจ้าของ / ลูกน้องที่ได้ perm:rental (src/lib/staff.ts)
+  // เปลี่ยนประเภทการเช่า: เจ้าของ / ผู้ดูแลที่ได้ perm:rental (src/lib/staff.ts)
   const canEditRentalMode = currentUser?.permissions?.canEditRentalMode ?? isOwner;
   const [formData, setFormData] = useState<BranchSettingsDetail>(settings);
   const [isSaved, setIsSaved] = useState<boolean>(false);
@@ -137,13 +137,13 @@ export function BranchSettingsView({
     { id: "contract", label: "สัญญาเช่า & ข้อตกลง", icon: FileText },
     { id: "signature", label: "ลายเซ็น & ตราประทับ", icon: FileSignature },
     { id: "notifications", label: "ระบบแจ้งเตือน", icon: Bell },
-    { id: "permissions", label: "ลูกน้อง & สิทธิ์", icon: ShieldCheck },
+    { id: "permissions", label: "ผู้ดูแล & สิทธิ์", icon: ShieldCheck },
   ];
 
   // ---------------------------------------------------------------------------
   // ขั้นตอนตั้งค่า (ผู้ใช้ขอ 2026-12-04): อาคาร → ประเภทห้อง → ค่าน้ำไฟ → รอบบิล → บัญชีธนาคาร
   // กด "ถัดไป" ได้เมื่อกรอกขั้นนั้นครบ · กดแท็บข้ามไปข้างหน้าได้เมื่อขั้นก่อนหน้าครบแล้วเท่านั้น
-  // (ลูกน้องที่แก้บัญชีธนาคารไม่ได้ / dev ที่ไม่เห็นข้อมูลเงิน → ไม่บังคับขั้นบัญชีธนาคาร)
+  // (ผู้ดูแลที่แก้บัญชีธนาคารไม่ได้ / dev ที่ไม่เห็นข้อมูลเงิน → ไม่บังคับขั้นบัญชีธนาคาร)
   // ---------------------------------------------------------------------------
   const visibleTabs = tabs.filter((t) => !(isFinanceHidden(currentUser) && t.id === "banking"));
   const bankStepRequired = canEditBank && !isFinanceHidden(currentUser);
@@ -309,7 +309,7 @@ export function BranchSettingsView({
     setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
-  // เปลี่ยนประเภทการเช่า (เจ้าของ / ลูกน้องที่ได้รับอนุญาต — 2026-12-22)
+  // เปลี่ยนประเภทการเช่า (เจ้าของ / ผู้ดูแลที่ได้รับอนุญาต — 2026-12-22)
   // ตัดแบบที่ยังมีคนพักอยู่ (เช่น เหลือรายเดือนอย่างเดียว แต่ยังมีแขกรายวัน) → ถามยืนยันก่อน
   const handleChangeRentalMode = (mode: string) => {
     if (!canEditRentalMode) return;
@@ -659,7 +659,7 @@ export function BranchSettingsView({
                 </div>
               </div>
 
-              {/* ประเภทการเช่า (ผู้ใช้ขอ 2026-12-22): เปลี่ยนได้เฉพาะเจ้าของ + ลูกน้องที่ได้รับอนุญาต (perm:rental)
+              {/* ประเภทการเช่า (ผู้ใช้ขอ 2026-12-22): เปลี่ยนได้เฉพาะเจ้าของ + ผู้ดูแลที่ได้รับอนุญาต (perm:rental)
                   คนอื่นเห็นอย่างเดียว · เดิมกำหนดได้แค่ตอนสร้างสาขา (2026-12-04) */}
               {canEditRentalMode ? (
                 <div className="space-y-1.5">
@@ -695,7 +695,7 @@ export function BranchSettingsView({
                   <span className="font-semibold text-[var(--foreground)]">
                     {RENTAL_MODES.find((m) => m.id === normalizeRentalMode(formData.rentalMode))?.label}
                   </span>{" "}
-                  (เปลี่ยนได้เฉพาะเจ้าของ หรือลูกน้องที่ได้รับอนุญาต)
+                  (เปลี่ยนได้เฉพาะเจ้าของ หรือผู้ดูแลที่ได้รับอนุญาต)
                 </div>
               )}
             </div>

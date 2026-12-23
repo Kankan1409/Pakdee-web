@@ -69,7 +69,7 @@ export async function authorizeSlipRequest(request: Request, propertyId: string)
     : null;
   const owned = Boolean(property) && user.role === "owner" &&
     (userOwnsBranch(branchOwner, { id: String(user.id), phone: user.phone }) || isUnclaimedBranch(branchOwner));
-  // ลูกน้อง (src/lib/staff.ts): สาขาต้องเป็นของเจ้าของที่สร้างบัญชีลูกน้อง + อยู่ในรายการที่ดูแล ("all" = ทุกสาขา)
+  // ผู้ดูแล (src/lib/staff.ts): สาขาต้องเป็นของเจ้าของที่สร้างบัญชีผู้ดูแล + อยู่ในรายการที่ดูแล ("all" = ทุกสาขา)
   let assigned = false;
   if (property && user.role === "manager") {
     const staff = parseStaffTags(tags);

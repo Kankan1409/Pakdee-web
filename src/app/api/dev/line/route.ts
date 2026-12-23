@@ -141,7 +141,7 @@ async function listAll(req: NextRequest) {
       accounts: (accounts || []).map((a: any) => {
         const dbKey = a.data_db || MAIN_DB_KEY;
         const dbBranches = databases.find((d) => d.key === dbKey)?.branches || [];
-        // ลูกน้อง (src/lib/staff.ts): สาขาเป็นของเจ้าของ → นับสาขาที่ได้รับมอบหมาย ("all" = ทุกสาขาของเจ้าของ)
+        // ผู้ดูแล (src/lib/staff.ts): สาขาเป็นของเจ้าของ → นับสาขาที่ได้รับมอบหมาย ("all" = ทุกสาขาของเจ้าของ)
         // แท็ก assigned_branch_ids มีรหัสผ่าน — อ่านที่นี่เท่านั้น ไม่ส่งออกไป
         const isStaff = a.role === "manager";
         const staff = isStaff ? parseStaffTags(a.assigned_branch_ids) : null;
@@ -690,7 +690,7 @@ export async function POST(req: NextRequest) {
     if (body.action === "addDb" && result.backup) detail.envBackup = result.backup;
     if (body.action === "impersonate" && result.session?.name) {
       detail.accountName = result.session.name;
-      detail.accountRole = result.session.role === "manager" ? "ลูกน้อง" : "เจ้าของ";
+      detail.accountRole = result.session.role === "manager" ? "ผู้ดูแล" : "เจ้าของ";
     }
     if (body.action === "testDb") detail.passed = Boolean(result.result?.ok);
     await writeDevLog({

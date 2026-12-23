@@ -18,7 +18,7 @@ export async function requestStaff(action: string, body: Record<string, unknown>
   return data;
 }
 
-/** ลูกน้องที่ดูแลเฉพาะบางสาขาสร้างสาขาใหม่ → เพิ่มสาขานั้นให้ตัวเอง (เซิร์ฟเวอร์ + session ในเครื่อง) */
+/** ผู้ดูแลที่ดูแลเฉพาะบางสาขาสร้างสาขาใหม่ → เพิ่มสาขานั้นให้ตัวเอง (เซิร์ฟเวอร์ + session ในเครื่อง) */
 export async function addBranchToStaffSession(propertyId: string): Promise<void> {
   if (typeof window === "undefined") return;
   try {
@@ -29,6 +29,6 @@ export async function addBranchToStaffSession(propertyId: string): Promise<void>
       localStorage.setItem(SESSION_KEY, JSON.stringify({ ...user, assignedBranches: r.branches }));
     }
   } catch (e: any) {
-    console.warn("[staff] เพิ่มสาขาให้ลูกน้องไม่สำเร็จ:", e?.message);
+    console.warn("[staff] เพิ่มสาขาให้ผู้ดูแลไม่สำเร็จ:", e?.message);
   }
 }

@@ -1,18 +1,18 @@
 /**
- * บัญชีลูกน้อง (พนักงานของเจ้าของหอ) — user_profiles.role = "manager"
+ * บัญชีผู้ดูแล (พนักงานของเจ้าของหอ) — user_profiles.role = "manager"
  *
  * เก็บในแท็ก assigned_branch_ids (แบบเดียวกับรหัสผ่านเดิม):
  *   "pwd:<รหัสผ่าน>"   รหัสผ่าน
- *   "owner:<U0001>"    เจ้าของที่สร้างบัญชีนี้ (ลูกน้องใช้ฐานข้อมูล/สาขาของเจ้าของคนนี้)
+ *   "owner:<U0001>"    เจ้าของที่สร้างบัญชีนี้ (ผู้ดูแลใช้ฐานข้อมูล/สาขาของเจ้าของคนนี้)
  *   "all"              ดูแลได้ทุกสาขาของเจ้าของ (รวมสาขาที่เพิ่มทีหลัง)
  *   "P0001", "P0002"   ดูแลได้เฉพาะสาขาเหล่านี้
- *   "page:<tab>"       หน้าที่ลูกน้องเข้าได้ (เจ้าของเลือก 2026-12-04) — ไม่มีแท็ก page: เลย = เข้าได้ทุกหน้า (บัญชีเดิม)
+ *   "page:<tab>"       หน้าที่ผู้ดูแลเข้าได้ (เจ้าของเลือก 2026-12-04) — ไม่มีแท็ก page: เลย = เข้าได้ทุกหน้า (บัญชีเดิม)
  *   "perm:<action>"    สิทธิ์เพิ่มเติม เช่น "perm:bank" = แก้บัญชีธนาคาร/พร้อมเพย์ได้
  *
- * สิทธิ์ลูกน้อง (เจ้าของเลือก 2026-12-02): ทำได้ทุกอย่างในสาขาที่ดูแล ยกเว้น
+ * สิทธิ์ผู้ดูแล (เจ้าของเลือก 2026-12-02): ทำได้ทุกอย่างในสาขาที่ดูแล ยกเว้น
  *   - ปุ่ม "รีเซ็ตระบบ"
  *   - ตั้งค่าบัญชีธนาคาร / พร้อมเพย์
- *   - จัดการบัญชีลูกน้อง
+ *   - จัดการบัญชีผู้ดูแล
  */
 
 export const STAFF_ROLE = "manager";
@@ -28,7 +28,7 @@ export interface StaffTags {
   perms?: string[];
 }
 
-/** หน้าที่เจ้าของเลือกให้ลูกน้องเห็นได้ (id = แท็บใน sidebar) */
+/** หน้าที่เจ้าของเลือกให้ผู้ดูแลเห็นได้ (id = แท็บใน sidebar) */
 export const STAFF_PAGES: { id: string; label: string; group: string }[] = [
   { id: "dashboard", label: "แดชบอร์ดภาพรวม (ยอดเงิน)", group: "หลัก & ผังห้อง" },
   { id: "room-grid", label: "ผังสถานะห้องพัก", group: "หลัก & ผังห้อง" },
@@ -51,14 +51,14 @@ export const STAFF_PAGE_IDS = STAFF_PAGES.map((p) => p.id);
 /** สิทธิ์เพิ่มเติมที่เจ้าของเปิดให้ได้ */
 export const STAFF_ACTIONS: { id: string; label: string }[] = [
   { id: "bank", label: "แก้บัญชีธนาคาร / พร้อมเพย์ (ในหน้าตั้งค่า)" },
-  // เปลี่ยน รายเดือน / รายวัน / ทั้งสองแบบ ของสาขา (ผู้ใช้ขอ 2026-12-22 — เจ้าของได้เสมอ ลูกน้องต้องได้รับอนุญาต)
+  // เปลี่ยน รายเดือน / รายวัน / ทั้งสองแบบ ของสาขา (ผู้ใช้ขอ 2026-12-22 — เจ้าของได้เสมอ ผู้ดูแลต้องได้รับอนุญาต)
   { id: "rental", label: "เปลี่ยนประเภทการเช่าของสาขา (รายเดือน / รายวัน) — ในหน้าตั้งค่า" },
 ];
 
 /** หน้าย่อยที่ใช้สิทธิ์ของหน้าหลัก */
 const PAGE_ALIAS: Record<string, string> = { "tenant-new": "tenants" };
 
-/** ลูกน้องเข้าหน้านี้ได้ไหม · allowed = undefined → ได้ทุกหน้า · หน้าที่ไม่อยู่ในรายการ (เช่น plan-locked) → ได้ */
+/** ผู้ดูแลเข้าหน้านี้ได้ไหม · allowed = undefined → ได้ทุกหน้า · หน้าที่ไม่อยู่ในรายการ (เช่น plan-locked) → ได้ */
 export function staffCanOpenTab(allowed: string[] | undefined | null, tab: string): boolean {
   if (!allowed) return true;
   const id = PAGE_ALIAS[tab] || tab;
@@ -86,16 +86,16 @@ export function buildStaffTags(t: StaffTags): string[] {
   return [...branches, ...pages, ...perms, `owner:${t.ownerId}`, `pwd:${t.password}`];
 }
 
-/** ลูกน้องดูแลสาขานี้ได้ไหม (เช็กสาขาเป็นของเจ้าของแยกต่างหาก) */
+/** ผู้ดูแลดูแลสาขานี้ได้ไหม (เช็กสาขาเป็นของเจ้าของแยกต่างหาก) */
 export function staffCoversBranch(branches: string[] | undefined, propertyId: string): boolean {
   const list = branches || [];
   return list.includes(ALL_BRANCHES) || list.includes(String(propertyId));
 }
 
 /**
- * จำนวนลูกน้องตามแพ็กเกจของสาขา (ผู้ใช้กำหนด 2026-12-03)
- *   STARTER = เพิ่มลูกน้องไม่ได้ · PRO = สาขาละ 1 คน · ELITE = ไม่จำกัด
- * ลูกน้อง "ทุกสาขา" นับเป็น 1 คนในทุกสาขาของเจ้าของ · นับเฉพาะลูกน้องที่เปิดใช้งาน
+ * จำนวนผู้ดูแลตามแพ็กเกจของสาขา (ผู้ใช้กำหนด 2026-12-03)
+ *   STARTER = เพิ่มผู้ดูแลไม่ได้ · PRO = สาขาละ 1 คน · ELITE = ไม่จำกัด
+ * ผู้ดูแล "ทุกสาขา" นับเป็น 1 คนในทุกสาขาของเจ้าของ · นับเฉพาะผู้ดูแลที่เปิดใช้งาน
  */
 export const PLAN_STAFF_LIMIT: Record<string, number> = { starter: 0, pro: 1, elite: Infinity };
 export const PLAN_LABEL: Record<string, string> = { starter: "STARTER", pro: "PRO", elite: "ELITE" };
@@ -113,15 +113,15 @@ export function staffQuotaError(
     const limit = staffLimitOf(b.plan);
     const plan = PLAN_LABEL[String(b.plan || "pro").toLowerCase()] || String(b.plan || "PRO").toUpperCase();
     if (limit === 0) {
-      return `สาขา "${b.name}" ใช้แพ็กเกจ ${plan} — เพิ่มลูกน้องไม่ได้ (อัปเกรดเป็น PRO หรือ ELITE ก่อน)`;
+      return `สาขา "${b.name}" ใช้แพ็กเกจ ${plan} — เพิ่มผู้ดูแลไม่ได้ (อัปเกรดเป็น PRO หรือ ELITE ก่อน)`;
     }
     const taken = otherActiveStaff.filter((s) => covers(s.branches, b.id));
     if (taken.length >= limit) {
-      return `สาขา "${b.name}" ใช้แพ็กเกจ ${plan} — มีลูกน้องได้ ${limit} คน (มี ${taken.map((s) => s.name).join(", ")} อยู่แล้ว) · อัปเกรดเป็น ELITE เพื่อเพิ่มได้ไม่จำกัด`;
+      return `สาขา "${b.name}" ใช้แพ็กเกจ ${plan} — มีผู้ดูแลได้ ${limit} คน (มี ${taken.map((s) => s.name).join(", ")} อยู่แล้ว) · อัปเกรดเป็น ELITE เพื่อเพิ่มได้ไม่จำกัด`;
     }
   }
   return null;
 }
 
 /** ชื่อบทบาทที่แสดงในหน้าเว็บ */
-export const STAFF_ROLE_TITLE = "ผู้จัดการ / ลูกน้อง (Staff)";
+export const STAFF_ROLE_TITLE = "ผู้จัดการ / ผู้ดูแล (Staff)";

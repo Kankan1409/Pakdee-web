@@ -735,7 +735,7 @@ export const DatabaseService = {
   },
 
   async updateProperty(propertyId: string, updates: Partial<Property>): Promise<boolean> {
-    // ลูกน้องแก้พร้อมเพย์ไม่ได้ (src/lib/staff.ts)
+    // ผู้ดูแลแก้พร้อมเพย์ไม่ได้ (src/lib/staff.ts)
     if (getCurrentSessionUser()?.role === "manager") {
       updates = { ...updates };
       delete (updates as any).promptpayNumber;
@@ -806,7 +806,7 @@ export const DatabaseService = {
     } catch {}
     const newId = nextShortId("P", [...rawProps.map((p) => p.id), ...remoteIds]);
     const sessionUser = getCurrentSessionUser();
-    // ลูกน้องสร้างสาขา = สาขาของเจ้าของ (src/lib/staff.ts)
+    // ผู้ดูแลสร้างสาขา = สาขาของเจ้าของ (src/lib/staff.ts)
     const branchOwner = effectiveOwner(sessionUser);
     const newBranch: BranchItem & { ownerId?: string; ownerPhone?: string } = {
       id: newId,
@@ -854,7 +854,7 @@ export const DatabaseService = {
       [KEYS.ROOMS]: existingRooms,
     });
 
-    // ลูกน้องที่ดูแลเฉพาะบางสาขา: เพิ่มสาขาที่เพิ่งสร้างเข้ารายการของตัวเอง (บันทึกที่เซิร์ฟเวอร์ด้วย)
+    // ผู้ดูแลที่ดูแลเฉพาะบางสาขา: เพิ่มสาขาที่เพิ่งสร้างเข้ารายการของตัวเอง (บันทึกที่เซิร์ฟเวอร์ด้วย)
     if (sessionUser?.role === "manager" && !(sessionUser.assignedBranches || []).includes("all")) {
       await addBranchToStaffSession(newId);
     }
@@ -2857,7 +2857,7 @@ export const DatabaseService = {
     const propId = propertyId || this.getActivePropertyId();
     const branchSettingsKey = this.getBranchSettingsKey(propId);
     const current = await this.getOwnBranchSettings(null, propId);
-    // ลูกน้องแก้บัญชีธนาคาร/พร้อมเพย์ไม่ได้ (src/lib/staff.ts) — ใช้ค่าเดิมเสมอ
+    // ผู้ดูแลแก้บัญชีธนาคาร/พร้อมเพย์ไม่ได้ (src/lib/staff.ts) — ใช้ค่าเดิมเสมอ
     if (getCurrentSessionUser()?.role === "manager") {
       updates = { ...updates };
       for (const k of ["bankName", "bankAccountNumber", "bankAccountName", "promptpayNumber", "promptpayName"] as const) {

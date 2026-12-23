@@ -2,12 +2,12 @@ import { supabase } from "@/lib/supabase";
 import { getSessionUser } from "@/lib/branch-ownership";
 
 /**
- * บันทึกการใช้งานฝั่งลูกค้า (เจ้าของ / ลูกน้อง) แบบเพิ่มได้อย่างเดียว — ตาราง audit_logs ในฐานของบัญชี
+ * บันทึกการใช้งานฝั่งลูกค้า (เจ้าของ / ผู้ดูแล) แบบเพิ่มได้อย่างเดียว — ตาราง audit_logs ในฐานของบัญชี
  * (docs/supabase_audit_logs.sql: RLS ให้ insert/select ได้ แต่ update/delete ไม่ได้ → แก้/ลบ log จากหน้าเว็บไม่ได้)
  *
  * ต่างจาก activity_logs เดิม (เก็บแค่ 50 รายการในเครื่อง, ชื่อซ้ำ id ทับกันได้, โดนปุ่มรีเซ็ตระบบลบ):
  * - insert ตรงทุกครั้ง ไม่ทับ ไม่ตัด
- * - เก็บรหัสผู้ใช้ + บทบาท (owner = เจ้าของ / manager = ผู้จัดการ/ลูกน้อง) + ค่าก่อน/หลังที่เปลี่ยน
+ * - เก็บรหัสผู้ใช้ + บทบาท (owner = เจ้าของ / manager = ผู้จัดการ/ผู้ดูแล) + ค่าก่อน/หลังที่เปลี่ยน
  * - ไม่มี FK ไปที่สาขา → ลบสาขา/รีเซ็ตระบบแล้ว log ยังอยู่
  */
 
@@ -26,7 +26,7 @@ export interface AuditEntry {
   changes?: AuditChange[];
 }
 
-const ROLE_TITLE: Record<string, string> = { owner: "เจ้าของ", manager: "ผู้จัดการ/ลูกน้อง" };
+const ROLE_TITLE: Record<string, string> = { owner: "เจ้าของ", manager: "ผู้จัดการ/ผู้ดูแล" };
 
 /** บันทึก log (ไม่สำเร็จ = เตือนใน console ไม่ทำให้งานหลักล้ม) */
 export async function writeAuditLog(entry: AuditEntry): Promise<void> {

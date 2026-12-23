@@ -17,8 +17,8 @@ export interface AuthUser {
   roleTitle: string;
   avatarText: string;
   phone?: string;
-  assignedBranches?: string[]; // สาขาที่ได้รับอนุญาตให้ดูแล (ลูกน้อง: ["all"] หรือ ["P0001", ...])
-  /** ลูกน้อง: เจ้าของที่สร้างบัญชีนี้ (สาขาเป็นของเจ้าของ) */
+  assignedBranches?: string[]; // สาขาที่ได้รับอนุญาตให้ดูแล (ผู้ดูแล: ["all"] หรือ ["P0001", ...])
+  /** ผู้ดูแล: เจ้าของที่สร้างบัญชีนี้ (สาขาเป็นของเจ้าของ) */
   ownerId?: string;
   ownerPhone?: string;
   ownerName?: string;
@@ -26,12 +26,12 @@ export interface AuthUser {
   impersonatedBy?: string;
   /** ฐานข้อมูลหอของบัญชีนี้ (user_profiles.data_db) — ว่าง = ฐานหลัก */
   dataDb?: string;
-  /** ลูกน้อง: หน้าที่เจ้าของให้เข้าได้ (src/lib/staff.ts STAFF_PAGES) · ไม่มี = ทุกหน้า */
+  /** ผู้ดูแล: หน้าที่เจ้าของให้เข้าได้ (src/lib/staff.ts STAFF_PAGES) · ไม่มี = ทุกหน้า */
   allowedTabs?: string[];
   permissions?: {
     canDeleteBranch: boolean;
     canEditBankSettings: boolean;
-    /** เปลี่ยนประเภทการเช่าของสาขา (เจ้าของ / ลูกน้องที่ได้ perm:rental) */
+    /** เปลี่ยนประเภทการเช่าของสาขา (เจ้าของ / ผู้ดูแลที่ได้ perm:rental) */
     canEditRentalMode?: boolean;
     canViewExecutivePL: boolean;
     canResetSystem: boolean;
@@ -340,7 +340,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             };
           }
           const isOwner = (matchedSb.role || "owner") === "owner";
-          // ลูกน้อง (src/lib/staff.ts): ใช้สาขา/ฐานข้อมูลของเจ้าของ · เจ้าของถูกปิดบัญชี = ลูกน้องเข้าไม่ได้ด้วย
+          // ผู้ดูแล (src/lib/staff.ts): ใช้สาขา/ฐานข้อมูลของเจ้าของ · เจ้าของถูกปิดบัญชี = ผู้ดูแลเข้าไม่ได้ด้วย
           const staff = parseStaffTags(matchedSb.assigned_branch_ids);
           const owner = isOwner ? null : sbUsers.find((u: any) => String(u.id) === staff.ownerId);
           if (!isOwner) {
@@ -348,7 +348,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               return { success: false, error: "ไม่พบบัญชีเจ้าของหอของบัญชีนี้ กรุณาติดต่อเจ้าของหอ" };
             }
             if (owner.is_active !== true || isReleasedDb(owner.data_db)) {
-              return { success: false, error: "บัญชีเจ้าของหอถูกปิดใช้งาน ลูกน้องจึงเข้าใช้งานไม่ได้ กรุณาติดต่อเจ้าของหอ" };
+              return { success: false, error: "บัญชีเจ้าของหอถูกปิดใช้งาน ผู้ดูแลจึงเข้าใช้งานไม่ได้ กรุณาติดต่อเจ้าของหอ" };
             }
           }
           const dataDb = isOwner ? matchedSb.data_db : owner?.data_db;
@@ -365,9 +365,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             ownerPhone: isOwner ? undefined : String(owner.phone || ""),
             ownerName: isOwner ? undefined : String(owner.full_name || ""),
             dataDb: dataDb ? String(dataDb) : undefined,
-            // ลูกน้อง: หน้าที่เจ้าของเลือกให้เข้าได้ (2026-12-04)
+            // ผู้ดูแล: หน้าที่เจ้าของเลือกให้เข้าได้ (2026-12-04)
             allowedTabs: isOwner ? undefined : staff.pages || undefined,
-            // สิทธิ์ลูกน้อง (เจ้าของเลือก 2026-12-02): ห้ามรีเซ็ตระบบ + ห้ามจัดการลูกน้อง · บัญชีธนาคารเปิดได้ด้วย perm:bank
+            // สิทธิ์ผู้ดูแล (เจ้าของเลือก 2026-12-02): ห้ามรีเซ็ตระบบ + ห้ามจัดการผู้ดูแล · บัญชีธนาคารเปิดได้ด้วย perm:bank
             permissions: {
               canDeleteBranch: true,
               canEditBankSettings: isOwner || (staff.perms || []).includes("bank"),

@@ -38,7 +38,7 @@ export interface PlanAlert {
   id: string;
   title: string;
   description: string;
-  /** ไม่มี = ลูกน้อง (ซื้อเองไม่ได้) กดแล้วไม่พาไปไหน */
+  /** ไม่มี = ผู้ดูแล (ซื้อเองไม่ได้) กดแล้วไม่พาไปไหน */
   targetTab?: string;
 }
 
@@ -280,7 +280,7 @@ export function NotificationDropdown({
   const handleNotificationClick = (notif: NotificationItem) => {
     markAsRead(notif.id);
     setIsOpen(false);
-    // เตือนแพ็กเกจใกล้หมดของลูกน้อง: ไม่มีหน้าให้ไป (ซื้อเองไม่ได้)
+    // เตือนแพ็กเกจใกล้หมดของผู้ดูแล: ไม่มีหน้าให้ไป (ซื้อเองไม่ได้)
     if (notif.id.startsWith("plan-expiry-") && !notif.targetTab) return;
     // บิลค่าน้ำ-ไฟของหอ → เปิดฟอร์มรายจ่ายพร้อมเลือกหมวด
     const utility = utilityAlerts.find((u) => u.id === notif.id);

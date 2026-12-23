@@ -66,7 +66,7 @@ interface AccountRow {
   createdAt: string;
   branchCount: number;
   lineConnected: boolean;
-  /** ลูกน้อง: เจ้าของ + สาขาที่ดูแล */
+  /** ผู้ดูแล: เจ้าของ + สาขาที่ดูแล */
   ownerId?: string;
   ownerName?: string;
   allBranches?: boolean;
@@ -429,7 +429,7 @@ export default function DeveloperConsolePage() {
     const branches = data.databases.flatMap((d) => d.branches);
     const usedDbs = new Set(data.accounts.map((a) => a.db));
     return {
-      accounts: data.accounts.filter((a) => a.role !== "manager").length, // เฉพาะเจ้าของ (ลูกน้องอยู่ใต้เจ้าของ)
+      accounts: data.accounts.filter((a) => a.role !== "manager").length, // เฉพาะเจ้าของ (ผู้ดูแลอยู่ใต้เจ้าของ)
       activeAccounts: data.accounts.filter((a) => a.active && a.role !== "manager").length,
       dbs: data.databases.length,
       freeDbs: data.databases.filter((d) => !usedDbs.has(d.key)).length,
@@ -445,7 +445,7 @@ export default function DeveloperConsolePage() {
   const filteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase();
     const all = data?.accounts || [];
-    // แสดงเฉพาะบัญชีเจ้าของ — ลูกน้องอยู่ใต้เจ้าของ (dev เข้าบัญชีเจ้าของในชื่อตัวเองอยู่แล้ว ไม่ต้องเข้าบัญชีลูกน้อง)
+    // แสดงเฉพาะบัญชีเจ้าของ — ผู้ดูแลอยู่ใต้เจ้าของ (dev เข้าบัญชีเจ้าของในชื่อตัวเองอยู่แล้ว ไม่ต้องเข้าบัญชีผู้ดูแล)
     return all.filter((a) => {
       if (a.role === "manager") return false;
       const staffNames = all.filter((s) => s.role === "manager" && s.ownerId === a.id).flatMap((s) => [s.name, s.id, s.phone]);
@@ -1006,7 +1006,7 @@ export default function DeveloperConsolePage() {
                           <div className="font-semibold flex items-center gap-1.5">
                             {a.name}
                             {a.role === "manager" ? (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 text-[10px] font-semibold">ลูกน้อง</span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 text-[10px] font-semibold">ผู้ดูแล</span>
                             ) : (
                               <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-700 text-[10px] font-semibold">เจ้าของ</span>
                             )}
@@ -1016,7 +1016,7 @@ export default function DeveloperConsolePage() {
                             <div className="mt-1 space-y-0.5">
                               {staffOf(a.id).map((s) => (
                                 <div key={s.id} className="text-[10px] text-amber-700 flex items-center gap-1">
-                                  <span className="px-1 rounded bg-amber-500/10 font-semibold">ลูกน้อง</span>
+                                  <span className="px-1 rounded bg-amber-500/10 font-semibold">ผู้ดูแล</span>
                                   {s.name} <span className="font-mono text-[var(--muted)]">{s.id} · {s.phone}</span>
                                   {!s.active && <span className="text-rose-600">(ปิดบัญชี)</span>}
                                   <span className="text-[var(--muted)]">· {s.allBranches ? "ทุกสาขา" : (s.branchNames || []).join(", ") || "-"}</span>
@@ -1177,7 +1177,7 @@ export default function DeveloperConsolePage() {
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">
                   {data.databases.map((d) => {
-                    const owners = data.accounts.filter((a) => a.db === d.key && a.role !== "manager"); // ไม่นับลูกน้อง (src/lib/staff.ts)
+                    const owners = data.accounts.filter((a) => a.db === d.key && a.role !== "manager"); // ไม่นับผู้ดูแล (src/lib/staff.ts)
                     const orphanBranches = d.branches.filter((b) => !owners.some((a) => String(a.id) === String(b.ownerId)));
                     const editing = dbNameEdit?.key === d.key && dbNameEdit.field === "name";
                     const editingAccount = dbNameEdit?.key === d.key && dbNameEdit.field === "account";
@@ -1390,7 +1390,7 @@ export default function DeveloperConsolePage() {
                 <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--subtle)] border border-[var(--border)] mr-auto">
                   {([
                     ["dev", "ผู้ดูแลระบบ (dev)"],
-                    ["customer", "ลูกค้า (เจ้าของ / ลูกน้อง)"],
+                    ["customer", "ลูกค้า (เจ้าของ / ผู้ดูแล)"],
                   ] as const).map(([k, label]) => (
                     <button
                       key={k}
@@ -1464,7 +1464,7 @@ export default function DeveloperConsolePage() {
                   >
                     <option value="all">ทุกคน</option>
                     <option value="owner">เจ้าของ</option>
-                    <option value="manager">ผู้จัดการ/ลูกน้อง</option>
+                    <option value="manager">ผู้จัดการ/ผู้ดูแล</option>
                     <option value="system">ระบบอัตโนมัติ / LINE</option>
                     <option value="dev">dev ทำแทนลูกค้า</option>
                   </select>

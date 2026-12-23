@@ -19,7 +19,7 @@ export function branchLockState(
 /**
  * แพ็กเกจต่อบัญชี (ผู้ใช้กำหนด 2026-12-04): แพ็กเกจ + วันหมดอายุเป็นของ "บัญชีเจ้าของ" ใช้ร่วมกันทุกสาขา
  * จำนวนสาขาที่สร้างได้: STARTER 1 · PRO 3 · ELITE ไม่จำกัด
- * (ลูกน้อง: STARTER 0 · PRO สาขาละ 1 · ELITE ไม่จำกัด — src/lib/staff.ts)
+ * (ผู้ดูแล: STARTER 0 · PRO สาขาละ 1 · ELITE ไม่จำกัด — src/lib/staff.ts)
  */
 export const PLAN_BRANCH_LIMIT: Record<string, number> = { starter: 1, pro: 3, elite: Infinity };
 export const branchLimitOf = (plan: unknown) => PLAN_BRANCH_LIMIT[String(plan || "starter").toLowerCase()] ?? 1;

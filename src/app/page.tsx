@@ -740,7 +740,7 @@ export default function HomePage() {
 
   // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นข้อมูลการเงิน (src/lib/dev-privacy.ts) → ย้ายไปหน้าผังห้อง
   const financeHidden = isFinanceHidden(currentUser);
-  /** หน้าแรกที่บัญชีนี้เข้าได้ (ลูกน้องที่จำกัดหน้า · dev ไม่เห็นหน้าการเงิน) */
+  /** หน้าแรกที่บัญชีนี้เข้าได้ (ผู้ดูแลที่จำกัดหน้า · dev ไม่เห็นหน้าการเงิน) */
   const staffHomeTab = () => {
     const allowed = currentUser?.allowedTabs;
     const ok = (t: string) => staffCanOpenTab(allowed, t) && !(financeHidden && FINANCE_TABS.includes(t));
@@ -753,7 +753,7 @@ export default function HomePage() {
   }, [financeHidden, currentTab, syncNavigation]);
 
   // ---------- แพ็กเกจหมดอายุ / หมดทดลอง = ล็อกทั้งหมด (ผู้ใช้กำหนด 2026-12-03) ----------
-  // เจ้าของ → เข้าได้แค่หน้า "แพ็กเกจ & อัปเกรด" · ลูกน้อง / dev → หน้าแจ้งว่าล็อก · ข้อมูลไม่หาย
+  // เจ้าของ → เข้าได้แค่หน้า "แพ็กเกจ & อัปเกรด" · ผู้ดูแล / dev → หน้าแจ้งว่าล็อก · ข้อมูลไม่หาย
   const [planStatus, setPlanStatus] = useState<{
     isOwner: boolean;
     branches: { id: string; name: string; plan: string; expiresAt: string | null; locked: boolean; trial: boolean }[];
@@ -926,10 +926,10 @@ export default function HomePage() {
   // ประเภทการเช่าของสาขา: เมนูของแบบที่ไม่ได้ใช้ถูกซ่อน (ผู้ใช้ขอ 2026-12-04)
   const rentalHidden = rentalHiddenTabs(branchSettings.rentalMode);
   const canOpenTab = (tab: string) => staffCanOpenTab(allowedTabs, tab) && !rentalHidden.includes(tab);
-  // ลูกน้องที่ไม่มีสิทธิ์หน้าตั้งค่า → ไม่บังคับตั้งค่าให้ครบ (เจ้าของต้องทำเอง)
+  // ผู้ดูแลที่ไม่มีสิทธิ์หน้าตั้งค่า → ไม่บังคับตั้งค่าให้ครบ (เจ้าของต้องทำเอง)
   const setupIncompleteStep =
     isLoading || planLocked || !canOpenTab("settings") ? null : firstIncompleteStep(branchSettings, setupRequireBank);
-  // ลูกน้อง: อยู่หน้าที่ไม่ได้รับสิทธิ์ → ย้ายไปหน้าแรกที่เข้าได้ (ผู้ใช้ขอ 2026-12-04)
+  // ผู้ดูแล: อยู่หน้าที่ไม่ได้รับสิทธิ์ → ย้ายไปหน้าแรกที่เข้าได้ (ผู้ใช้ขอ 2026-12-04)
   useEffect(() => {
     if (planLocked || isBranchSelectorOpen || isLoading) return;
     if (!staffCanOpenTab(allowedTabs, currentTab)) syncNavigation(staffHomeTab(), false, false);
@@ -3875,7 +3875,7 @@ export default function HomePage() {
             handleTabChange("tenant-new");
           }}
           onOpenAddRoom={() => setIsAddRoomOpen(true)}
-          // ลูกน้องกดรีเซ็ตระบบไม่ได้ (src/lib/staff.ts)
+          // ผู้ดูแลกดรีเซ็ตระบบไม่ได้ (src/lib/staff.ts)
           onClearAllData={currentUser?.permissions?.canResetSystem === false ? undefined : handleClearAllData}
           activeViewTitle={getActiveViewTitle()}
           totalRooms={rooms.length}
@@ -3913,7 +3913,7 @@ export default function HomePage() {
           {/* (เอาแถบสถานะ Supabase / ดูข้อมูล Database / สำรอง JSON / ซิงค์สด ออก 2026-12-22 — ผู้ใช้ขอ) */}
 
           {/* VIEW: Executive Dashboard */}
-          {/* แพ็กเกจหมดอายุ: แถบเตือน (เจ้าของ อยู่หน้าซื้อ) / หน้าแจ้งล็อก (ลูกน้อง / dev) */}
+          {/* แพ็กเกจหมดอายุ: แถบเตือน (เจ้าของ อยู่หน้าซื้อ) / หน้าแจ้งล็อก (ผู้ดูแล / dev) */}
           {planLocked && canBuyPlan && (
             <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-700 dark:text-rose-400">
               🔒 สาขา <b>{branchPlan?.name}</b>{" "}
@@ -4377,7 +4377,7 @@ export default function HomePage() {
           )}
 
           {/* VIEW: Settings */}
-          {/* VIEW: ซื้อแพ็กเกจ (เจ้าของเท่านั้น — ลูกน้อง/dev ไม่เห็น) */}
+          {/* VIEW: ซื้อแพ็กเกจ (เจ้าของเท่านั้น — ผู้ดูแล/dev ไม่เห็น) */}
           {currentTab === "billing" && !financeHidden && currentUser?.role !== "manager" && (
             <BillingView activePropertyId={property.id} />
           )}

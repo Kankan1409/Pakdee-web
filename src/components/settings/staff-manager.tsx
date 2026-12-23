@@ -8,9 +8,9 @@ import { PLAN_LABEL, staffLimitOf, STAFF_ACTIONS, STAFF_PAGES, STAFF_PAGE_IDS } 
 import { useAuth } from "@/lib/auth-context";
 
 /**
- * จัดการบัญชีลูกน้อง (เจ้าของหอเท่านั้น) — หน้า ตั้งค่าหอพัก → แท็บ "ลูกน้อง & สิทธิ์"
- * ลูกน้องเข้าสู่ระบบด้วยเบอร์โทร + รหัสผ่าน ที่หน้าเข้าสู่ระบบเดียวกับเจ้าของ
- * สิทธิ์: ทำได้ทุกอย่างในสาขาที่ดูแล ยกเว้น รีเซ็ตระบบ / แก้บัญชีธนาคาร-พร้อมเพย์ / จัดการลูกน้อง (src/lib/staff.ts)
+ * จัดการบัญชีผู้ดูแล (เจ้าของหอเท่านั้น) — หน้า ตั้งค่าหอพัก → แท็บ "ผู้ดูแล & สิทธิ์"
+ * ผู้ดูแลเข้าสู่ระบบด้วยเบอร์โทร + รหัสผ่าน ที่หน้าเข้าสู่ระบบเดียวกับเจ้าของ
+ * สิทธิ์: ทำได้ทุกอย่างในสาขาที่ดูแล ยกเว้น รีเซ็ตระบบ / แก้บัญชีธนาคาร-พร้อมเพย์ / จัดการผู้ดูแล (src/lib/staff.ts)
  */
 
 interface StaffRow {
@@ -41,7 +41,7 @@ type FormState = {
   pages: string[];
   perms: string[];
 };
-// ค่าเริ่มต้นลูกน้องใหม่: งานหน้าหอ — ไม่เห็นแดชบอร์ดยอดเงิน / บัญชีรายรับ-รายจ่าย / บรอดแคสต์ / ตั้งค่า
+// ค่าเริ่มต้นผู้ดูแลใหม่: งานหน้าหอ — ไม่เห็นแดชบอร์ดยอดเงิน / บัญชีรายรับ-รายจ่าย / บรอดแคสต์ / ตั้งค่า
 const DEFAULT_STAFF_PAGES = ["room-grid", "daily", "meter", "invoices", "slips", "receipts", "tenants", "leases", "checkout", "cleaning", "repairs"];
 const emptyForm = (): FormState => ({ name: "", phone: "", password: "", all: true, branches: [], pages: DEFAULT_STAFF_PAGES, perms: [] });
 const pagesText = (pages?: string[] | null) =>
@@ -75,7 +75,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
     if (isOwner) void load();
   }, [isOwner, load]);
 
-  /** โควตาลูกน้องของสาขา (ไม่นับคนที่กำลังแก้) — STARTER 0 · PRO 1 · ELITE ไม่จำกัด */
+  /** โควตาผู้ดูแลของสาขา (ไม่นับคนที่กำลังแก้) — STARTER 0 · PRO 1 · ELITE ไม่จำกัด */
   const quotaOf = (b: BranchOpt, exceptId?: string) => {
     const limit = staffLimitOf(b.plan);
     const used = staff.filter(
@@ -85,9 +85,9 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
   };
   const quotaText = (b: BranchOpt, exceptId?: string) => {
     const q = quotaOf(b, exceptId);
-    if (q.limit === 0) return `${q.plan} — เพิ่มลูกน้องไม่ได้`;
+    if (q.limit === 0) return `${q.plan} — เพิ่มผู้ดูแลไม่ได้`;
     if (q.limit === Infinity) return `${q.plan} — ไม่จำกัด (มี ${q.used} คน)`;
-    return `${q.plan} — ลูกน้อง ${q.used}/${q.limit} คน`;
+    return `${q.plan} — ผู้ดูแล ${q.used}/${q.limit} คน`;
   };
 
   const branchLabel = (ids: string[]) =>
@@ -103,7 +103,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
       return;
     }
     if (form.pages.length === 0) {
-      setFormError("เลือกหน้าที่ให้ลูกน้องเข้าได้อย่างน้อย 1 หน้า");
+      setFormError("เลือกหน้าที่ให้ผู้ดูแลเข้าได้อย่างน้อย 1 หน้า");
       return;
     }
     setBusy(true);
@@ -122,7 +122,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
         await DatabaseService.logActivity(
           "UPDATE",
           "SETTINGS",
-          `แก้ไขบัญชีลูกน้อง ${form.name} (${form.id}): สาขาที่ดูแล ${branchLabel(branchIds)} · หน้าที่เข้าได้ ${pageLabels(form.pages)}${form.perms.length ? ` · สิทธิ์เพิ่ม: ${permLabels(form.perms)}` : ""}${form.password ? " · เปลี่ยนรหัสผ่าน" : ""}`,
+          `แก้ไขบัญชีผู้ดูแล ${form.name} (${form.id}): สาขาที่ดูแล ${branchLabel(branchIds)} · หน้าที่เข้าได้ ${pageLabels(form.pages)}${form.perms.length ? ` · สิทธิ์เพิ่ม: ${permLabels(form.perms)}` : ""}${form.password ? " · เปลี่ยนรหัสผ่าน" : ""}`,
           undefined,
           { audit: true, entityId: form.id }
         );
@@ -131,7 +131,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
         await DatabaseService.logActivity(
           "CREATE",
           "SETTINGS",
-          `เพิ่มบัญชีลูกน้อง ${form.name} (${r.id}) เบอร์ ${form.phone}: สาขาที่ดูแล ${branchLabel(branchIds)} · หน้าที่เข้าได้ ${pageLabels(form.pages)}${form.perms.length ? ` · สิทธิ์เพิ่ม: ${permLabels(form.perms)}` : ""}`,
+          `เพิ่มบัญชีผู้ดูแล ${form.name} (${r.id}) เบอร์ ${form.phone}: สาขาที่ดูแล ${branchLabel(branchIds)} · หน้าที่เข้าได้ ${pageLabels(form.pages)}${form.perms.length ? ` · สิทธิ์เพิ่ม: ${permLabels(form.perms)}` : ""}`,
           undefined,
           { audit: true, entityId: r.id }
         );
@@ -150,7 +150,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
     if (!window.confirm(next ? `เปิดบัญชี ${s.name} ให้เข้าใช้งานได้อีกครั้ง?` : `ปิดบัญชี ${s.name}? (เข้าสู่ระบบไม่ได้ ข้อมูลไม่หาย)`)) return;
     try {
       await requestStaff("update", { staffId: s.id, active: next });
-      await DatabaseService.logActivity("UPDATE", "SETTINGS", `${next ? "เปิด" : "ปิด"}บัญชีลูกน้อง ${s.name} (${s.id})`, undefined, {
+      await DatabaseService.logActivity("UPDATE", "SETTINGS", `${next ? "เปิด" : "ปิด"}บัญชีผู้ดูแล ${s.name} (${s.id})`, undefined, {
         audit: true,
         entityId: s.id,
       });
@@ -165,7 +165,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
     const myBank = Boolean(currentUser?.permissions?.canEditBankSettings);
     return (
       <div className="space-y-3 max-w-2xl text-xs">
-        <h3 className="text-sm font-bold text-[var(--foreground)] border-b border-[var(--border)] pb-2">สิทธิ์ของบัญชีคุณ (ลูกน้อง)</h3>
+        <h3 className="text-sm font-bold text-[var(--foreground)] border-b border-[var(--border)] pb-2">สิทธิ์ของบัญชีคุณ (ผู้ดูแล)</h3>
         <div className="p-3 rounded-xl bg-[var(--subtle)] border border-[var(--border)] space-y-1">
           <div>✅ หน้าที่เข้าได้: {myPages ? pageLabels(myPages) : "ทุกหน้า"}</div>
           <div>{myBank ? "✅ แก้บัญชีธนาคาร/พร้อมเพย์ได้" : "🚫 แก้บัญชีธนาคาร/พร้อมเพย์ไม่ได้"}</div>
@@ -174,7 +174,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
               ? "✅ เปลี่ยนประเภทการเช่าของสาขาได้"
               : "🚫 เปลี่ยนประเภทการเช่าของสาขาไม่ได้"}
           </div>
-          <div>🚫 ปุ่มรีเซ็ตระบบ · จัดการบัญชีลูกน้อง · แพ็กเกจ — เฉพาะเจ้าของ</div>
+          <div>🚫 ปุ่มรีเซ็ตระบบ · จัดการบัญชีผู้ดูแล · แพ็กเกจ — เฉพาะเจ้าของ</div>
           <div className="text-[var(--muted)]">ทุกการแก้ไขถูกบันทึกไว้ว่าใครทำ</div>
         </div>
       </div>
@@ -188,7 +188,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
     <div className="space-y-4 max-w-3xl">
       <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
         <h3 className="text-sm font-bold text-[var(--foreground)] flex items-center gap-2">
-          <Users className="w-4 h-4" /> บัญชีลูกน้อง ({staff.length})
+          <Users className="w-4 h-4" /> บัญชีผู้ดูแล ({staff.length})
         </h3>
         <div className="flex items-center gap-2">
           <button type="button" onClick={load} className="p-2 rounded-xl border border-[var(--border)] text-[var(--muted)] cursor-pointer" title="รีเฟรช">
@@ -202,18 +202,18 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-bold cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> เพิ่มลูกน้อง
+            <Plus className="w-4 h-4" /> เพิ่มผู้ดูแล
           </button>
         </div>
       </div>
 
       <div className="p-3 rounded-xl bg-blue-500/5 border border-blue-500/20 text-[11px] text-[var(--muted)] space-y-0.5">
-        <div>• ลูกน้องเข้าสู่ระบบที่หน้าเดียวกับเจ้าของ ด้วย <b>เบอร์โทร + รหัสผ่าน</b> ที่ตั้งให้</div>
-        <div>• เลือกได้ว่าลูกน้องแต่ละคน <b>เห็น/เข้าหน้าไหนได้บ้าง</b> (กด "แก้ไข") — หน้าที่ไม่ได้เลือกจะไม่ขึ้นในเมนูของลูกน้อง</div>
-        <div>• <b>รีเซ็ตระบบ</b> · <b>จัดการลูกน้อง</b> · <b>แพ็กเกจ</b> เป็นของเจ้าของเท่านั้น · แก้บัญชีธนาคาร/พร้อมเพย์ เปิดให้ได้รายคน</div>
-        <div>• ทุกการแก้ไขบันทึกไว้ว่าใครทำ (เจ้าของ หรือ ลูกน้องคนไหน)</div>
+        <div>• ผู้ดูแลเข้าสู่ระบบที่หน้าเดียวกับเจ้าของ ด้วย <b>เบอร์โทร + รหัสผ่าน</b> ที่ตั้งให้</div>
+        <div>• เลือกได้ว่าผู้ดูแลแต่ละคน <b>เห็น/เข้าหน้าไหนได้บ้าง</b> (กด "แก้ไข") — หน้าที่ไม่ได้เลือกจะไม่ขึ้นในเมนูของผู้ดูแล</div>
+        <div>• <b>รีเซ็ตระบบ</b> · <b>จัดการผู้ดูแล</b> · <b>แพ็กเกจ</b> เป็นของเจ้าของเท่านั้น · แก้บัญชีธนาคาร/พร้อมเพย์ เปิดให้ได้รายคน</div>
+        <div>• ทุกการแก้ไขบันทึกไว้ว่าใครทำ (เจ้าของ หรือ ผู้ดูแลคนไหน)</div>
         <div>
-          • จำนวนลูกน้องตามแพ็กเกจของสาขา: <b>STARTER</b> เพิ่มไม่ได้ · <b>PRO</b> สาขาละ 1 คน · <b>ELITE</b> ไม่จำกัด
+          • จำนวนผู้ดูแลตามแพ็กเกจของสาขา: <b>STARTER</b> เพิ่มไม่ได้ · <b>PRO</b> สาขาละ 1 คน · <b>ELITE</b> ไม่จำกัด
         </div>
         {branches.length > 0 && (
           <div className="pt-1 flex flex-wrap gap-1.5">
@@ -244,7 +244,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
             {staff.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-3 py-6 text-center text-[var(--muted)]">
-                  {loading ? "กำลังโหลด..." : "ยังไม่มีบัญชีลูกน้อง — กด \"เพิ่มลูกน้อง\""}
+                  {loading ? "กำลังโหลด..." : "ยังไม่มีบัญชีผู้ดูแล — กด \"เพิ่มผู้ดูแล\""}
                 </td>
               </tr>
             ) : (
@@ -311,13 +311,13 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
           <div className="bg-[var(--card)] w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-[var(--border)] shadow-2xl p-6 space-y-4 text-xs">
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
-              <h4 className="text-sm font-bold">{form.id ? `แก้ไขบัญชีลูกน้อง ${form.id}` : "เพิ่มบัญชีลูกน้อง"}</h4>
+              <h4 className="text-sm font-bold">{form.id ? `แก้ไขบัญชีผู้ดูแล ${form.id}` : "เพิ่มบัญชีผู้ดูแล"}</h4>
               <button type="button" onClick={() => setForm(null)} className="p-1 rounded-lg text-[var(--muted)] cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <label className="block space-y-1">
-              <span className="font-semibold">ชื่อลูกน้อง *</span>
+              <span className="font-semibold">ชื่อผู้ดูแล *</span>
               <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={input} placeholder="เช่น สมชาย (แม่บ้าน)" />
             </label>
             <label className="block space-y-1">
@@ -435,7 +435,7 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
                   </label>
                 ))}
               </div>
-              <div className="text-[10px] text-[var(--muted)]">มีผลเมื่อลูกน้องเข้าสู่ระบบครั้งถัดไป</div>
+              <div className="text-[10px] text-[var(--muted)]">มีผลเมื่อผู้ดูแลเข้าสู่ระบบครั้งถัดไป</div>
             </div>
 
             {formError && <div className="text-rose-600 font-semibold">{formError}</div>}

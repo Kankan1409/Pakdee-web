@@ -13,7 +13,7 @@ export function buildSessionForAccount(
   const isOwner = (account.role || "owner") === "owner";
   const staff = parseStaffTags(account.assigned_branch_ids);
   const owner = isOwner ? null : allAccounts.find((u) => String(u.id) === staff.ownerId);
-  if (!isOwner && !owner) return { error: "ไม่พบบัญชีเจ้าของของลูกน้องคนนี้" };
+  if (!isOwner && !owner) return { error: "ไม่พบบัญชีเจ้าของของผู้ดูแลคนนี้" };
   const dataDb = isOwner ? account.data_db : owner?.data_db;
   const name = String(account.full_name || "");
   return {

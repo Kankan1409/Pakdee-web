@@ -213,7 +213,7 @@ export function Sidebar({
           label: "ตั้งค่าหอพัก & LINE OA",
           icon: Settings,
         },
-        // ซื้อแพ็กเกจ: เจ้าของเท่านั้น (ลูกน้องไม่เห็น · dev ไม่เห็นเพราะเป็นเรื่องเงิน)
+        // ซื้อแพ็กเกจ: เจ้าของเท่านั้น (ผู้ดูแลไม่เห็น · dev ไม่เห็นเพราะเป็นเรื่องเงิน)
         ...(currentUser?.role === "manager"
           ? []
           : [
@@ -376,7 +376,7 @@ export function Sidebar({
         {navGroups
           // dev เข้าบัญชีลูกค้าแทน = ไม่เห็นเมนูการเงิน (src/lib/dev-privacy.ts)
           .map((g) => (isFinanceHidden(currentUser) ? { ...g, items: g.items.filter((i) => !FINANCE_TABS.includes(i.id)) } : g))
-          // ลูกน้อง: เห็นเฉพาะหน้าที่เจ้าของเลือกให้ (src/lib/staff.ts)
+          // ผู้ดูแล: เห็นเฉพาะหน้าที่เจ้าของเลือกให้ (src/lib/staff.ts)
           .map((g) => ({ ...g, items: g.items.filter((i) => staffCanOpenTab(currentUser?.allowedTabs, i.id) && !hiddenTabs.includes(i.id)) }))
           // แพ็กเกจหมดอายุ: ซ่อนทุกเมนู ยกเว้น "แพ็กเกจ & อัปเกรด"
           .map((g) => (planLocked ? { ...g, items: g.items.filter((i) => i.id === "billing") } : g))
