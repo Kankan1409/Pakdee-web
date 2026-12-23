@@ -24,6 +24,7 @@ import { formatCurrency, formatDateThai, localDateISO } from "@/lib/utils";
 import { isDateAfter, isValidThaiPhone, formatThaiPhone } from "@/lib/validators";
 import { applyPetSmokeRules, contractRuleList, numberToThaiBahtText, petSmokeRuleList, STANDARD_14_CLAUSES } from "@/components/contracts/contract-print-view";
 import { requestContractSign } from "@/lib/payment-slips-client";
+import { activeContractForRoom } from "@/lib/room-occupancy";
 import { ReviseContractModal, describeContractChanges } from "@/components/contracts/revise-contract-modal";
 import { roomAllowsMonthly } from "@/lib/rental-mode";
 
@@ -303,6 +304,14 @@ export function ContractManagementView({
         setErrorMessage("เบอร์โทรศัพท์ไม่ถูกต้อง (ต้องเป็น 10 หลัก ขึ้นต้นด้วย 0)");
         return;
       }
+    }
+    // ห้องนี้ยังมีสัญญาใช้งานอยู่ → ห้ามทำซ้ำ (ผังห้องอาจขึ้นว่างเพราะข้อมูลห้องถูกทับ — 2026-12-23)
+    const existingActive = activeContractForRoom({ roomNumber, propertyId: rooms.find((r) => r.roomNumber === roomNumber)?.propertyId }, contracts);
+    if (existingActive) {
+      setErrorMessage(
+        `ห้อง ${roomNumber} ยังมีสัญญาใช้งานอยู่ (${existingActive.contractNumber} · ${existingActive.tenantName}) — ให้ทำย้ายออกหรือยกเลิกสัญญาเดิมก่อน`
+      );
+      return;
     }
     if (!isDateAfter(endDate, startDate)) {
       setErrorMessage("วันสิ้นสุดสัญญาต้องอยู่หลังวันเริ่มต้นสัญญา");
@@ -694,11 +703,11 @@ export function ContractManagementView({
                     onChange={(e) => handleRoomChange(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
                   >
-                    {rooms.filter((r) => r.status === "vacant" && !r.currentTenant && roomAllowsMonthly(r, rentalMode)).length === 0 ? (
+                    {rooms.filter((r) => r.status === "vacant" && !r.currentTenant && roomAllowsMonthly(r, rentalMode) && !activeContractForRoom(r, contracts)).length === 0 ? (
                       <option value="" disabled>-- ไม่มีห้องว่างสำหรับทำสัญญา (ทุกห้องมีผู้เช่าหรือรอทำความสะอาด) --</option>
                     ) : (
                       rooms
-                        .filter((r) => r.status === "vacant" && !r.currentTenant && roomAllowsMonthly(r, rentalMode))
+                        .filter((r) => r.status === "vacant" && !r.currentTenant && roomAllowsMonthly(r, rentalMode) && !activeContractForRoom(r, contracts))
                         .map((r) => (
                           <option key={r.id} value={r.roomNumber}>
                             ห้อง {r.roomNumber} ({r.type}) — [ห้องว่าง ✨]

@@ -48,6 +48,7 @@ import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
 import { firstIncompleteStep } from "@/lib/branch-setup";
 import { staffCanOpenTab } from "@/lib/staff";
 import { rentalHiddenTabs, hasDaily, hasMonthly, roomAllowsDaily, roomAllowsMonthly } from "@/lib/rental-mode";
+import { activeContractForRoom, orphanedOccupant, type OrphanedOccupant } from "@/lib/room-occupancy";
 import { bestPlan, branchLimitOf } from "@/lib/plan-rules";
 import { BillingView } from "@/components/billing/billing-view";
 import { isInvoiceSeries } from "@/lib/invoice-number";
@@ -2854,7 +2855,56 @@ export default function HomePage() {
   };
 
   // Handler: Add Contract (Branch-Isolated & Room Synchronized)
+  // ห้องที่ผังขึ้นว่างแต่ยังมีสัญญาใช้งานอยู่ (2026-12-23) — แสดงแถบเตือน + ปุ่มผูกผู้เช่ากลับเข้าห้อง
+  const roomOrphans = React.useMemo(
+    () =>
+      isLoading
+        ? []
+        : (rooms
+            .map((r) => orphanedOccupant(r, tenants, contracts))
+            .filter(Boolean) as OrphanedOccupant[]),
+    [isLoading, rooms, tenants, contracts]
+  );
+  const handleRelinkOrphan = (o: OrphanedOccupant) => {
+    if (!o.tenant) return;
+    const tenant = o.tenant;
+    globalPopup.warning(
+      `ผูก${tenant.fullName} กลับเข้าห้อง ${o.room.roomNumber}?`,
+      `ห้องจะกลับเป็น "มีผู้เช่า" ตามสัญญา ${o.contract.contractNumber} (ไม่สร้างผู้เช่า/สัญญาใหม่ ประวัติเดิมอยู่ครบ)`,
+      async () => {
+        try {
+          const ok = await DatabaseService.assignTenantToRoom(
+            tenant.id,
+            o.room.id,
+            o.contract.endDate || undefined,
+            o.contract.startDate || undefined
+          );
+          if (!ok) throw new Error("ไม่พบผู้เช่าในทะเบียน");
+          await DatabaseService.logActivity(
+            "UPDATE",
+            "ROOM",
+            `ผูกผู้เช่ากลับเข้าห้อง ${o.room.roomNumber}: ${tenant.fullName} (สัญญา ${o.contract.contractNumber}) — ผังห้องไม่ตรงกับสัญญา`,
+            property.id
+          );
+          setRooms(await DatabaseService.getRooms(property.id));
+          showToast(`ผูก${tenant.fullName} กลับเข้าห้อง ${o.room.roomNumber} แล้ว`, "success");
+        } catch (e: any) {
+          showToast("ผูกผู้เช่ากลับเข้าห้องไม่สำเร็จ: " + (e?.message || e), "error");
+        }
+      },
+      "ยกเลิก"
+    );
+  };
+
   const handleAddContract = async (newContract: Omit<ContractItem, "id" | "createdAt" | "contractNumber">) => {
+    const dupActive = activeContractForRoom({ roomNumber: newContract.roomNumber, propertyId: property.id }, contracts);
+    if (dupActive) {
+      globalPopup.error(
+        "ห้องนี้ยังมีสัญญาใช้งานอยู่",
+        `ห้อง ${newContract.roomNumber} มีสัญญา ${dupActive.contractNumber} ของ${dupActive.tenantName} ใช้งานอยู่ — ระบบไม่ได้บันทึกสัญญาใหม่`
+      );
+      return;
+    }
     const item = await DatabaseService.addContract({
       ...newContract,
       propertyId: property.id,
@@ -3028,6 +3078,16 @@ export default function HomePage() {
     additionalRules?: string[];
     clauses?: import("@/types/dormitory").ContractClause[];
   }) => {
+    // ห้องนี้ยังมีสัญญาใช้งานอยู่ (ผังอาจขึ้นว่างเพราะข้อมูลห้องถูกทับ) → ห้ามลงทะเบียนซ้ำ (2026-12-23)
+    const regRoom = rooms.find((r) => r.id === tenantData.roomId);
+    const regActive = regRoom && !regRoom.currentTenant ? activeContractForRoom(regRoom, contracts) : undefined;
+    if (regActive) {
+      globalPopup.error(
+        "ห้องนี้ยังมีสัญญาใช้งานอยู่",
+        `ห้อง ${regRoom!.roomNumber} มีสัญญา ${regActive.contractNumber} ของ${regActive.tenantName} ใช้งานอยู่ — ระบบไม่ได้บันทึก\nถ้าผู้เช่าเดิมยังพักอยู่ ให้กด "ผูกผู้เช่ากลับเข้าห้อง" ที่ผังห้อง · ถ้าย้ายออกแล้ว ให้ทำย้ายออกก่อน`
+      );
+      return;
+    }
     // 1. Create Tenant in Database
     const createdTenant = await DatabaseService.createTenant({
       tenantType: "monthly",
@@ -4052,6 +4112,34 @@ export default function HomePage() {
           {/* VIEW: Room Grid Matrix */}
           {currentTab === "room-grid" && (
             <div className="space-y-6">
+              {roomOrphans.length > 0 && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 px-4 py-3 space-y-2">
+                  <div className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                    ⚠ ผังห้องไม่ตรงกับสัญญา {roomOrphans.length} ห้อง
+                  </div>
+                  <p className="text-xs text-amber-800/80 dark:text-amber-300/80">
+                    ห้องเหล่านี้ขึ้นว่างในผัง แต่ยังมีสัญญาใช้งานอยู่ (ข้อมูลห้องอาจถูกเขียนทับ) — ระบบไม่ให้ทำสัญญา/ลงทะเบียนซ้ำจนกว่าจะแก้
+                  </p>
+                  {roomOrphans.map((o) => (
+                    <div key={o.room.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/70 dark:bg-black/20 px-3 py-2 text-xs">
+                      <span className="text-[var(--foreground)]">
+                        <b>ห้อง {o.room.roomNumber}</b> · สัญญา {o.contract.contractNumber} · {o.contract.tenantName} ({o.contract.startDate} – {o.contract.endDate || "ไม่มีกำหนด"})
+                      </span>
+                      {o.tenant ? (
+                        <button
+                          type="button"
+                          onClick={() => handleRelinkOrphan(o)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+                        >
+                          ผูกผู้เช่ากลับเข้าห้อง
+                        </button>
+                      ) : (
+                        <span className="text-amber-700 dark:text-amber-300">ไม่พบผู้เช่าในทะเบียน — ตรวจสัญญานี้ที่หน้าสัญญาเช่า</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               <OverviewMetrics
                 rooms={rooms}
                 rentalMode={branchSettings.rentalMode}
@@ -4248,7 +4336,7 @@ export default function HomePage() {
           {/* VIEW: Tenant Registration Full-Page View */}
           {currentTab === "tenant-new" && (
             <TenantRegistrationView
-              rooms={rooms.filter((r) => r.currentTenant || roomAllowsMonthly(r, branchSettings.rentalMode))}
+              rooms={rooms.filter((r) => r.currentTenant || (roomAllowsMonthly(r, branchSettings.rentalMode) && !activeContractForRoom(r, contracts)))}
               initialRoomId={initialAddTenantRoomId}
               existingTenants={tenants}
               propertyName={property.name}
@@ -4664,7 +4752,7 @@ export default function HomePage() {
           setIsAddTenantOpen(false);
           setInitialAddTenantRoomId(undefined);
         }}
-        rooms={rooms.filter((r) => r.currentTenant || roomAllowsMonthly(r, branchSettings.rentalMode))}
+        rooms={rooms.filter((r) => r.currentTenant || (roomAllowsMonthly(r, branchSettings.rentalMode) && !activeContractForRoom(r, contracts)))}
         initialRoomId={initialAddTenantRoomId}
         existingTenants={tenants}
         onAddTenant={handleAddTenantComplete}
