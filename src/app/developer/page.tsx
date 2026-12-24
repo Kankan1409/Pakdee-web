@@ -1,5 +1,6 @@
 "use client";
 
+import { setSessionToken } from "@/lib/account-auth";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -524,7 +525,7 @@ export default function DeveloperConsolePage() {
     try {
       const r = await callDev({ code, action: "impersonate", accountId: a.id });
       localStorage.setItem("pakdee_auth_session_v1", JSON.stringify(r.session));
-      localStorage.setItem("pakdee_user_password", r.token);
+      setSessionToken(r.token);
       window.open("/branches", "_blank");
     } catch (e: any) {
       window.alert(`เข้าบัญชีไม่ได้: ${e.message}`);

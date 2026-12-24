@@ -221,7 +221,7 @@ export function LoginView() {
               <div className="mb-5 p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2">
                 <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="flex-1 leading-snug">
-                  เซสชันของคุณหมดอายุเนื่องจากไม่มีการใช้งานเกิน 15 นาที กรุณาเข้าสู่ระบบใหม่อีกครั้ง
+                  หมดเวลาเข้าใช้งาน (ไม่ได้ใช้งานเกิน 15 นาที หรือรหัสผ่านถูกเปลี่ยน) กรุณาเข้าสู่ระบบใหม่
                 </div>
               </div>
             )}

@@ -3,7 +3,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 /** โหลดโค้ดจริงพร้อม import "@/…" ต่อเนื่อง · now = เวลาปัจจุบันจำลอง */
-function loadApp(file, mocks, now) {
+function loadApp(file, mocks, now, env = {}) {
   class FakeDate extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
     static now() { return new Date(now).getTime(); }
@@ -18,7 +18,7 @@ function loadApp(file, mocks, now) {
     });
     vm.runInNewContext(outputText, {
       module, exports: module.exports, Date: FakeDate, Intl, Buffer, URL, setTimeout, clearTimeout, setInterval, clearInterval,
-      process: { env: {} }, console: { log() {}, warn() {}, error() {}, info() {} },
+      process: { env }, console: { log() {}, warn() {}, error() {}, info() {} },
       fetch: async () => { throw new Error('no network in tests'); },
       require: (name) => {
         if (mocks[name]) return mocks[name];

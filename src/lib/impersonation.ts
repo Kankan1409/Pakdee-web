@@ -1,11 +1,10 @@
 // ใช้ฝั่งเซิร์ฟเวอร์เท่านั้น — dev เข้าบัญชีลูกค้าแทน (หน้าผู้ดูแลระบบ → "เข้าบัญชีนี้")
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { passwordMatches } from "@/lib/password";
 
 /**
  * กุญแจชั่วคราว (ไม่ใช้/ไม่เปิดเผยรหัสผ่านจริงของลูกค้า):
  *   "imp:" + base64url(JSON {u: บัญชี, d: ชื่อ dev, e: หมดอายุ}) + "." + HMAC-SHA256
- * เบราว์เซอร์เก็บแทนรหัสผ่าน (pakdee_user_password) แล้วส่งไปกับ Basic auth ของ API เดิม
+ * เบราว์เซอร์เก็บเป็นกุญแจเข้าใช้งาน (src/lib/account-auth.ts) แล้วส่งไปกับ Basic auth ของ API เดิม
  * กุญแจลงนามด้วย IMPERSONATION_SECRET (ไม่มี = สร้างจาก service key ของฐานหลัก) · อายุ 8 ชั่วโมง
  */
 
@@ -49,16 +48,4 @@ export function verifyImpersonationToken(token: unknown): { accountId: string; d
   } catch {
     return null;
   }
-}
-
-/**
- * รหัสที่เบราว์เซอร์ส่งมา (Basic auth) ใช้ได้กับบัญชีนี้ไหม:
- * รหัสผ่านจริง (แท็ก pwd:) หรือ กุญแจ dev ที่ออกให้บัญชีนี้
- */
-export function accountSecretMatches(accountId: string, storedPassword: string, given: string): boolean {
-  if (given.startsWith(IMPERSONATION_PREFIX)) {
-    const v = verifyImpersonationToken(given);
-    return Boolean(v && v.accountId === String(accountId));
-  }
-  return passwordMatches(storedPassword, given);
 }

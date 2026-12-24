@@ -804,10 +804,9 @@ export default function HomePage() {
   const loadPlanStatus = useCallback(async (): Promise<PlanStatusData | null> => {
     if (!currentUser?.id) return null;
     try {
-      const password = localStorage.getItem("pakdee_user_password");
-      if (!password) return null;
-      const encoded = btoa(Array.from(new TextEncoder().encode(`${currentUser.id}:${password}`), (b) => String.fromCharCode(b)).join(""));
-      const res = await fetch("/api/plan-status", { method: "POST", headers: { Authorization: `Basic ${encoded}` }, cache: "no-store" });
+      const auth = accountAuthHeader();
+      if (!auth.Authorization) return null;
+      const res = await fetch("/api/plan-status", { method: "POST", headers: auth, cache: "no-store" });
       const data = await res.json().catch(() => null);
       if (!data?.ok) return null;
       return { isOwner: Boolean(data.isOwner), branches: data.branches || [], account: data.account };

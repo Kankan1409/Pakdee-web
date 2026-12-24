@@ -11,6 +11,7 @@ function setup(rows, dbs = ['main']) {
     select: async () => ({ data: rows, error: null }),
     update: (patch) => ({ eq: async (_, id) => { Object.assign(rows.find((r) => r.id === id), patch); return { error: null }; } }),
     insert: async (row) => { rows.push(row); return { error: null }; },
+    upsert: async () => ({ error: null }),
   };
   return loadApp('src/lib/accounts-server.ts', {
     '@supabase/supabase-js': { createClient: () => ({ from: () => table }) },
@@ -18,7 +19,7 @@ function setup(rows, dbs = ['main']) {
       MAIN_DB_KEY: 'main', getDbConfig: () => ({ url: 'https://example.test' }), serviceKeyFor: () => 'k',
       isReleasedDb: (v) => String(v || '').startsWith('released:'), listDatabases: () => dbs.map((key) => ({ key })),
     },
-  }, NOW);
+  }, NOW, { SUPABASE_SERVICE_ROLE_KEY: 'k' });
 }
 const owner = (extra = {}) => ({ id: 'U0001', full_name: 'เจ้าของ', phone: '081-111-1111', email: 'a@b.co', role: 'owner', is_active: true, data_db: null, assigned_branch_ids: ['all', 'pwd:secret1'], ...extra });
 const staff = (extra = {}) => ({ id: 'U0002', full_name: 'ผู้ดูแล', phone: '0822222222', email: '', role: 'manager', is_active: true, assigned_branch_ids: ['P0001', 'page:meter', 'owner:U0001', 'pwd:secret2'], ...extra });

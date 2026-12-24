@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isReleasedDb, MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
-import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { accountSecretValid, readBasicAuth } from "@/lib/account-session";
 import { parseStaffTags } from "@/lib/staff";
 import { applyExpiredPlans, getBillingConfig, ownerAccountStatus, PaidPlan, Period, service } from "@/lib/billing";
 import { payPlanWithSlip } from "@/lib/billing-pay";
@@ -23,19 +24,15 @@ const PLANS: PaidPlan[] = ["starter", "pro", "elite"];
 const PERIODS: Period[] = ["monthly", "yearly"];
 
 async function authenticate(req: NextRequest) {
-  const header = req.headers.get("authorization") || "";
-  if (!header.startsWith("Basic ")) return { error: "กรุณาเข้าสู่ระบบใหม่" };
-  const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
-  const split = decoded.indexOf(":");
-  if (split < 1) return { error: "กรุณาเข้าสู่ระบบใหม่" };
-  const userId = decoded.slice(0, split);
-  const secret = decoded.slice(split + 1);
+  const basic = readBasicAuth(req);
+  if (!basic) return { error: "กรุณาเข้าสู่ระบบใหม่" };
+  const { userId, secret } = basic;
   const main = service(MAIN_DB_KEY);
   if (!main) return { error: "ระบบยังไม่พร้อม" };
   const { data: user } = await main.from("user_profiles").select("*").eq("id", userId).maybeSingle();
   if (!user || isReleasedDb(user.data_db)) return { error: "กรุณาเข้าสู่ระบบใหม่" };
   if (secret.startsWith(IMPERSONATION_PREFIX)) return { error: "ผู้ดูแลระบบที่เข้าบัญชีแทน ดู/ซื้อแพ็กเกจของลูกค้าไม่ได้" };
-  if (user.is_active !== true || !accountSecretMatches(String(user.id), parseStaffTags(user.assigned_branch_ids).password, secret)) {
+  if (user.is_active !== true || !(await accountSecretValid(main, String(user.id), parseStaffTags(user.assigned_branch_ids).password, secret))) {
     return { error: "กรุณาเข้าสู่ระบบใหม่" };
   }
   if ((user.role || "owner") !== "owner") return { error: "ซื้อแพ็กเกจได้เฉพาะเจ้าของหอ" };

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isReleasedDb, MAIN_DB_KEY } from "@/lib/db-registry";
-import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { accountSecretValid, readBasicAuth } from "@/lib/account-session";
 import { parseStaffTags } from "@/lib/staff";
 import { ownerAccountStatus, service } from "@/lib/billing";
 
@@ -14,19 +15,15 @@ export const runtime = "nodejs";
 export async function POST(req: NextRequest) {
   const noStore = { "Cache-Control": "no-store" };
   const fail = (error: string, status = 401) => NextResponse.json({ ok: false, error }, { status, headers: noStore });
-  const header = req.headers.get("authorization") || "";
-  if (!header.startsWith("Basic ")) return fail("กรุณาเข้าสู่ระบบใหม่");
-  const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
-  const split = decoded.indexOf(":");
-  if (split < 1) return fail("กรุณาเข้าสู่ระบบใหม่");
-  const userId = decoded.slice(0, split);
-  const secret = decoded.slice(split + 1);
+  const basic = readBasicAuth(req);
+  if (!basic) return fail("กรุณาเข้าสู่ระบบใหม่");
+  const { userId, secret } = basic;
   const main = service(MAIN_DB_KEY);
   if (!main) return fail("ระบบยังไม่พร้อม", 503);
   const { data: user } = await main.from("user_profiles").select("*").eq("id", userId).maybeSingle();
   if (!user || isReleasedDb(user.data_db)) return fail("กรุณาเข้าสู่ระบบใหม่");
   const tags = parseStaffTags(user.assigned_branch_ids);
-  if ((user.is_active !== true && !secret.startsWith(IMPERSONATION_PREFIX)) || !accountSecretMatches(String(user.id), tags.password, secret)) {
+  if ((user.is_active !== true && !secret.startsWith(IMPERSONATION_PREFIX)) || !(await accountSecretValid(main, String(user.id), tags.password, secret))) {
     return fail("กรุณาเข้าสู่ระบบใหม่");
   }
   // ผู้ดูแล → สถานะสาขาของเจ้าของ (เฉพาะสาขาที่ดูแล)

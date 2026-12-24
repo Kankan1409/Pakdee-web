@@ -4,7 +4,8 @@ import { toUuid } from "@/lib/supabase-relational";
 import { validateImageSignature } from "@/lib/slip-verification";
 import { isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
 import { parseStaffTags, staffCanOpenTab } from "@/lib/staff";
-import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { accountSecretValid, readBasicAuth } from "@/lib/account-session";
 import { MAIN_DB_KEY, currentDbKey, getDbConfig, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
 
 export class SlipError extends Error {
@@ -31,13 +32,10 @@ function accountsDatabase() {
 // Validate the existing account credentials on the server. Never trust client roles.
 // tabs = หน้าที่ใช้คำสั่งนี้ได้: ผู้ดูแลต้องเข้าได้อย่างน้อย 1 หน้า (เดิมสิทธิ์หน้ากันแค่ในเบราว์เซอร์)
 export async function authorizeSlipRequest(request: Request, propertyId: string, tabs?: string[]) {
-  const header = request.headers.get("authorization") || "";
-  if (!header.startsWith("Basic ")) throw new SlipError("กรุณาเข้าสู่ระบบใหม่", 401);
-  const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
-  const split = decoded.indexOf(":");
-  const userId = decoded.slice(0, split);
-  const password = decoded.slice(split + 1);
-  if (split < 1 || !password || !propertyId) throw new SlipError("ข้อมูลเข้าสู่ระบบไม่ถูกต้อง", 401);
+  const basic = readBasicAuth(request);
+  if (!basic) throw new SlipError("กรุณาเข้าสู่ระบบใหม่", 401);
+  if (!propertyId) throw new SlipError("ข้อมูลเข้าสู่ระบบไม่ถูกต้อง", 401);
+  const { userId, secret } = basic;
   const db = slipDatabase();
   // select("*"): ฐานหลักที่ยังไม่ได้รัน docs/supabase_multi_database.sql ไม่มีคอลัมน์ data_db
   const { data: user, error } = await accountsDatabase().from("user_profiles")
@@ -45,11 +43,11 @@ export async function authorizeSlipRequest(request: Request, propertyId: string,
   if (error) throw new SlipError("ตรวจสอบบัญชีไม่สำเร็จ", 503);
   const tags: string[] = Array.isArray(user?.assigned_branch_ids) ? user.assigned_branch_ids : [];
   const expected = tags.find(tag => tag.startsWith("pwd:"))?.slice(4) || "";
-  // รหัสผ่านจริง หรือ กุญแจชั่วคราวที่ dev ได้จากหน้าผู้ดูแลระบบ (src/lib/impersonation.ts)
+  // กุญแจเข้าใช้งาน (src/lib/account-session.ts) หรือ กุญแจชั่วคราวที่ dev ได้จากหน้าผู้ดูแลระบบ (src/lib/impersonation.ts)
   // dev เข้าแทนได้แม้บัญชีถูกปิด (เข้าไปแก้ปัญหาให้ลูกค้า)
-  const isDev = password.startsWith(IMPERSONATION_PREFIX);
-  if (!user || (!user.is_active && !isDev) || !accountSecretMatches(String(user.id), expected, password)) {
-    throw new SlipError("บัญชีหรือรหัสผ่านไม่ถูกต้อง", 401);
+  const isDev = secret.startsWith(IMPERSONATION_PREFIX);
+  if (!user || (!user.is_active && !isDev) || !(await accountSecretValid(accountsDatabase(), String(user.id), expected, secret))) {
+    throw new SlipError("กรุณาเข้าสู่ระบบใหม่", 401);
   }
   // บัญชีใช้ได้เฉพาะฐานของตัวเอง (กันส่ง header x-pakdee-db เป็นฐานของคนอื่น)
   if (normalizeDbKey(user.data_db) !== currentDbKey()) throw new SlipError("ไม่มีสิทธิ์เข้าถึงฐานข้อมูลนี้", 403);

@@ -1,15 +1,13 @@
 // ใช้ในเบราว์เซอร์ — เรียก /api/staff ด้วยบัญชีที่ล็อกอินอยู่ (แบบเดียวกับ requestPaymentSlips)
+import { requireAccountAuthHeader } from "@/lib/account-auth";
 
 const SESSION_KEY = "pakdee_auth_session_v1";
 
 export async function requestStaff(action: string, body: Record<string, unknown> = {}) {
-  const user = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
-  const password = localStorage.getItem("pakdee_user_password");
-  if (!user?.id || !password) throw new Error("กรุณาเข้าสู่ระบบใหม่");
-  const encoded = btoa(Array.from(new TextEncoder().encode(`${user.id}:${password}`), (b) => String.fromCharCode(b)).join(""));
+  const auth = requireAccountAuthHeader();
   const res = await fetch("/api/staff", {
     method: "POST",
-    headers: { Authorization: `Basic ${encoded}`, "Content-Type": "application/json" },
+    headers: { ...auth, "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...body }),
     cache: "no-store",
   });

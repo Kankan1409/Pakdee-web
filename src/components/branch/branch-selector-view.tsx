@@ -5,6 +5,7 @@ import { Property } from "@/types/dormitory";
 import { DatabaseService } from "@/lib/database.service";
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { useAuth } from "@/lib/auth-context";
+import { passwordProblem } from "@/lib/account-auth";
 import { globalPopup } from "@/lib/popup-context";
 import { RENTAL_MODES, RentalMode } from "@/lib/rental-mode";
 import { ThaiAddressFields } from "@/components/ui/thai-address-fields";
@@ -106,7 +107,7 @@ export function BranchSelectorView({
   const usedBranches = Math.max(branchQuota?.branchCount || 0, branches.length);
   const branchFull = Boolean(branchQuota && branchQuota.branchLimit !== null && usedBranches >= branchQuota.branchLimit);
   const nextPlanName = String(branchQuota?.plan || "").toLowerCase() === "starter" ? "PRO" : "ELITE";
-  const { currentUser, logout: authLogout, verifyPassword } = useAuth();
+  const { currentUser, logout: authLogout } = useAuth();
 
   // สาขาเก่าที่ยังไม่มีเจ้าของ (ไม่มี owner_id/owner_phone) — ไม่โชว์ให้ทุกบัญชีเห็นอีกแล้ว ต้องกดยืนยันก่อน
   const [unclaimedBranches, setUnclaimedBranches] = useState<BranchItem[]>([]);
@@ -293,15 +294,15 @@ export function BranchSelectorView({
       return;
     }
 
-    // Verify Password with login password
-    if (!verifyPassword(deletePassword)) {
-      setDeleteError("รหัสผ่านไม่ถูกต้อง กรุณาระบุรหัสผ่านเข้าสู่ระบบของคุณ");
-      return;
-    }
-
     setIsDeletingBranch(true);
     setDeleteError(null);
     try {
+      // ตรวจรหัสผ่านที่เซิร์ฟเวอร์
+      const problem = await passwordProblem(deletePassword);
+      if (problem) {
+        setDeleteError(problem);
+        return;
+      }
       if (onDeleteBranch) {
         const ok = await onDeleteBranch(branchToDelete.id);
         if (ok) {

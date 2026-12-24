@@ -2,6 +2,15 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { clearLocalBusinessData } from "@/lib/database.service";
+import {
+  clearSessionToken,
+  endAccountSession,
+  getSessionToken,
+  removeStoredPassword,
+  sessionRequest,
+  setSessionToken,
+  storedAccountId,
+} from "@/lib/account-auth";
 
 export type UserRole = "owner" | "manager";
 
@@ -61,7 +70,6 @@ interface AuthContextType {
   clearSessionExpired: () => void;
   login: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   register: (payload: RegisterPayload) => Promise<{ success: boolean; error?: string; user?: AuthUser }>;
-  verifyPassword: (pass: string) => boolean;
   logout: () => void;
 }
 
@@ -73,39 +81,10 @@ const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 นาที (900,000 ms)
 
 // ---------- 1 บัญชี = 1 เครื่อง (ผู้ใช้ขอ 2026-12-22) — src/app/api/session/route.ts ----------
 // เข้าสู่ระบบ (กรอกรหัส) = "จอง" เครื่องนี้ · เครื่องอื่นของบัญชีเดียวกันเช็กทุก 15 วินาที เจอว่าไม่ใช่เครื่องปัจจุบัน → เด้งออก
-// รีเฟรชหน้า = ไม่จองใหม่ (ไม่งั้นเครื่องเก่ารีเฟรชแล้วแย่งกลับ) · แท็บในเบราว์เซอร์เดียวกันใช้เลขเดียวกัน
-const SESSION_ID_KEY = "pakdee_session_id";
+// รีเฟรชหน้า = ไม่จองใหม่ (ไม่งั้นเครื่องเก่ารีเฟรชแล้วแย่งกลับ) · แท็บในเบราว์เซอร์เดียวกันใช้กุญแจเดียวกัน
 const SESSION_CHECK_MS = 15 * 1000;
 
-async function sessionRequest(
-  userId: string,
-  password: string,
-  action: "claim" | "check",
-  sessionId = ""
-): Promise<{ ok?: boolean; active?: boolean; sessionId?: string } | null> {
-  try {
-    const encoded = btoa(Array.from(new TextEncoder().encode(`${userId}:${password}`), (b) => String.fromCharCode(b)).join(""));
-    const res = await fetch("/api/session", {
-      method: "POST",
-      headers: { Authorization: `Basic ${encoded}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ action, sessionId }),
-      cache: "no-store",
-    });
-    return await res.json().catch(() => null);
-  } catch {
-    return null; // เน็ตหลุด / เซิร์ฟเวอร์ไม่ตอบ = ไม่เตะออก
-  }
-}
-
-/** จองเครื่องนี้เป็นเครื่องปัจจุบันของบัญชี (เรียกตอนกรอกรหัสเข้าสู่ระบบ / สมัครเสร็จ) */
-async function claimDeviceSession(userId: string, password: string): Promise<void> {
-  const r = await sessionRequest(userId, password, "claim");
-  try {
-    if (r?.ok && r.sessionId) localStorage.setItem(SESSION_ID_KEY, r.sessionId);
-  } catch {}
-}
-
-async function postAuth(url: string, body: unknown): Promise<{ session?: AuthUser; error?: string } | null> {
+async function postAuth(url: string, body: unknown): Promise<{ session?: AuthUser; token?: string; error?: string } | null> {
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -160,14 +139,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const restore = async () => {
       try {
         const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-        const password = localStorage.getItem("pakdee_user_password");
+        // เครื่องที่ล็อกอินไว้ก่อนเปลี่ยนระบบ: ลบรหัสผ่านที่เคยเก็บไว้ (ต้องเข้าสู่ระบบใหม่ 1 ครั้ง)
+        removeStoredPassword();
+        const token = getSessionToken();
         const user = saved ? JSON.parse(saved) : null;
         // dev เข้าบัญชีลูกค้าแทน (กุญแจชั่วคราว "imp:..." จากหน้าผู้ดูแลระบบ) → ตรวจกุญแจที่เซิร์ฟเวอร์
-        if (user && password?.startsWith("imp:")) {
+        if (user && token.startsWith("imp:")) {
           const res = await fetch("/api/impersonate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: password }),
+            body: JSON.stringify({ token }),
           }).catch(() => null);
           const data = res ? await res.json().catch(() => null) : null;
           if (data?.ok && data.session) {
@@ -176,13 +157,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
         }
-        if (user && password && !password.startsWith("imp:")) {
-          // รีเฟรชหน้า: ตรวจรหัสอีกรอบ แต่ไม่จองเครื่องใหม่ (เครื่องถูกเด้งไปแล้วจะรู้จากการเช็กด้านล่าง)
-          const result = await login(user.email || user.phone || "", password, { restore: true });
-          if (result.success) return;
+        if (user && token && !token.startsWith("imp:")) {
+          // รีเฟรชหน้า: เซิร์ฟเวอร์ตรวจกุญแจแล้วส่งข้อมูลบัญชีล่าสุดกลับมา
+          const r = await sessionRequest("restore");
+          if (r?.ok && r.active !== false && r.session) {
+            if (r.token) setSessionToken(r.token);
+            enterSession(r.session);
+            return;
+          }
+          if (r?.active === false) setKickedOut(true);
         }
         saveUserSession(null);
-        localStorage.removeItem("pakdee_user_password");
+        clearSessionToken();
       } catch {
         saveUserSession(null);
       } finally {
@@ -224,6 +210,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const interval = setInterval(() => {
       if (lastActivityRef.current > 0 && Date.now() - lastActivityRef.current >= INACTIVITY_TIMEOUT_MS) {
         setSessionExpired(true);
+        endAccountSession();
         saveUserSession(null);
       }
     }, 5000);
@@ -238,36 +225,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // เช็กว่าเครื่องนี้ยังเป็นเครื่องปัจจุบันของบัญชีไหม — ไม่ใช่ = เด้งออก (1 บัญชี = 1 เครื่อง)
   useEffect(() => {
     if (!currentUser) return;
-    let password = "";
-    try {
-      password = localStorage.getItem("pakdee_user_password") || "";
-    } catch {}
     // dev เข้าบัญชีแทนลูกค้า: ไม่นับเป็นเครื่องของลูกค้า
-    if (!password || password.startsWith("imp:")) return;
+    if (!getSessionToken() || getSessionToken().startsWith("imp:")) return;
     let stopped = false;
     let busy = false;
     const check = async () => {
       if (stopped || busy) return;
       busy = true;
       try {
-        let sid = "";
-        try {
-          sid = localStorage.getItem(SESSION_ID_KEY) || "";
-        } catch {}
-        // เครื่องที่ล็อกอินไว้ก่อนเปิดระบบนี้ (ยังไม่มีเลขเครื่อง) → จองครั้งเดียว
-        if (!sid) {
-          await claimDeviceSession(currentUser.id, password);
+        // แท็บอื่นในเบราว์เซอร์นี้เปลี่ยนไปใช้บัญชีอื่น → โหลดหน้าใหม่ตามบัญชีนั้น
+        const stored = storedAccountId();
+        if (stored && stored !== currentUser.id) {
+          stopped = true;
+          window.location.reload();
           return;
         }
-        const r = await sessionRequest(currentUser.id, password, "check", sid);
-        if (stopped || !r?.ok || r.active !== false) return;
+        const used = getSessionToken();
+        const r = await sessionRequest("check");
+        if (stopped || !r) return; // เน็ตหลุด / เซิร์ฟเวอร์ไม่ตอบ = ไม่เตะออก
+        if (r.ok && r.active !== false) {
+          if (r.token && getSessionToken() === used) setSessionToken(r.token);
+          return;
+        }
+        if (getSessionToken() && getSessionToken() !== used) return; // แท็บอื่นเพิ่งได้กุญแจใหม่ รอบหน้าเช็กใหม่
         stopped = true;
-        try {
-          localStorage.removeItem("pakdee_user_password");
-          localStorage.removeItem(SESSION_ID_KEY);
-        } catch {}
+        clearSessionToken();
         lastActivityRef.current = 0;
-        setKickedOut(true);
+        // active:false = เข้าจากเครื่องอื่น · นอกนั้น = กุญแจหมดอายุ / เปลี่ยนรหัสผ่าน / บัญชีถูกปิด
+        if (r.active === false) setKickedOut(true);
+        else setSessionExpired(true);
         saveUserSession(null);
       } finally {
         busy = false;
@@ -290,8 +276,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (
     identifier: string,
-    pass: string,
-    opts: { restore?: boolean } = {}
+    pass: string
   ): Promise<{ success: boolean; error?: string }> => {
     await new Promise((res) => setTimeout(res, 300));
     const term = identifier.trim().toLowerCase();
@@ -309,23 +294,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // ตรวจรหัสผ่านที่เซิร์ฟเวอร์ (src/lib/accounts-server.ts) — เบราว์เซอร์ไม่อ่านตารางบัญชีเอง
     const r = await postAuth("/api/auth/login", { identifier, password: pass });
-    if (!r?.session) return { success: false, error: r?.error || "เชื่อมต่อฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
-    await enterSession(r.session, pass, !opts.restore);
+    if (!r?.session || !r.token) return { success: false, error: r?.error || "เชื่อมต่อฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
+    setKickedOut(false);
+    setSessionToken(r.token);
+    enterSession(r.session);
     return { success: true };
   };
 
-  /** บันทึกการเข้าสู่ระบบในเครื่องนี้ · claim = เครื่องนี้เป็นเครื่องปัจจุบัน (เครื่องอื่นของบัญชีนี้จะเด้งออก) */
-  const enterSession = async (session: AuthUser, pass: string, claim: boolean): Promise<AuthUser> => {
+  /** บันทึกการเข้าสู่ระบบในเครื่องนี้ (กุญแจถูกเก็บก่อนแล้ว — รหัสผ่านไม่ถูกเก็บ) */
+  const enterSession = (session: AuthUser): AuthUser => {
     const user: AuthUser = { ...session, avatarText: getAvatarInitials(session.name || "พด") };
     setSessionExpired(false);
     lastActivityRef.current = Date.now();
-    try {
-      localStorage.setItem("pakdee_user_password", pass);
-    } catch {}
-    if (claim) {
-      setKickedOut(false);
-      await claimDeviceSession(String(user.id), pass);
-    }
     saveUserSession(user);
     return user;
   };
@@ -360,8 +340,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email: cleanEmail,
         password: payload.password,
       });
-      if (!r?.session) return { success: false, error: r?.error || "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
-      const user = await enterSession(r.session, payload.password, true);
+      if (!r?.session || !r.token) return { success: false, error: r?.error || "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
+      setKickedOut(false);
+      setSessionToken(r.token);
+      const user = enterSession(r.session);
       return { success: true, user };
     } catch (e) {
       console.error("Registration error:", e);
@@ -369,24 +351,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const verifyPassword = (pass: string): boolean => {
-    try {
-      const stored = localStorage.getItem("pakdee_user_password");
-      // dev ที่เข้าบัญชีแทนไม่รู้รหัสลูกค้า — ยืนยันแล้วตอนใส่รหัส dev (ทุกการกระทำมี log ว่า dev คนไหนทำ)
-      if (stored?.startsWith("imp:")) return true;
-      if (stored && stored === pass) return true;
-    } catch {}
-    return false;
-  };
-
   const logout = () => {
+    endAccountSession();
     saveUserSession(null);
     setSessionExpired(false);
     lastActivityRef.current = 0;
-    try {
-      localStorage.removeItem("pakdee_user_password");
-      localStorage.removeItem(SESSION_ID_KEY);
-    } catch {}
   };
 
   const clearSessionExpired = () => {
@@ -405,7 +374,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearSessionExpired,
         login,
         register,
-        verifyPassword,
         logout,
       }}
     >

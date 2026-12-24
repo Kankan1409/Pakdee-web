@@ -7,7 +7,7 @@ const ts = require('typescript');
 function load(env, now = Date.now, file = 'src/lib/impersonation.ts') {
   const exports = {};
   const src = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  vm.runInNewContext(src, { exports, Buffer, process: { env }, require: (n) => (n === '@/lib/password' ? load(env, now, 'src/lib/password.ts') : require(n)), Date: { now } });
+  vm.runInNewContext(src, { exports, Buffer, process: { env }, require, Date: { now } });
   return exports;
 }
 const env = { SUPABASE_SERVICE_ROLE_KEY: 'service-key-for-test' };
@@ -15,18 +15,9 @@ const env = { SUPABASE_SERVICE_ROLE_KEY: 'service-key-for-test' };
 test('token opens only the account it was issued for', () => {
   const imp = load(env);
   const { token } = imp.createImpersonationToken('U0002', 'พี่บี');
-  assert.equal(imp.accountSecretMatches('U0002', 'realpass', token), true);
-  assert.equal(imp.accountSecretMatches('U0001', 'realpass', token), false);
   const v = imp.verifyImpersonationToken(token);
   assert.equal(v.accountId, 'U0002');
   assert.equal(v.devName, 'พี่บี');
-});
-
-test('real password still works and wrong password fails', () => {
-  const imp = load(env);
-  assert.equal(imp.accountSecretMatches('U0001', 'realpass', 'realpass'), true);
-  assert.equal(imp.accountSecretMatches('U0001', 'realpass', 'nope'), false);
-  assert.equal(imp.accountSecretMatches('U0001', '', ''), false);
 });
 
 test('forged or tampered token is refused', () => {

@@ -5,10 +5,13 @@ import { getDbConfig, isReleasedDb, listDatabases, MAIN_DB_KEY, serviceKeyFor } 
 import { hashPassword, isHashedPassword, passwordMatches } from "@/lib/password";
 import { buildSessionForAccount } from "@/lib/session-builder";
 import { parseStaffTags } from "@/lib/staff";
+import { startSession } from "@/lib/account-session";
 
 export interface AccountResult {
   status: number;
   session?: Record<string, unknown>;
+  /** กุญแจเข้าใช้งานที่เบราว์เซอร์เก็บแทนรหัสผ่าน (src/lib/account-session.ts) */
+  token?: string;
   error?: string;
 }
 
@@ -24,7 +27,35 @@ function accountsDb() {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-export async function loginAccount(identifier: unknown, password: unknown): Promise<AccountResult> {
+/** บัญชีนี้ใช้งานได้ไหม + ข้อมูลเข้าสู่ระบบ (ใช้ทั้งตอนกรอกรหัสและตอนรีเฟรชหน้า) */
+function openAccount(account: any, accounts: any[]): AccountResult {
+  if (isReleasedDb(account.data_db)) return fail("บัญชีนี้ถูกปิดและล้างข้อมูลแล้ว กรุณาติดต่อผู้ดูแลระบบ", 403);
+  if (account.is_active !== true || !["owner", "manager"].includes(account.role)) {
+    return fail("บัญชีนี้ยังไม่เปิดใช้งานหรือไม่มีสิทธิ์เข้าใช้งาน กรุณาติดต่อผู้ดูแลระบบ", 403);
+  }
+  // ผู้ดูแล: เจ้าของถูกปิดบัญชี = ผู้ดูแลเข้าไม่ได้ด้วย
+  if (account.role === "manager") {
+    const owner = accounts.find((u: any) => String(u.id) === parseStaffTags(account.assigned_branch_ids).ownerId);
+    if (!owner) return fail("ไม่พบบัญชีเจ้าของหอของบัญชีนี้ กรุณาติดต่อเจ้าของหอ", 403);
+    if (owner.is_active !== true || isReleasedDb(owner.data_db)) {
+      return fail("บัญชีเจ้าของหอถูกปิดใช้งาน ผู้ดูแลจึงเข้าใช้งานไม่ได้ กรุณาติดต่อเจ้าของหอ", 403);
+    }
+  }
+  const built = buildSessionForAccount(account, accounts);
+  return built.session ? { status: 200, session: built.session } : fail(built.error || "เข้าสู่ระบบไม่สำเร็จ", 403);
+}
+
+/** รีเฟรชหน้า: กุญแจผ่านการตรวจแล้ว (/api/session) → ข้อมูลบัญชีล่าสุด */
+export async function restoreAccount(accountId: string): Promise<AccountResult> {
+  const main = accountsDb();
+  if (!main) return fail(DB_DOWN, 503);
+  const { data: accounts, error } = await main.from("user_profiles").select("*");
+  if (error || !Array.isArray(accounts)) return fail(DB_DOWN, 503);
+  const account = accounts.find((row: any) => String(row.id) === accountId);
+  return account ? openAccount(account, accounts) : fail("กรุณาเข้าสู่ระบบใหม่", 401);
+}
+
+export async function loginAccount(identifier: unknown, password: unknown, device = ""): Promise<AccountResult> {
   const email = cleanEmail(identifier);
   const phone = cleanPhone(identifier);
   const pass = String(password || "");
@@ -41,35 +72,32 @@ export async function loginAccount(identifier: unknown, password: unknown): Prom
   if (!account) {
     return fail("ไม่พบบัญชีเบอร์โทรศัพท์หรืออีเมลนี้ในฐานข้อมูล กรุณาตรวจสอบข้อมูล หรือสมัครสมาชิกก่อนเข้าสู่ระบบ", 401);
   }
-  if (isReleasedDb(account.data_db)) return fail("บัญชีนี้ถูกปิดและล้างข้อมูลแล้ว กรุณาติดต่อผู้ดูแลระบบ", 403);
-  if (account.is_active !== true || !["owner", "manager"].includes(account.role)) {
-    return fail("บัญชีนี้ยังไม่เปิดใช้งานหรือไม่มีสิทธิ์เข้าใช้งาน กรุณาติดต่อผู้ดูแลระบบ", 403);
-  }
+  const opened = openAccount(account, accounts);
   const tags = parseStaffTags(account.assigned_branch_ids);
+  if (!opened.session) return opened;
   if (!tags.password) return fail("บัญชีนี้ยังไม่มีรหัสผ่านในฐานข้อมูล กรุณาติดต่อผู้ดูแลระบบ", 403);
   if (!passwordMatches(tags.password, pass)) {
     return fail("รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบรหัสผ่านของคุณอีกครั้ง", 401);
   }
-  // ผู้ดูแล: เจ้าของถูกปิดบัญชี = ผู้ดูแลเข้าไม่ได้ด้วย
-  if (account.role === "manager") {
-    const owner = accounts.find((u: any) => String(u.id) === tags.ownerId);
-    if (!owner) return fail("ไม่พบบัญชีเจ้าของหอของบัญชีนี้ กรุณาติดต่อเจ้าของหอ", 403);
-    if (owner.is_active !== true || isReleasedDb(owner.data_db)) {
-      return fail("บัญชีเจ้าของหอถูกปิดใช้งาน ผู้ดูแลจึงเข้าใช้งานไม่ได้ กรุณาติดต่อเจ้าของหอ", 403);
-    }
-  }
-  const built = buildSessionForAccount(account, accounts);
-  if (!built.session) return fail(built.error || "เข้าสู่ระบบไม่สำเร็จ", 403);
 
   // บัญชีเดิมที่ยังเก็บรหัสเป็นข้อความตรง ๆ → เข้ารหัสให้ตอนนี้ (ทำไม่สำเร็จก็ยังเข้าได้ ครั้งหน้าลองใหม่)
-  if (!isHashedPassword(tags.password)) {
+  let stored = tags.password;
+  if (!isHashedPassword(stored)) {
+    const hashed = hashPassword(pass);
     const next = (account.assigned_branch_ids as unknown[]).map((t) =>
-      String(t).startsWith("pwd:") ? `pwd:${hashPassword(pass)}` : t
+      String(t).startsWith("pwd:") ? `pwd:${hashed}` : t
     );
     const { error: upErr } = await main.from("user_profiles").update({ assigned_branch_ids: next }).eq("id", account.id);
     if (upErr) console.warn("[accounts] เข้ารหัสรหัสผ่านเดิมไม่สำเร็จ:", upErr.message);
+    else stored = hashed;
   }
-  return { status: 200, session: built.session };
+  return enterAccount(main, opened, String(account.id), stored, device);
+}
+
+/** เข้าสู่ระบบ/สมัครผ่านแล้ว → ออกกุญแจให้เครื่องนี้ */
+async function enterAccount(main: any, opened: AccountResult, accountId: string, stored: string, device: string): Promise<AccountResult> {
+  const token = await startSession(main, accountId, stored, device);
+  return token ? { ...opened, token } : fail(DB_DOWN, 503);
 }
 
 export async function registerAccount(input: {
@@ -77,7 +105,7 @@ export async function registerAccount(input: {
   phone?: unknown;
   email?: unknown;
   password?: unknown;
-}): Promise<AccountResult> {
+}, device = ""): Promise<AccountResult> {
   const fullName = String(input.fullName || "").trim();
   const phone = cleanPhone(input.phone);
   const email = cleanEmail(input.email);
@@ -112,6 +140,7 @@ export async function registerAccount(input: {
   }
 
   const nums = accounts.map((u: any) => parseInt(String(u.id || "").match(/^U(\d+)$/i)?.[1] || "0", 10));
+  const stored = hashPassword(password);
   const row = {
     id: `U${String(Math.max(0, ...nums) + 1).padStart(4, "0")}`,
     full_name: fullName,
@@ -119,7 +148,7 @@ export async function registerAccount(input: {
     email: email || `${phone}@pakdee.com`,
     role: "owner",
     is_active: true,
-    assigned_branch_ids: ["all", `pwd:${hashPassword(password)}`],
+    assigned_branch_ids: ["all", `pwd:${stored}`],
     data_db: assignedDb === MAIN_DB_KEY ? null : assignedDb,
   };
   const { error: insErr } = await main.from("user_profiles").insert(row);
@@ -127,5 +156,5 @@ export async function registerAccount(input: {
     console.error("[accounts] บันทึกบัญชีใหม่ไม่สำเร็จ:", insErr.message);
     return fail("ไม่สามารถบันทึกบัญชีลงฐานข้อมูลได้ กรุณาลองใหม่อีกครั้ง", 500);
   }
-  return { status: 200, session: buildSessionForAccount(row, [row]).session };
+  return enterAccount(main, openAccount(row, [row]), row.id, stored, device);
 }

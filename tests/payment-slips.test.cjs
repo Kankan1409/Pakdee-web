@@ -11,9 +11,13 @@ function loadBranchOwnership() {
   return exports;
 }
 
-function loadPassword() {
+/** กุญแจเข้าใช้งาน + กุญแจ dev ตัวจริง */
+function loadServerAuth(file, env) {
   const exports = {};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/password.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports, Buffer, require });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, {
+    exports, Buffer, console, process: { env },
+    require: (n) => (n === '@/lib/impersonation' ? loadServerAuth('src/lib/impersonation.ts', env) : require(n)),
+  });
   return exports;
 }
 
@@ -49,11 +53,8 @@ function setup(results, configured = true) {
       if (name === '@supabase/supabase-js') return { createClient: () => db };
       if (name === '@/lib/supabase-relational') return { toUuid: id => 'uuid-' + id };
       if (name === '@/lib/branch-ownership') return loadBranchOwnership();
-      if (name === '@/lib/impersonation') {
-        const ex = {};
-        vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/impersonation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports: ex, Buffer, process: { env }, require: (n) => (n === '@/lib/password' ? loadPassword() : require(n)) });
-        return ex;
-      }
+      if (name === '@/lib/impersonation') return loadServerAuth('src/lib/impersonation.ts', env);
+      if (name === '@/lib/account-session') return loadServerAuth('src/lib/account-session.ts', env);
       if (name === '@/lib/staff') {
         const ex = {};
         vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/staff.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports: ex });
@@ -104,27 +105,49 @@ test('retry reuses an existing slip without inserting another image', async () =
   assert.equal(calls.length, 2);
 });
 
+// กุญแจที่ออกให้บัญชี id (รหัสที่เก็บ = "secret") + แถว user_sessions ของเครื่องนั้น
+const issued = {};
+const auth = loadServerAuth('src/lib/account-session.ts', { SUPABASE_SERVICE_ROLE_KEY: 'test' });
+test.before(async () => {
+  for (const id of ['owner-a', 'U0001', 'U0002', 'U0009']) {
+    const main = { from: () => ({ upsert: async (row) => { issued[id] = { sid: row.session_id }; return { error: null }; } }) };
+    const token = await auth.startSession(main, id, 'secret');
+    issued[id].token = token;
+  }
+});
+const sessionRow = (id) => ({ data: { session_id: issued[id].sid } });
+const basicAuth = (id, secret) => ({ headers: { authorization: 'Basic ' + Buffer.from(id + ':' + (secret || issued[id].token)).toString('base64') } });
+
+test('the password itself, a logged-out token and another account\'s token are refused', async () => {
+  const ask = (init, results) => setup(results).api.authorizeSlipRequest(new Request('https://example.test', init), 'P0003');
+  const branch = { data: [{ id: 'P0003', owner_id: 'U0002' }] };
+  await ask(basicAuth('U0002'), [ownerRow('U0002', ''), sessionRow('U0002'), branch]);
+  await assert.rejects(ask(basicAuth('U0002', 'secret'), [ownerRow('U0002', ''), sessionRow('U0002'), branch]), e => e.status === 401);
+  await assert.rejects(ask(basicAuth('U0002'), [ownerRow('U0002', ''), { data: null }, branch]), e => e.status === 401);
+  await assert.rejects(ask(basicAuth('U0002', issued.U0001.token), [ownerRow('U0002', ''), sessionRow('U0002'), branch]), e => e.status === 401);
+});
+
 test('owner credentials cannot read another owners branch', async () => {
   const { api } = setup([
     { data: { id: 'owner-a', role: 'owner', is_active: true, phone: '0800000001', assigned_branch_ids: ['pwd:secret'] } },
+    sessionRow('owner-a'),
     { data: [{ value: [{ id: 'branch-b', ownerId: 'owner-b', ownerPhone: '0800000002' }] }] },
   ]);
-  const request = new Request('https://example.test', { headers: { authorization: 'Basic ' + Buffer.from('owner-a:secret').toString('base64') } });
+  const request = new Request('https://example.test', basicAuth('owner-a'));
   await assert.rejects(api.authorizeSlipRequest(request, 'branch-b'), e => e.status === 403);
 });
 
-const basicAuth = (id) => ({ headers: { authorization: 'Basic ' + Buffer.from(id + ':secret').toString('base64') } });
 const ownerRow = (id, phone) => ({ data: { id, role: 'owner', is_active: true, phone, assigned_branch_ids: ['pwd:secret'] } });
 
 test('owner of a branch (owner_id column from the database) is allowed', async () => {
   // แถวจริงจาก Supabase เป็น snake_case — เดิมอ่าน ownerId จึงได้ 403 กับสาขาของตัวเอง
-  const { api } = setup([ownerRow('U0002', '0800000002'), { data: [{ id: 'P0003', owner_id: 'U0002', phone: '021111111' }] }]);
+  const { api } = setup([ownerRow('U0002', '0800000002'), sessionRow('U0002'), { data: [{ id: 'P0003', owner_id: 'U0002', phone: '021111111' }] }]);
   const result = await api.authorizeSlipRequest(new Request('https://example.test', basicAuth('U0002')), 'P0003');
   assert.equal(result.propertyUuid, 'uuid-P0003');
 });
 
 test('owner_id of another account is refused even when the branch phone matches', async () => {
-  const { api } = setup([ownerRow('U0001', '0800000001'), { data: [{ id: 'P0003', owner_id: 'U0002', phone: '0800000001' }] }]);
+  const { api } = setup([ownerRow('U0001', '0800000001'), sessionRow('U0001'), { data: [{ id: 'P0003', owner_id: 'U0002', phone: '0800000001' }] }]);
   await assert.rejects(api.authorizeSlipRequest(new Request('https://example.test', basicAuth('U0001')), 'P0003'), e => e.status === 403);
 });
 
@@ -138,7 +161,7 @@ test('page permission of a staff account is checked on the server', async () => 
   const staffRow = (tags) => ({ data: { id: 'U0009', role: 'manager', is_active: true, phone: '', assigned_branch_ids: ['all', 'owner:U0002', 'pwd:secret', ...tags] } });
   const branch = { data: [{ id: 'P0003', owner_id: 'U0002' }] };
   const owner = { data: { id: 'U0002', phone: '', is_active: true } };
-  const ask = (tags, tabs) => setup([staffRow(tags), branch, owner]).api.authorizeSlipRequest(new Request('https://example.test', basicAuth('U0009')), 'P0003', tabs);
+  const ask = (tags, tabs) => setup([staffRow(tags), sessionRow('U0009'), branch, owner]).api.authorizeSlipRequest(new Request('https://example.test', basicAuth('U0009')), 'P0003', tabs);
   await assert.rejects(ask(['page:meter'], ['broadcast']), e => e.status === 403);
   await ask(['page:meter', 'page:broadcast'], ['broadcast']);
   await ask([], ['broadcast']); // บัญชีเดิมที่ยังไม่ได้เลือกหน้า = ทุกหน้า

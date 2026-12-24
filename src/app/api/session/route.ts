@@ -1,60 +1,61 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { isReleasedDb, MAIN_DB_KEY } from "@/lib/db-registry";
-import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { IMPERSONATION_PREFIX, verifyImpersonationToken } from "@/lib/impersonation";
 import { parseStaffTags } from "@/lib/staff";
 import { service } from "@/lib/billing";
+import { endSession, isCurrentSession, readBasicAuth, readSessionToken, renewToken } from "@/lib/account-session";
+import { restoreAccount } from "@/lib/accounts-server";
+import { passwordMatches } from "@/lib/password";
 
 export const runtime = "nodejs";
 
 /**
+ * กุญแจเข้าใช้งานของเบราว์เซอร์ (src/lib/account-session.ts) — ออกให้ตอนเข้าสู่ระบบที่ /api/auth/login
  * 1 บัญชี = เข้าใช้งานได้ทีละ 1 เครื่อง (ผู้ใช้ขอ 2026-12-22) — ตาราง user_sessions (docs/supabase_user_sessions.sql)
- * - action "claim": เข้าสู่ระบบด้วยรหัสผ่าน → เครื่องนี้เป็นเครื่องปัจจุบัน (เครื่องอื่นของบัญชีนี้จะเด้งออก)
- * - action "check": เครื่องนี้ยังเป็นเครื่องปัจจุบันไหม (เบราว์เซอร์เช็กทุก 15 วินาที + ตอนกลับมาที่แท็บ)
- * Basic auth = รหัสบัญชี:รหัสผ่าน (เหมือน /api/plan-status)
- * dev เข้าบัญชีแทน (กุญแจ imp:) ไม่นับเป็นเครื่องของลูกค้า — ไม่เขียนทับ ลูกค้าไม่เด้ง
- * ตารางยังไม่มี / ฐานล่ม = ไม่บังคับ (active: true) — ไม่ให้ทุกคนโดนเตะออกเพราะระบบเก็บไม่ได้
+ * - check   : เบราว์เซอร์เช็กทุก 15 วินาที · active:false = เข้าจากเครื่องอื่นแล้ว · ใกล้หมดอายุ = ได้กุญแจใหม่
+ * - restore : รีเฟรชหน้า → ข้อมูลบัญชีล่าสุด
+ * - verify  : ยืนยันรหัสผ่านก่อนทำเรื่องสำคัญ
+ * - logout  : ยกเลิกกุญแจนี้
  */
 export async function POST(req: NextRequest) {
-  const noStore = { "Cache-Control": "no-store" };
-  const json = (body: Record<string, unknown>, status = 200) => NextResponse.json(body, { status, headers: noStore });
-  const fail = (error: string, status = 401) => json({ ok: false, error }, status);
+  const json = (body: Record<string, unknown>, status = 200) =>
+    NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  const fail = (error = "กรุณาเข้าสู่ระบบใหม่", status = 401) => json({ ok: false, error }, status);
 
-  const header = req.headers.get("authorization") || "";
-  if (!header.startsWith("Basic ")) return fail("กรุณาเข้าสู่ระบบใหม่");
-  const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
-  const split = decoded.indexOf(":");
-  if (split < 1) return fail("กรุณาเข้าสู่ระบบใหม่");
-  const userId = decoded.slice(0, split);
-  const secret = decoded.slice(split + 1);
-
+  const auth = readBasicAuth(req);
+  if (!auth) return fail();
   const body = await req.json().catch(() => ({}));
-  const action = body?.action === "claim" ? "claim" : "check";
-  const sessionId = String(body?.sessionId || "");
+  const action = String(body?.action || "check");
 
-  // dev เข้าบัญชีแทน: ไม่ยุ่งกับเครื่องของลูกค้า
-  if (secret.startsWith(IMPERSONATION_PREFIX)) return json({ ok: true, active: true, sessionId: "imp" });
-
-  const main = service(MAIN_DB_KEY);
-  if (!main) return json({ ok: true, active: true, sessionId, skipped: "no-db" });
-  const { data: user } = await main.from("user_profiles").select("*").eq("id", userId).maybeSingle();
-  if (!user || isReleasedDb(user.data_db) || user.is_active !== true) return fail("กรุณาเข้าสู่ระบบใหม่");
-  const tags = parseStaffTags(user.assigned_branch_ids);
-  if (!accountSecretMatches(String(user.id), tags.password, secret)) return fail("กรุณาเข้าสู่ระบบใหม่");
-
-  if (action === "claim") {
-    const newId = randomUUID();
-    const device = String(req.headers.get("user-agent") || "").slice(0, 200);
-    const { error } = await main
-      .from("user_sessions")
-      .upsert({ user_id: String(user.id), session_id: newId, device, created_at: new Date().toISOString() }, { onConflict: "user_id" });
-    if (error) return json({ ok: true, active: true, sessionId: newId, skipped: error.message });
-    return json({ ok: true, active: true, sessionId: newId });
+  // dev เข้าบัญชีแทน: ไม่ยุ่งกับเครื่องของลูกค้า และไม่รู้รหัสลูกค้า (ยืนยันแล้วตอนใส่รหัส dev)
+  if (auth.secret.startsWith(IMPERSONATION_PREFIX)) {
+    return verifyImpersonationToken(auth.secret)?.accountId === auth.userId ? json({ ok: true, active: true, valid: true }) : fail();
   }
 
-  const { data: row, error } = await main.from("user_sessions").select("session_id").eq("user_id", String(user.id)).maybeSingle();
-  if (error) return json({ ok: true, active: true, skipped: error.message });
-  // ยังไม่มีแถว (บัญชีที่ล็อกอินไว้ก่อนเปิดระบบนี้) = ยังไม่บังคับ — เครื่องจะ claim เอง
-  if (!row) return json({ ok: true, active: true, unclaimed: true });
-  return json({ ok: true, active: Boolean(sessionId) && row.session_id === sessionId });
+  const main = service(MAIN_DB_KEY);
+  if (!main) return fail("ระบบยังไม่พร้อม", 503);
+  const { data: user, error } = await main.from("user_profiles").select("*").eq("id", auth.userId).maybeSingle();
+  if (error) return fail("เชื่อมต่อฐานข้อมูลไม่สำเร็จ", 503);
+  if (!user || isReleasedDb(user.data_db) || user.is_active !== true) return fail();
+  const stored = parseStaffTags(user.assigned_branch_ids).password;
+  const token = readSessionToken(String(user.id), stored, auth.secret);
+  if (!token) return fail();
+
+  if (action === "logout") {
+    await endSession(main, token);
+    return json({ ok: true });
+  }
+  if (!(await isCurrentSession(main, token))) return json({ ok: true, active: false });
+
+  if (action === "verify") {
+    const valid = passwordMatches(stored, String(body?.password || ""));
+    if (!valid) await new Promise((r) => setTimeout(r, 500)); // หน่วงการเดารหัส
+    return json({ ok: true, active: true, valid });
+  }
+  const renewed = renewToken(token, stored) || undefined;
+  if (action === "restore") {
+    const r = await restoreAccount(String(user.id));
+    return r.session ? json({ ok: true, active: true, session: r.session, token: renewed }) : fail(r.error, r.status);
+  }
+  return json({ ok: true, active: true, token: renewed });
 }

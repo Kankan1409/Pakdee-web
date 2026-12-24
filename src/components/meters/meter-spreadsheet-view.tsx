@@ -1,5 +1,6 @@
 "use client";
 
+import { passwordProblem } from "@/lib/account-auth";
 import React, { useState, useEffect, useMemo } from "react";
 import { Room, DailyBooking } from "@/types/dormitory";
 import {
@@ -271,6 +272,7 @@ export function MeterSpreadsheetView({
   const [resetElecStart, setResetElecStart] = useState("0");
   const [resetWaterStart, setResetWaterStart] = useState("0");
   const [resetPassword, setResetPassword] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState("");
   const resetRow = rows.find((r) => r.roomId === resetRoomId) || null;
   const openReset = (roomId: string) => {
@@ -282,20 +284,8 @@ export function MeterSpreadsheetView({
     setResetPassword("");
     setResetError("");
   };
-  const confirmReset = () => {
-    if (!resetRow) return;
-    let saved = "";
-    try {
-      saved = localStorage.getItem("pakdee_user_password") || "";
-    } catch {}
-    if (!saved) {
-      setResetError("ไม่พบรหัสผ่านของบัญชีในเครื่องนี้ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่ก่อน");
-      return;
-    }
-    if (resetPassword !== saved && !saved.startsWith("imp:")) {
-      setResetError("รหัสผ่านไม่ถูกต้อง");
-      return;
-    }
+  const confirmReset = async () => {
+    if (!resetRow || resetBusy) return;
     if (!resetElectric && !resetWater) {
       setResetError("เลือกอย่างน้อย 1 มิเตอร์ (ไฟ หรือ น้ำ)");
       return;
@@ -308,6 +298,13 @@ export function MeterSpreadsheetView({
     }
     if ((resetElectric && (!Number.isFinite(elecStart) || elecStart < 0)) || (resetWater && (!Number.isFinite(waterStart) || waterStart < 0))) {
       setResetError("เลขเริ่มต้นของมิเตอร์ใหม่ต้องเป็นตัวเลข 0 ขึ้นไป");
+      return;
+    }
+    setResetBusy(true);
+    const problem = await passwordProblem(resetPassword);
+    setResetBusy(false);
+    if (problem) {
+      setResetError(problem);
       return;
     }
     // เลขก่อนหน้าของห้องนี้ = เลขเริ่มต้นของมิเตอร์ใหม่ (บันทึกจริงตอนกด "บันทึกเลขมิเตอร์")
@@ -361,20 +358,13 @@ export function MeterSpreadsheetView({
   };
   const confirmUndo = async () => {
     if (!undoRow || !undoRecord || undoBusy) return;
-    let saved = "";
-    try {
-      saved = localStorage.getItem("pakdee_user_password") || "";
-    } catch {}
-    if (!saved) {
-      setUndoError("ไม่พบรหัสผ่านของบัญชีในเครื่องนี้ กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่ก่อน");
-      return;
-    }
-    if (undoPassword !== saved && !saved.startsWith("imp:")) {
-      setUndoError("รหัสผ่านไม่ถูกต้อง");
-      return;
-    }
     setUndoBusy(true);
     try {
+      const problem = await passwordProblem(undoPassword);
+      if (problem) {
+        setUndoError(problem);
+        return;
+      }
       let back: { electric: number; water: number };
       try {
         back = await DatabaseService.undoMeterReading(String(undoRecord.id), undoRow.roomId);
@@ -1310,7 +1300,7 @@ export function MeterSpreadsheetView({
               <button type="button" onClick={() => setResetRoomId(null)} className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer">
                 ยกเลิก
               </button>
-              <button type="button" onClick={confirmReset} disabled={!resetPassword} className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-40 cursor-pointer">
+              <button type="button" onClick={confirmReset} disabled={!resetPassword || resetBusy} className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-40 cursor-pointer">
                 ยืนยันตั้งเลขเริ่มต้น
               </button>
             </div>

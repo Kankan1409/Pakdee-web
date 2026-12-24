@@ -2,14 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getDbConfig, isReleasedDb, MAIN_DB_KEY, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
 import { ALL_BRANCHES, buildStaffTags, parseStaffTags, STAFF_ACTIONS, STAFF_PAGE_IDS, STAFF_ROLE, staffQuotaError } from "@/lib/staff";
-import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { accountSecretValid, readBasicAuth } from "@/lib/account-session";
 import { hashPassword } from "@/lib/password";
 
 export const runtime = "nodejs";
 
 /**
  * บัญชีผู้ดูแล (src/lib/staff.ts) — เจ้าของหอสร้าง/แก้/ปิดบัญชีผู้ดูแลของตัวเอง
- * ยืนยันตัวตนด้วย Basic <รหัสบัญชี>:<รหัสผ่าน> แบบเดียวกับ /api/payment-slips (ไม่เชื่อ role จากเบราว์เซอร์)
+ * ยืนยันตัวตนด้วย Basic <รหัสบัญชี>:<กุญแจเข้าใช้งาน> แบบเดียวกับ /api/payment-slips (ไม่เชื่อ role จากเบราว์เซอร์)
  * - list / create / update : เจ้าของเท่านั้น
  * - addMyBranch            : ผู้ดูแลเพิ่มสาขาที่ตัวเองเพิ่งสร้าง (ต้องเป็นสาขาของเจ้าของ)
  * ไม่ส่งรหัสผ่านผู้ดูแลกลับไปที่เบราว์เซอร์เด็ดขาด
@@ -28,20 +29,16 @@ function service(dbKey: string) {
 const cleanPhone = (v: unknown) => String(v || "").replace(/[-\s]/g, "").trim();
 
 async function authenticate(req: NextRequest) {
-  const header = req.headers.get("authorization") || "";
-  if (!header.startsWith("Basic ")) return null;
-  const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
-  const split = decoded.indexOf(":");
-  if (split < 1) return null;
-  const userId = decoded.slice(0, split);
-  const password = decoded.slice(split + 1);
+  const basic = readBasicAuth(req);
+  if (!basic) return null;
+  const { userId, secret } = basic;
   const main = service(MAIN_DB_KEY);
   if (!main) return null;
   const { data: user } = await main.from("user_profiles").select("*").eq("id", userId).maybeSingle();
   if (!user || isReleasedDb(user.data_db)) return null;
-  // รหัสผ่านจริง หรือ กุญแจชั่วคราวของ dev (src/lib/impersonation.ts — dev เข้าได้แม้บัญชีถูกปิด)
-  if (user.is_active !== true && !password.startsWith(IMPERSONATION_PREFIX)) return null;
-  if (!accountSecretMatches(String(user.id), parseStaffTags(user.assigned_branch_ids).password, password)) return null;
+  // กุญแจเข้าใช้งาน หรือ กุญแจชั่วคราวของ dev (src/lib/impersonation.ts — dev เข้าได้แม้บัญชีถูกปิด)
+  if (user.is_active !== true && !secret.startsWith(IMPERSONATION_PREFIX)) return null;
+  if (!(await accountSecretValid(main, String(user.id), parseStaffTags(user.assigned_branch_ids).password, secret))) return null;
   return { user, main };
 }
 
