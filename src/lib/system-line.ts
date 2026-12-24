@@ -2,7 +2,7 @@
 // ใช้: เตือนเจ้าของหอให้ต่ออายุแพ็กเกจ + รับสลิปในแชตแล้วต่ออายุอัตโนมัติ (ผู้ใช้เลือกแบบ ข 2026-12-03)
 import { MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
 import { getBillingConfig, ownerAccountStatus, PaidPlan, service } from "@/lib/billing";
-import { isAccountSubId, branchLockState, YEARLY_GRACE_DAYS } from "@/lib/plan-rules";
+import { isAccountSubId, branchLockState, GRACE_DAYS, hasGrace } from "@/lib/plan-rules";
 import { getSystemSetting, setSystemSetting } from "@/lib/system-settings";
 import { generatePromptPayQRCodeUrl } from "@/lib/promptpay";
 import { pushLineMessage } from "@/lib/line/line-client";
@@ -118,6 +118,8 @@ export interface OwnerPlanBranch {
   expiresAt: string | null;
   /** รอบที่ซื้อไว้ล่าสุด — ต่ออายุทาง LINE ใช้รอบเดิม (dev ตั้งให้ / ไม่รู้ = รายเดือน) */
   period?: "monthly" | "yearly";
+  /** รอบจริงใน plan_subscriptions (รวม trial / manual / unpaid) — ใช้เช็กว่ามีผ่อนผัน 7 วันไหม */
+  subPeriod?: string | null;
   /** อยู่ในช่วงทดลองฟรี (ต่ออายุ = ซื้อ Starter รายเดือน) */
   trial?: boolean;
 }
@@ -137,6 +139,7 @@ export async function ownerPlanBranches(owner: any): Promise<OwnerPlanBranch[]> 
       plan: account.plan,
       expiresAt: account.expiresAt,
       period: account.period === "yearly" ? "yearly" : "monthly",
+      subPeriod: account.period,
       trial: account.trial,
     },
   ];
@@ -159,8 +162,8 @@ export async function renewalMessages(b: OwnerPlanBranch, daysLeft: number | nul
   const cfg = await getBillingConfig();
   const period = b.period === "yearly" ? "yearly" : "monthly";
   const price = cfg.prices[b.plan as PaidPlan]?.[period] || 0;
-  // รายปี: หมดแล้วใช้ต่อได้อีก 7 วันก่อนล็อก (plan-rules.ts)
-  const { graceUntil } = branchLockState({ expires_at: b.expiresAt, period: b.period });
+  // รายเดือน / รายปี: หมดแล้วใช้ต่อได้อีก 7 วันก่อนล็อก (plan-rules.ts)
+  const { graceUntil } = branchLockState({ expires_at: b.expiresAt, period: b.subPeriod });
   const when = graceUntil
     ? `หมดอายุแล้ว — ใช้ต่อได้ถึง ${thaiDate(graceUntil)} แล้วระบบจะล็อก`
     : daysLeft === null ? "" : daysLeft <= 0 ? "หมดอายุแล้ว (ระบบล็อกอยู่)" : `จะหมดอายุในอีก ${daysLeft} วัน`;
@@ -171,8 +174,8 @@ export async function renewalMessages(b: OwnerPlanBranch, daysLeft: number | nul
         `1) สแกน QR ด้านล่าง โอนยอดนี้พอดี\n` +
         `2) ส่งรูปสลิปกลับมาในแชตนี้\n` +
         `ระบบตรวจสลิปและต่ออายุให้ทันที ✅\n\n` +
-        (period === "yearly"
-          ? `ถ้าไม่ต่อ: หมดอายุแล้วใช้ต่อได้อีก ${YEARLY_GRACE_DAYS} วัน จากนั้นระบบล็อกจนกว่าจะชำระ (ข้อมูลไม่หาย)`
+        (hasGrace(b.subPeriod)
+          ? `ถ้าไม่ต่อ: หมดอายุแล้วใช้ต่อได้อีก ${GRACE_DAYS} วัน จากนั้นระบบล็อกจนกว่าจะชำระ (ข้อมูลไม่หาย)`
           : `ถ้าไม่ต่อ: หมดอายุแล้วระบบล็อกจนกว่าจะชำระ (ข้อมูลไม่หาย)`)
       : `ต่ออายุได้ที่เมนู "แพ็กเกจ & อัปเกรด" ในเว็บ PAKDEE`);
   const msgs: any[] = [{ type: "text", text }];
@@ -237,7 +240,7 @@ export async function runPlanRenewalReminders(): Promise<{ sent: number; skipped
     const accountRow = isAccountSubId(s.property_id);
     const { data: prop } = db && !accountRow ? await db.from("properties").select("id, name").eq("id", s.property_id).maybeSingle() : { data: null };
     const msgs = await renewalMessages(
-      { id: String(s.property_id), name: accountRow ? "บัญชี PAKDEE ของคุณ (ทุกสาขา)" : String(prop?.name || s.property_id), plan: s.plan, expiresAt: s.expires_at, period: s.period === "yearly" ? "yearly" : "monthly", trial: s.period === "trial" },
+      { id: String(s.property_id), name: accountRow ? "บัญชี PAKDEE ของคุณ (ทุกสาขา)" : String(prop?.name || s.property_id), plan: s.plan, expiresAt: s.expires_at, period: s.period === "yearly" ? "yearly" : "monthly", subPeriod: s.period, trial: s.period === "trial" },
       daysLeft
     );
     const r = await pushLineMessage(line.token, link.line_user_id, msgs);

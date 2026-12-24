@@ -860,7 +860,7 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
         dbKey: String(body.db || MAIN_DB_KEY),
         accountId: String(body.ownerId || ""),
         plan: plan as any,
-        // ไม่มีวันหมดอายุ / กำหนดวันเอง = manual · รายปี = มีผ่อนผัน 7 วันก่อนล็อก (plan-rules.ts)
+        // ไม่มีวันหมดอายุ / กำหนดวันเอง = manual · รายเดือน / รายปี = มีผ่อนผัน 7 วันก่อนล็อก (plan-rules.ts)
         period: expires && ["monthly", "yearly"].includes(body.period) ? body.period : "manual",
         expiresAt: expires,
         by: `dev ${body.__dev}`,

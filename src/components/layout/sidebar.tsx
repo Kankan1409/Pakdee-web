@@ -222,8 +222,6 @@ export function Sidebar({
                 label: "แพ็กเกจ & อัปเกรด",
                 icon: Crown,
                 iconColor: "text-amber-500",
-                badgeText: "PRO",
-                badgeType: "info" as const,
               },
             ]),
       ],

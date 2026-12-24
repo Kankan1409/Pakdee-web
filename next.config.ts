@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // ซ่อนปุ่ม N (Next.js Dev Tools) มุมจอตอน npm run dev — error ตอนคอมไพล์ยังแสดงตามปกติ
+  devIndicators: false,
   // ปิด Next DevTools MCP: บน Windows (Next 16.4.6) ตัวนี้เขียน log ของเบราว์เซอร์ลง .next/dev/logs ทุกครั้งที่โหลดหน้า
   // → ตัวรันเว็บคอมไพล์ใหม่ → หน้าเว็บรีเฟรชเองวนไม่หยุด (หน้า login กระพริบ)
   experimental: {

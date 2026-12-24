@@ -47,24 +47,33 @@ test('yearly ends on the last day of the month, Thai time (22 Jan 2027 -> 31 Jan
   assert.equal(load(Date.UTC(2027, 0, 31, 18)).nextExpiry('yearly', null, 'pro').toISOString(), '2028-02-29T16:59:59.000Z');
 });
 
+test('monthly paid in the 7-day grace continues from the old end · after grace starts today', () => {
+  const cur = { plan: 'pro', period: 'monthly', expires_at: '2027-02-22T16:59:59Z' };
+  const pay = (d) => load(Date.UTC(2027, 1, d, 5)).nextExpiry('monthly', cur, 'pro').toISOString().slice(0, 10);
+  assert.equal(pay(25), '2027-03-22');
+  assert.equal(load(Date.UTC(2027, 2, 5, 5)).nextExpiry('monthly', cur, 'pro').toISOString().slice(0, 10), '2027-04-05');
+});
+
 test('yearly paid in the 7-day grace continues from the old end · after grace starts today', () => {
   const cur = { plan: 'pro', period: 'yearly', expires_at: '2028-01-31T16:59:59Z' };
   assert.equal(load(Date.UTC(2028, 1, 5)).nextExpiry('yearly', cur, 'pro').toISOString(), '2029-01-31T16:59:59.000Z');
   assert.equal(load(Date.UTC(2028, 1, 10)).nextExpiry('yearly', cur, 'pro').toISOString(), '2029-02-28T16:59:59.000Z');
 });
 
-test('only yearly gets 7 more days before locking', () => {
+test('monthly and yearly get 7 more days before locking', () => {
   const st = load(NOW).branchLockState;
   const exp = '2028-01-31T16:59:59.000Z';
   const at = (d, h) => Date.UTC(2028, 1, d, h);
-  const y = (now) => st({ expires_at: exp, period: 'yearly' }, now);
+  for (const period of ['monthly', 'yearly']) {
+  const y = (now) => st({ expires_at: exp, period }, now);
   assert.equal(y(Date.UTC(2028, 0, 31, 12)).graceUntil, null);
   assert.equal(y(at(1, 0)).locked, false);
   assert.equal(y(at(1, 0)).graceUntil, '2028-02-07T16:59:59.000Z');
   assert.equal(y(at(7, 16)).locked, false);
   assert.equal(y(at(7, 17)).locked, true);
   assert.equal(y(at(7, 17)).graceUntil, null);
-  for (const period of ['monthly', 'manual', 'trial', 'unpaid']) assert.equal(st({ expires_at: exp, period }, at(1, 0)).locked, true);
+  }
+  for (const period of ['manual', 'trial', 'unpaid']) assert.equal(st({ expires_at: exp, period }, at(1, 0)).locked, true);
 });
 
 test('slip sent in LINE renews the paid branch that expires soonest', () => {
@@ -86,7 +95,8 @@ test('lock rules: no row = legacy (open) · expired / unpaid = locked · trial s
   const now = Date.UTC(2026, 11, 3);
   assert.deepEqual({ ...st(null, now) }, { locked: false, trial: false, expiresAt: null, graceUntil: null });
   assert.equal(st({ expires_at: null, period: 'manual' }, now).locked, false);
-  assert.equal(st({ expires_at: '2026-12-02T00:00:00Z', period: 'monthly' }, now).locked, true);
+  assert.equal(st({ expires_at: '2026-12-02T00:00:00Z', period: 'monthly' }, now).locked, false);
+  assert.equal(st({ expires_at: '2026-11-25T00:00:00Z', period: 'monthly' }, now).locked, true);
   assert.equal(st({ expires_at: '2026-12-03T00:00:00Z', period: 'unpaid' }, now).locked, true);
   const t = st({ expires_at: '2027-01-02T00:00:00Z', period: 'trial' }, now);
   assert.equal(t.locked, false);

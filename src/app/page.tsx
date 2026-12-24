@@ -882,7 +882,7 @@ export default function HomePage() {
     if (!branchPlan?.expiresAt || planLocked) return null;
     const exp = new Date(branchPlan.expiresAt).getTime();
     if (!Number.isFinite(exp)) return null;
-    // รายปีหมดแล้ว ใช้ต่อได้อีก 7 วันก่อนล็อก (ผู้ใช้กำหนด 2026-12-24)
+    // รายเดือน / รายปีหมดแล้ว ใช้ต่อได้อีก 7 วันก่อนล็อก (ผู้ใช้กำหนด 2026-12-24)
     if (branchPlan.graceUntil) {
       const lockAt = new Date(branchPlan.graceUntil).getTime();
       const left = Math.max(0, Math.ceil((lockAt - Date.now()) / 86_400_000));

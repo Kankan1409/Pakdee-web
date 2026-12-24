@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bell,
   MessageCircle,
@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { generatePromptPayQRCode } from "@/lib/promptpay";
+import { PlanSkyline } from "@/components/billing/plan-skyline";
 
 /**
  * แพ็กเกจ & การชำระเงิน (เจ้าของหอเท่านั้น) — ซื้อ PRO / ELITE ต่อสาขา รายเดือน / รายปี
@@ -42,7 +43,7 @@ interface BranchRow {
   locked?: boolean;
   /** อยู่ในช่วงทดลองฟรี 30 วัน */
   trial?: boolean;
-  /** รายปีที่หมดอายุแล้วแต่ยังใช้ได้ → วันที่จะล็อก */
+  /** หมดอายุแล้วแต่ยังใช้ได้ (ผ่อนผัน 7 วัน) → วันที่จะล็อก */
   graceUntil?: string | null;
   /** แพ็กเกจต่อบัญชี: จำนวนสาขาที่มี / สร้างได้ (null = ไม่จำกัด) */
   branchCount?: number;
@@ -63,10 +64,11 @@ interface Status {
 
 const PLAN_INFO: Record<
   Plan,
-  { name: string; headline: string; tagline: string; features: [React.ElementType, string][]; footnote: string }
+  { name: string; emoji: string; headline: string; tagline: string; features: [React.ElementType, string][]; footnote: string }
 > = {
   starter: {
     name: "Starter",
+    emoji: "🌱",
     headline: "เริ่มต้นใช้งาน",
     tagline: "ครบงานพื้นฐาน",
     features: [
@@ -80,6 +82,7 @@ const PLAN_INFO: Record<
   },
   pro: {
     name: "Pro",
+    emoji: "🚀",
     headline: "ครบสำหรับหอพักมืออาชีพ",
     tagline: "ทำงานอัตโนมัติ ประหยัดเวลาทุกเดือน",
     features: [
@@ -95,6 +98,7 @@ const PLAN_INFO: Record<
   },
   elite: {
     name: "Elite",
+    emoji: "👑",
     headline: "สำหรับธุรกิจหลายสาขา",
     tagline: "ขยายได้ไม่จำกัด ทีมงานไม่จำกัด",
     features: [
@@ -169,6 +173,35 @@ export function BillingView({
     void load();
   }, [load]);
 
+  // มือถือ: การ์ดแพ็กเกจปัดข้าง (ผู้ใช้ขอ 2026-12-24) — activeCard = ใบที่อยู่กลางจอ · เปิดมาเริ่มที่แพ็กเกจที่ใช้อยู่
+  const cardsRef = useRef<HTMLDivElement>(null);
+  const didCenterRef = useRef(false);
+  const [activeCard, setActiveCard] = useState(0);
+  const centerCard = useCallback((i: number, behavior: ScrollBehavior) => {
+    const box = cardsRef.current;
+    const card = box?.children[i] as HTMLElement | undefined;
+    if (!box || !card || box.scrollWidth <= box.clientWidth + 1) return;
+    const b = box.getBoundingClientRect();
+    const c = card.getBoundingClientRect();
+    box.scrollTo({ left: box.scrollLeft + c.left + c.width / 2 - (b.left + b.width / 2), behavior });
+  }, []);
+  const onCardsScroll = () => {
+    const box = cardsRef.current;
+    if (!box) return;
+    const b = box.getBoundingClientRect();
+    const dist = Array.from(box.children).map((el) => {
+      const c = el.getBoundingClientRect();
+      return Math.abs(c.left + c.width / 2 - (b.left + b.width / 2));
+    });
+    setActiveCard(dist.indexOf(Math.min(...dist)));
+  };
+  const accountPlan = status?.account?.plan;
+  useEffect(() => {
+    if (!accountPlan || didCenterRef.current) return;
+    didCenterRef.current = true;
+    centerCard(["starter", "pro", "elite"].indexOf(accountPlan), "auto");
+  }, [accountPlan, centerCard]);
+
   // แพ็กเกจต่อบัญชี (2026-12-04): ซื้อ/ต่ออายุครั้งเดียวใช้ทุกสาขา
   void branchId;
   const branch: BranchRow | undefined = status?.account ? { id: "*", name: "บัญชีของคุณ", ...status.account } : undefined;
@@ -242,7 +275,12 @@ export function BillingView({
         </button>
         <h1 className="text-2xl md:text-3xl font-bold text-[var(--foreground)]">อัปเกรดแพ็กเกจของคุณ</h1>
 
-        <div className="inline-flex p-1 rounded-full bg-[var(--subtle)] border border-[var(--border)]">
+        <div className="relative grid grid-cols-2 p-1 rounded-full bg-[var(--subtle)] border border-[var(--border)]">
+          {/* แถบขาวเลื่อนตามรอบที่เลือก */}
+          <span
+            aria-hidden="true"
+            className={`absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-[var(--card)] shadow-sm transition-transform duration-300 ease-out motion-reduce:transition-none ${period === "yearly" ? "translate-x-full" : ""}`}
+          />
           {(["monthly", "yearly"] as Period[]).map((p) => (
             <button
               key={p}
@@ -250,29 +288,19 @@ export function BillingView({
                 setPeriod(p);
                 setCheckout(null);
               }}
-              className={`px-5 py-2 rounded-full text-sm font-semibold transition cursor-pointer ${
-                period === p ? "bg-[var(--card)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)]"
+              aria-pressed={period === p}
+              className={`relative px-6 py-2.5 rounded-full text-base font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                period === p ? "text-[var(--foreground)]" : "text-[var(--muted)]"
               }`}
             >
               {p === "monthly" ? "รายเดือน" : "รายปี"}
               {p === "yearly" && maxSave > 0 && (
-                <span className="ml-1.5 text-[10px] font-bold text-emerald-600">ประหยัด {maxSave}%</span>
+                <span className="ml-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">ประหยัด {maxSave}%</span>
               )}
             </button>
           ))}
         </div>
-        <div className="text-xs text-[var(--muted)]">ไม่ผูกมัด · ผูก LINE แล้วต่ออายุง่ายด้วยการส่งสลิปในแชต</div>
-
-        {/* แพ็กเกจต่อบัญชี: ใช้กับทุกสาขาในบัญชี */}
-        {branch ? (
-          <div className="text-sm text-[var(--muted)]">
-            แพ็กเกจของบัญชี — ใช้กับทุกสาขา (ตอนนี้มี{" "}
-            <span className="font-semibold text-[var(--foreground)]">{branchCount}</span> สาขา
-            {branch.branchLimit != null ? ` · สร้างได้ ${branch.branchLimit} สาขา` : " · สร้างได้ไม่จำกัด"})
-          </div>
-        ) : (
-          <div className="text-xs text-[var(--muted)]">ไม่พบข้อมูลแพ็กเกจของบัญชี</div>
-        )}
+        {!branch && <div className="text-xs text-[var(--muted)]">ไม่พบข้อมูลแพ็กเกจของบัญชี</div>}
       </div>
 
       {!status.ready && (
@@ -282,8 +310,15 @@ export function BillingView({
       )}
 
       {/* การ์ดแพ็กเกจ */}
-      <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {(["starter", "pro", "elite"] as Plan[]).map((p) => {
+      <div>
+      {/* < 768px: แถวเดียวปัดข้าง หยุดทีละใบ เห็นขอบใบถัดไป · กว้างกว่านั้น: ตาราง */}
+      <div
+        ref={cardsRef}
+        onScroll={onCardsScroll}
+        className="-mx-3 px-3 pt-2 pb-5 flex gap-3 overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden
+          md:max-w-6xl md:mx-auto md:p-0 md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-5 md:overflow-visible"
+      >
+        {(["starter", "pro", "elite"] as Plan[]).map((p, cardIdx) => {
           const info = PLAN_INFO[p];
           // รอบที่สาขาใช้อยู่จริง (ซื้อรายปี = yearly · รายเดือน / dev ตั้งให้ / ของเดิม = monthly)
           const branchPeriod: Period = branch?.period === "yearly" ? "yearly" : "monthly";
@@ -299,55 +334,85 @@ export function BillingView({
           return (
             <div
               key={p}
-              // เอาเมาส์ชี้ = การ์ดลอยขึ้นนิดนึง + เงาเข้มขึ้น + ขอบเปลี่ยนสี (ปิดเองถ้าเครื่องตั้ง "ลดการเคลื่อนไหว")
-              className={`group rounded-3xl border p-6 flex flex-col transition-all duration-300 ease-out will-change-transform
-                hover:-translate-y-2 hover:scale-[1.015] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:hover:scale-100 ${
+              // จอใหญ่: 3 การ์ดใช้แถวร่วมกัน (subgrid) ราคา/ปุ่ม/รายการจึงตรงแนวกันเสมอ · ชี้การ์ด = ลอยขึ้น + ไฟในตึกติดทีละห้อง
+              data-active={cardIdx === activeCard}
+              className={`group w-[86%] shrink-0 snap-center md:w-auto rounded-[2rem] border overflow-hidden flex flex-col lg:grid lg:grid-rows-subgrid lg:row-span-7 lg:gap-y-0 bg-[var(--card)] transition-[translate,box-shadow,border-color] duration-300 ease-out
+                hover:-translate-y-2 hover:shadow-2xl motion-reduce:transition-none motion-reduce:hover:translate-y-0 ${
                 highlighted
-                  ? "border-emerald-500/60 bg-gradient-to-b from-emerald-500/10 to-teal-500/5 shadow-lg shadow-emerald-500/10 hover:shadow-2xl hover:shadow-emerald-500/25 hover:border-emerald-500"
-                  : p === "elite"
-                  ? "border-[var(--border)] bg-[var(--card)] hover:shadow-2xl hover:shadow-violet-500/15 hover:border-violet-400/70"
-                  : "border-[var(--border)] bg-[var(--card)] hover:shadow-xl hover:shadow-slate-500/10 hover:border-slate-400/60"
+                  ? "border-emerald-600 ring-1 ring-emerald-600 shadow-xl shadow-emerald-600/15 hover:shadow-emerald-600/25"
+                  : "border-[var(--border)] hover:border-[var(--muted)] hover:shadow-black/10"
               }`}
             >
-              <div className="flex items-center justify-between">
-                <div className="text-base font-bold text-[var(--foreground)]">{info.name}</div>
+              <div
+                className={`px-5 pt-3 border-b transition-colors duration-500 ${
+                  highlighted
+                    ? "bg-emerald-600 border-emerald-600 text-emerald-200"
+                    : "bg-[var(--subtle)] border-[var(--border)] text-[var(--muted)] group-hover:text-[var(--foreground)]"
+                }`}
+              >
+                <PlanSkyline plan={p} lit={highlighted} />
+              </div>
+              <div className="px-6 pt-4 flex items-center justify-between gap-2">
+                <div className="text-lg font-bold text-[var(--foreground)]">
+                  {info.name} <span aria-hidden="true">{info.emoji}</span>
+                </div>
                 {samePlan && branch?.locked ? (
-                  <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-bold tracking-wide">
+                  <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-bold">
                     {branch?.period === "unpaid" ? "ยังไม่ชำระ" : branch?.period === "trial" ? "หมดทดลองฟรี" : "หมดอายุ"}
                   </span>
                 ) : samePlan && branch?.trial ? (
-                  <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold tracking-wide">
+                  <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-bold">
                     ทดลองฟรี
                   </span>
                 ) : current && paid ? (
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold tracking-wide">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
                     ใช้อยู่ · {branchPeriod === "yearly" ? "รายปี" : "รายเดือน"}
                   </span>
                 ) : switchPeriod && paid ? (
-                  <span className="px-2.5 py-1 rounded-full bg-[var(--subtle)] text-[var(--muted)] text-[10px] font-bold tracking-wide">
+                  <span className="px-2.5 py-1 rounded-full bg-[var(--subtle)] text-[var(--muted)] text-xs font-bold">
                     ใช้อยู่แบบ{branchPeriod === "yearly" ? "รายปี" : "รายเดือน"}
                   </span>
                 ) : p === "pro" ? (
-                  <span className="px-2.5 py-1 rounded-full bg-[var(--subtle)] text-[var(--muted)] text-[10px] font-bold tracking-wide">
+                  <span className="px-2.5 py-1 rounded-full bg-[var(--subtle)] text-[var(--muted)] text-xs font-bold">
                     แนะนำ
                   </span>
                 ) : null}
               </div>
-              <div className="mt-5 text-2xl font-bold text-[var(--foreground)] leading-tight">{info.headline}</div>
-              <div className="mt-1 text-sm text-[var(--muted)]">{info.tagline}</div>
+              <div className="px-6 pt-2">
+                <div className="text-2xl font-bold text-[var(--foreground)] leading-snug text-balance" style={{ fontFamily: "var(--font-serif-th)" }}>{info.headline}</div>
+                <div className="mt-0.5 text-sm text-[var(--muted)]">{info.tagline}</div>
+              </div>
+
+              {/* ราคา — สลับรอบแล้วตัวเลขเลื่อนเข้าใหม่ (key) */}
+              <div className="px-6 pt-4">
+                {!(price > 0) ? (
+                  <span className="text-base text-[var(--muted)]">ยังไม่เปิดขาย</span>
+                ) : (
+                  <div key={period} className="plan-price-in">
+                    <div className="flex items-baseline gap-1.5 text-[var(--foreground)]">
+                      <span className="text-xl font-semibold">฿</span>
+                      <span className="text-4xl font-bold tracking-tight tabular-nums">{Number(price).toLocaleString("th-TH")}</span>
+                      <span className="text-sm text-[var(--muted)]">/ {period === "monthly" ? "เดือน" : "ปี"} / บัญชี</span>
+                    </div>
+                    {period === "yearly" && yearlySave(p) > 0 && (
+                      <div className="mt-1 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">ประหยัด {yearlySave(p)}% เทียบจ่ายรายเดือน</div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* ปุ่ม */}
-              <div className="mt-5">
+              <div className="px-6 pt-4">
                 {current && !branch?.trial && !branch?.locked ? (
                   paid && price > 0 && status.ready ? (
                     <button
                       onClick={() => startCheckout(p as Plan)}
-                      className="w-full py-2.5 rounded-full border border-[var(--border)] text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--subtle)] cursor-pointer"
+                      className="w-full py-3 rounded-full border border-[var(--border)] text-base font-semibold text-[var(--foreground)] bg-[var(--card)] hover:bg-[var(--subtle)] cursor-pointer"
                     >
                       แพ็กเกจปัจจุบัน · ต่ออายุอีก {period === "monthly" ? "1 เดือน" : "1 ปี"}
                     </button>
                   ) : (
-                    <div className="w-full py-2.5 rounded-full border border-[var(--border)] text-center text-sm text-[var(--muted)]">
+                    <div className="w-full py-3 rounded-full border border-[var(--border)] text-center text-sm text-[var(--muted)]">
                       แพ็กเกจปัจจุบัน
                     </div>
                   )
@@ -356,7 +421,7 @@ export function BillingView({
                     disabled={!status.ready || !(price > 0) || !branch || (BRANCH_LIMIT[p] !== null && branchCount > (BRANCH_LIMIT[p] as number))}
                     title={BRANCH_LIMIT[p] !== null && branchCount > (BRANCH_LIMIT[p] as number) ? `บัญชีมี ${branchCount} สาขา เกินที่แพ็กเกจนี้รองรับ` : undefined}
                     onClick={() => startCheckout(p as Plan)}
-                    className={`w-full py-2.5 rounded-full text-sm font-bold transition cursor-pointer disabled:opacity-40 inline-flex items-center justify-center gap-1.5 ${
+                    className={`w-full py-3 rounded-full text-base font-bold transition cursor-pointer disabled:opacity-40 inline-flex items-center justify-center gap-1.5 ${
                       highlighted
                         ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                         : "bg-[var(--foreground)] text-[var(--background)] hover:opacity-90"
@@ -370,7 +435,7 @@ export function BillingView({
                       : `อัปเกรดเป็น ${info.name}`}
                   </button>
                 )}
-                <div className="mt-2 text-center text-[11px] text-[var(--muted)] min-h-[16px]">
+                <div className="mt-2 text-center text-xs text-[var(--muted)] min-h-[16px]">
                   {samePlan && branch?.trial && branch?.expiresAt
                     ? `ทดลองฟรีถึง ${thaiDate(branch.expiresAt)} · ซื้อตอนนี้ วันทดลองที่เหลือไม่หาย`
                     : samePlan && branch?.locked
@@ -387,37 +452,37 @@ export function BillingView({
                 </div>
               </div>
 
-              {/* ราคา */}
-              <div className="mt-4 flex items-baseline gap-1 text-[var(--foreground)]">
-                {paid && !(price > 0) ? (
-                  <span className="text-sm text-[var(--muted)]">ยังไม่เปิดขาย</span>
-                ) : (
-                  <>
-                    <span className="text-sm align-top">฿</span>
-                    <span className="text-3xl font-semibold inline-block origin-left transition-transform duration-300 group-hover:scale-110">{Number(price).toLocaleString("th-TH")}</span>
-                    <span className="text-sm text-[var(--muted)]">/ {period === "monthly" ? "เดือน" : "ปี"} / บัญชี</span>
-                  </>
-                )}
-              </div>
-              {paid && period === "yearly" && yearlySave(p as Plan) > 0 && (
-                <div className="text-[11px] text-emerald-600 font-semibold">ประหยัด {yearlySave(p as Plan)}% เทียบจ่ายรายเดือน</div>
-              )}
-
               {/* ฟีเจอร์ */}
-              <ul className="mt-5 space-y-3 text-sm flex-1">
+              <ul className="px-6 pt-3 space-y-2.5 text-sm flex-1">
                 {info.features.map(([Icon, text]) => (
                   <li key={text} className="flex items-start gap-3 text-[var(--foreground)]">
-                    <Icon className={`w-4 h-4 shrink-0 mt-0.5 transition-transform duration-300 group-hover:scale-110 ${highlighted ? "text-emerald-600" : "text-[var(--muted)] group-hover:text-[var(--foreground)]"}`} />
+                    <Icon className={`w-[18px] h-[18px] shrink-0 mt-px ${highlighted ? "text-emerald-600 dark:text-emerald-400" : "text-[var(--muted)]"}`} />
                     {text}
                   </li>
                 ))}
               </ul>
-              <div className="mt-6 text-[11px] text-[var(--muted)]">
-                {period === "yearly" ? info.footnote.replace("หมดอายุแล้วระบบล็อก", "หมดอายุสิ้นเดือน ใช้ต่อได้อีก 7 วันแล้วระบบล็อก") : info.footnote}
+              <div className="px-6 pt-4 pb-5 text-[11px] leading-relaxed text-[var(--muted)]">
+                {info.footnote.replace("หมดอายุแล้วระบบล็อก", `${period === "yearly" ? "หมดอายุสิ้นเดือน" : "หมดอายุแล้ว"} ใช้ต่อได้อีก 7 วันแล้วระบบล็อก`)}
               </div>
             </div>
           );
         })}
+      </div>
+      {/* จุดบอกตำแหน่ง (มือถือ) — กดเลื่อนไปใบนั้นได้ */}
+      <div className="md:hidden flex justify-center">
+        {(["starter", "pro", "elite"] as Plan[]).map((p, i) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => centerCard(i, "smooth")}
+            aria-label={`ดูแพ็กเกจ ${PLAN_INFO[p].name}`}
+            aria-current={i === activeCard}
+            className="p-3 cursor-pointer"
+          >
+            <span className={`block h-2 rounded-full transition-all duration-300 motion-reduce:transition-none ${i === activeCard ? "w-6 bg-emerald-600" : "w-2 bg-[var(--muted)]/40"}`} />
+          </button>
+        ))}
+      </div>
       </div>
 
       {/* เตือนต่ออายุทาง LINE + ส่งสลิปในแชต (LINE OA ของ PAKDEE) */}

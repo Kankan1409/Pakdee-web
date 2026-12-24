@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw, Save, X } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
-import { nextExpiry, YEARLY_GRACE_DAYS } from "@/lib/plan-rules";
+import { GRACE_DAYS, hasGrace, nextExpiry } from "@/lib/plan-rules";
 
 /**
  * หน้าผู้ดูแลระบบ → แท็บ "แพ็กเกจ & ราคา" (src/lib/billing.ts)
@@ -184,7 +184,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
             ))}
           </tbody>
         </table>
-        <div className="text-[11px] text-[var(--muted)]">ราคา 0 = ยังไม่เปิดขายแพ็กเกจ/รอบนั้น · ทุกแพ็กเกจต้องจ่าย · บัญชีใหม่ทดลอง Starter ฟรี 30 วัน (สาขาแรก) · รายปีหมดสิ้นเดือน + ใช้ต่อได้อีก 7 วัน · หมดอายุ = ล็อก · ปลดล็อก/ขยายเวลาให้ได้ที่ "ตั้งแพ็กเกจ"</div>
+        <div className="text-[11px] text-[var(--muted)]">ราคา 0 = ยังไม่เปิดขายแพ็กเกจ/รอบนั้น · ทุกแพ็กเกจต้องจ่าย · บัญชีใหม่ทดลอง Starter ฟรี 30 วัน (สาขาแรก) · รายปีหมดสิ้นเดือน · รายเดือน/รายปีหมดแล้วใช้ต่อได้อีก 7 วันก่อนล็อก · ปลดล็อก/ขยายเวลาให้ได้ที่ "ตั้งแพ็กเกจ"</div>
         <button
           onClick={saveConfig}
           disabled={saving}
@@ -430,8 +430,8 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
               {edit.expiresAt && (
                 <span className="block text-[11px] text-emerald-700 font-semibold">
                   หมดอายุ {thaiDate(`${edit.expiresAt}T23:59:59+07:00`)}
-                  {edit.period === "yearly"
-                    ? ` · ใช้ต่อได้ถึง ${thaiDate(new Date(new Date(`${edit.expiresAt}T23:59:59+07:00`).getTime() + YEARLY_GRACE_DAYS * 86_400_000).toISOString())} แล้วล็อกถ้าไม่ชำระ`
+                  {hasGrace(edit.period)
+                    ? ` · ใช้ต่อได้ถึง ${thaiDate(new Date(new Date(`${edit.expiresAt}T23:59:59+07:00`).getTime() + GRACE_DAYS * 86_400_000).toISOString())} แล้วล็อกถ้าไม่ชำระ`
                     : " แล้วล็อกทันที"}
                 </span>
               )}
