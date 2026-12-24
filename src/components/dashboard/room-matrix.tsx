@@ -237,7 +237,7 @@ export function RoomMatrix({
   return (
     <div className="space-y-6">
       {/* Filters Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs transition">
+      <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-4 p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs transition">
         {/* Floor Selection: Single Select Dropdown (User Requirement 2) */}
         <div className="flex items-center gap-2.5 flex-wrap">
           <div className="relative inline-flex items-center shrink-0">
@@ -316,7 +316,7 @@ export function RoomMatrix({
 
         {/* Live Utility Rates Badge */}
         {property && (
-          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs font-semibold shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs font-semibold shrink-0">
             <span className="flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
               <Zap className="w-3.5 h-3.5 text-amber-500" />
               <span>ค่าไฟ <strong className="font-bold text-amber-950 dark:text-amber-100">{property.electricRate}</strong> บ./หน่วย</span>
@@ -330,7 +330,7 @@ export function RoomMatrix({
         )}
 
         {/* Action Buttons: Add Room & Quick 24 Rooms & Multi-select */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {/* Multi-Select Toggle Button */}
           <button
             type="button"

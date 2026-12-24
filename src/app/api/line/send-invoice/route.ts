@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withRequestDb } from "@/lib/db-context-server";
+import { authorizeSlipRequest, BILL_TABS, SlipError } from "@/lib/payment-slips-server";
 import { branchLineToken, LINE_OA_NOT_CONFIGURED } from "@/lib/line/branch-line-config";
 import { DatabaseService } from "@/lib/database.service";
 import { pushLineMessage } from "@/lib/line/line-client";
@@ -21,9 +22,9 @@ async function resolveRecipient(invoice: Invoice, tenants: any[], propertyId: st
 
 async function handlePOST(req: NextRequest) {
   try {
-    await DatabaseService.init();
     const body = await req.json().catch(() => ({}));
     const { invoiceId, propertyId, mode } = body;
+    await authorizeSlipRequest(req, String(propertyId || ""), BILL_TABS);
 
     await DatabaseService.init();
     const activePropId = propertyId || DatabaseService.getActivePropertyId() || "prop-1";
@@ -164,6 +165,7 @@ async function handlePOST(req: NextRequest) {
       message: `ส่งถึง LINE ${sentCount} ห้อง · รอผูก LINE ${pendingRooms.length} ห้อง · ไม่สำเร็จ ${failedRooms.length} ห้อง`,
     });
   } catch (error: any) {
+    if (error instanceof SlipError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error("[API-SEND-INVOICE-ERROR]", error);
     return NextResponse.json(
       { error: "Internal server error", details: error.message },

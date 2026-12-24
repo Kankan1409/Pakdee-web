@@ -77,9 +77,6 @@ export function getSupabaseClient(dbKey: string): SupabaseClient {
   return client;
 }
 
-/** ฐานหลัก: บัญชีผู้ใช้ (user_profiles) ของทุกคนอยู่ที่นี่เสมอ */
-export const supabaseMain: SupabaseClient = getSupabaseClient(MAIN_DB_KEY);
-
 /**
  * ฐานข้อมูลหอของ "บัญชี/คำขอปัจจุบัน" — ใช้แบบเดิมได้เลย (supabase.from("rooms")...)
  * เบราว์เซอร์: ตามบัญชีที่ล็อกอิน · เซิร์ฟเวอร์: ตามคำขอที่กำลังทำงาน

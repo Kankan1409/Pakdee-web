@@ -36,6 +36,7 @@ import { DailyCheckInModal, DailyPayMethod, PayMethodPicker, dailyRoomAmounts } 
 import { DatabaseInspectorModal } from "@/components/admin/database-inspector-modal";
 import { ConfirmModal, ConfirmVariant, ConfirmIconType } from "@/components/ui/confirm-modal";
 import { meterDecreaseMessage } from "@/lib/meter-check";
+import { prepaidCharges, recurringItem } from "@/lib/first-month-rent";
 import { invoiceDateKey, invoiceMonth, thaiDate } from "@/lib/invoice-dates";
 import { INVOICE_SAVE_PROBLEM_EVENT } from "@/lib/supabase-relational";
 import { DatabaseService } from "@/lib/database.service";
@@ -50,6 +51,7 @@ import { useAuth } from "@/lib/auth-context";
 import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
 import { firstIncompleteStep } from "@/lib/branch-setup";
 import { staffCanOpenTab } from "@/lib/staff";
+import { accountAuthHeader } from "@/lib/account-auth";
 import { rentalHiddenTabs, hasDaily, hasMonthly, roomAllowsDaily, roomAllowsMonthly } from "@/lib/rental-mode";
 import { activeContractForRoom, orphanedOccupant, type OrphanedOccupant } from "@/lib/room-occupancy";
 import { bestPlan, branchLimitOf } from "@/lib/plan-rules";
@@ -1833,10 +1835,23 @@ export default function HomePage() {
       const commonFee = hasCommonFee === false ? 0 : Math.max(0,
         Number(room.currentTenant?.commonFee ?? tenantContract?.commonFee ?? branchSettings.commonFee ?? 0) || 0
       );
-      let totalAmount = room.monthlyRate + electricAmount + waterAmount + commonFee;
+      // เดือนแรกที่จ่ายล่วงหน้าแล้วในบิลแรกเข้า ไม่เก็บซ้ำ (src/lib/first-month-rent.ts)
+      const prepaid = prepaidCharges(
+        currentMonth,
+        { roomNumber: room.roomNumber, tenantName: room.currentTenant?.fullName || "ผู้เช่า" },
+        existingInvoices,
+        contracts
+      );
+      const rentItem = recurringItem(
+        `ค่าเช่าห้องพัก ${formatMonthThai(currentMonth)} (ห้อง ${room.roomNumber})`,
+        room.monthlyRate,
+        prepaid.has("rent")
+      );
+      const commonItem = recurringItem("ค่าส่วนกลางและขยะ", commonFee, prepaid.has("common"));
+      let totalAmount = rentItem.amount + electricAmount + waterAmount + commonItem.amount;
 
       const items: InvoiceItem[] = [
-        { name: `ค่าเช่าห้องพัก (ห้อง ${room.roomNumber})`, amount: room.monthlyRate },
+        rentItem,
         {
           name: `ค่าไฟ ${electricUnits} หน่วย (${elecPrev} - ${elecCurr})`,
           units: electricUnits,
@@ -1853,22 +1868,24 @@ export default function HomePage() {
           meterPrev: waterPrev,
           meterCurr: waterCurr,
         },
-        ...(commonFee > 0 ? [{ name: "ค่าส่วนกลางและขยะ", amount: commonFee }] : []),
+        ...(commonFee > 0 ? [commonItem] : []),
       ];
 
       // Feature Toggles: เช็คออปชันเช่าทีวีและตู้เย็นจากสัญญาเช่า / ผู้เช่า
       const hasTv = room.currentTenant?.hasTv ?? tenantContract?.hasTv;
       const tvFee = (room.currentTenant?.tvRentalFee || tenantContract?.tvRentalFee) ?? 300;
       if (hasTv) {
-        items.push({ name: "ค่าบริการเช่าทีวี (Smart TV)", amount: tvFee });
-        totalAmount += tvFee;
+        const tvItem = recurringItem("ค่าบริการเช่าทีวี (Smart TV)", tvFee, prepaid.has("tv"));
+        items.push(tvItem);
+        totalAmount += tvItem.amount;
       }
 
       const hasFridge = room.currentTenant?.hasFridge ?? tenantContract?.hasFridge;
       const fridgeFee = (room.currentTenant?.fridgeRentalFee || tenantContract?.fridgeRentalFee) ?? 300;
       if (hasFridge) {
-        items.push({ name: "ค่าบริการเช่าตู้เย็น (Refrigerator)", amount: fridgeFee });
-        totalAmount += fridgeFee;
+        const fridgeItem = recurringItem("ค่าบริการเช่าตู้เย็น (Refrigerator)", fridgeFee, prepaid.has("fridge"));
+        items.push(fridgeItem);
+        totalAmount += fridgeItem.amount;
       }
 
       // บันทึกแนบท้ายสัญญาที่ผู้เช่าเซ็นแล้ว: รายการรายเดือนคิดตั้งแต่เดือนที่มีผล, รายการครั้งเดียวคิดเฉพาะเดือนที่มีผล
@@ -1965,7 +1982,8 @@ export default function HomePage() {
         })(),
         totalAmount,
         items,
-        status: "unpaid",
+        // ยอด 0 (จ่ายล่วงหน้าแล้ว + มิเตอร์ไม่ขยับ) = ไม่มีอะไรต้องเก็บ ไม่ขึ้นเป็นบิลค้าง
+        status: totalAmount > 0 ? "unpaid" : "paid",
       });
 
       if (ok) {
@@ -2031,7 +2049,7 @@ export default function HomePage() {
           for (const inv of newBills) {
             const res = await fetch("/api/line/send-invoice", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", ...accountAuthHeader() },
               body: JSON.stringify({ invoiceId: inv.id, propertyId: property.id }),
             });
             const data = await res.json().catch(() => ({}));
@@ -2196,7 +2214,7 @@ export default function HomePage() {
     try {
       const res = await fetch("/api/line/send-invoice", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...accountAuthHeader() },
         body: JSON.stringify({ mode: "batch", propertyId: property.id }),
       });
       const data = await res.json();
@@ -2259,7 +2277,7 @@ export default function HomePage() {
     // ส่งข้อความ LINE แจ้งเตือนผู้เช่าว่าสลิปไม่ผ่าน
     fetch("/api/line/notify-slip", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...accountAuthHeader() },
       body: JSON.stringify({
         invoiceId,
         action: "reject",
@@ -2340,7 +2358,7 @@ export default function HomePage() {
       //    (รวมเงินสด) เป็นใบเสร็จแบบเดียวกับหน้า "ระบบออกใบเสร็จรับเงิน" — ส่งซ้ำได้จากหน้านั้น
       fetch("/api/line/notify-slip", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...accountAuthHeader() },
         body: JSON.stringify({
           invoiceId,
           action: "approve",
@@ -4306,7 +4324,7 @@ export default function HomePage() {
                 try {
                   const res = await fetch("/api/line/notify-slip", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json", ...accountAuthHeader() },
                     body: JSON.stringify({ invoiceId: inv.id, action: "receipt", propertyId: property.id, paymentMethod: inv.paymentMethod }),
                   });
                   const data = await res.json().catch(() => ({}));
@@ -4494,7 +4512,7 @@ export default function HomePage() {
                   //  เดิมเด้ง 2 อันซ้อน: กำลังส่ง + ผลลัพธ์)
                   const res = await fetch("/api/line/broadcast", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json", ...accountAuthHeader() },
                     body: JSON.stringify({
                       ...data,
                       propertyId: property.id,
@@ -4741,6 +4759,7 @@ export default function HomePage() {
           setIsInvoiceModalOpen(false);
           reopenRoomAfterDoc();
         }}
+        propertyId={property.id}
         promptpayNumber={property.promptpayNumber}
         propertyName={property.name}
         propertyAddress={property.address}

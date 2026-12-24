@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* source = ดูเฉพาะโฟลเดอร์ src — เดิมดูทั้งโปรเจกต์ เขียนไฟล์อะไรก็คอมไพล์ใหม่ หน้าเว็บโหลดซ้ำเอง (2026-12-24) */
+@import "tailwindcss" source("../");
 
 @custom-variant dark (&:where(.dark, .dark *));
 

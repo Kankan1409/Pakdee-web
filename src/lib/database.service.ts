@@ -48,6 +48,7 @@ import {
 } from "@/lib/supabase-relational";
 import { branchOwnerKey, effectiveOwner, getSessionUser, isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
 import { addBranchToStaffSession } from "@/lib/staff-client";
+import { accountAuthHeader } from "@/lib/account-auth";
 
 /**
  * PAKDEE LOCAL-FIRST DATABASE ENGINE
@@ -1095,7 +1096,7 @@ export const DatabaseService = {
       try {
         await fetch("/api/db", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...accountAuthHeader() },
           body: JSON.stringify({ key: KEYS.ROOMS, value: updatedRooms }),
           keepalive: true,
         });
@@ -1166,7 +1167,7 @@ export const DatabaseService = {
       try {
         await fetch("/api/db", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...accountAuthHeader() },
           body: JSON.stringify({ key: KEYS.ROOMS, value: currentAll }),
           keepalive: true,
         });

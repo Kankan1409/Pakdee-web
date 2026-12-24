@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withRequestDb } from "@/lib/db-context-server";
+import { authorizeSlipRequest, BILL_TABS, SlipError } from "@/lib/payment-slips-server";
 import { branchLineToken, LINE_OA_NOT_CONFIGURED } from "@/lib/line/branch-line-config";
 import { DatabaseService } from "@/lib/database.service";
 import { pushLineMessage } from "@/lib/line/line-client";
@@ -19,6 +20,8 @@ async function handlePOST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const { invoiceId, action, reason, propertyId, paymentMethod } = body;
+
+    await authorizeSlipRequest(req, String(propertyId || ""), BILL_TABS);
 
     if (!invoiceId || !action) {
       return NextResponse.json(
@@ -117,6 +120,7 @@ async function handlePOST(req: NextRequest) {
 
     return NextResponse.json({ success: false, error: "Invalid action" }, { status: 400 });
   } catch (err: any) {
+    if (err instanceof SlipError) return NextResponse.json({ success: false, error: err.message }, { status: err.status });
     console.error("[NOTIFY-SLIP-FATAL]", err);
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

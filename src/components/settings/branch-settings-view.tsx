@@ -17,6 +17,7 @@ import { copyText } from "@/lib/copy-text";
 import { setupSteps, branchStepIssues } from "@/lib/branch-setup";
 import { thaiAddressIssues } from "@/lib/thai-address";
 import { ThaiAddressFields } from "@/components/ui/thai-address-fields";
+import { accountAuthHeader } from "@/lib/account-auth";
 import { RENTAL_MODES, normalizeRentalMode, hasDaily, hasMonthly } from "@/lib/rental-mode";
 import {
   Settings,
@@ -216,7 +217,7 @@ export function BranchSettingsView({
     if (!propertyId) return;
     setOaInfo((p) => ({ ...p, loading: true }));
     try {
-      const res = await fetch(`/api/line/oa-info?propertyId=${encodeURIComponent(propertyId)}${refresh ? "&refresh=1" : ""}`);
+      const res = await fetch(`/api/line/oa-info?propertyId=${encodeURIComponent(propertyId)}${refresh ? "&refresh=1" : ""}`, { headers: accountAuthHeader() });
       const data = await res.json();
       let qr = "";
       if (data?.addFriendUrl) {
@@ -500,7 +501,7 @@ export function BranchSettingsView({
     try {
       const res = await fetch("/api/line/check-channel", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...accountAuthHeader() },
         body: JSON.stringify({ propertyId, channelSecret, channelAccessToken }),
       });
       const data = await res.json();

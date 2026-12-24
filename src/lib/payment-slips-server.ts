@@ -3,7 +3,7 @@ import { timingSafeEqual, createHash } from "node:crypto";
 import { toUuid } from "@/lib/supabase-relational";
 import { validateImageSignature } from "@/lib/slip-verification";
 import { isUnclaimedBranch, userOwnsBranch } from "@/lib/branch-ownership";
-import { parseStaffTags } from "@/lib/staff";
+import { parseStaffTags, staffCanOpenTab } from "@/lib/staff";
 import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
 import { MAIN_DB_KEY, currentDbKey, getDbConfig, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
 
@@ -29,7 +29,8 @@ function accountsDatabase() {
 }
 
 // Validate the existing account credentials on the server. Never trust client roles.
-export async function authorizeSlipRequest(request: Request, propertyId: string) {
+// tabs = หน้าที่ใช้คำสั่งนี้ได้: ผู้ดูแลต้องเข้าได้อย่างน้อย 1 หน้า (เดิมสิทธิ์หน้ากันแค่ในเบราว์เซอร์)
+export async function authorizeSlipRequest(request: Request, propertyId: string, tabs?: string[]) {
   const header = request.headers.get("authorization") || "";
   if (!header.startsWith("Basic ")) throw new SlipError("กรุณาเข้าสู่ระบบใหม่", 401);
   const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
@@ -82,8 +83,14 @@ export async function authorizeSlipRequest(request: Request, propertyId: string)
       (staff.branches.includes("all") || staff.branches.includes(propertyId) || staff.branches.includes(toUuid(propertyId)));
   }
   if (!owned && !assigned) throw new SlipError("ไม่มีสิทธิ์เข้าถึงสลิปของสาขานี้", 403);
+  if (assigned && tabs && !tabs.some((tab) => staffCanOpenTab(parseStaffTags(tags).pages, tab))) {
+    throw new SlipError("บัญชีผู้ดูแลนี้ไม่มีสิทธิ์ใช้งานหน้านี้ กรุณาติดต่อเจ้าของหอ", 403);
+  }
   return { db, propertyUuid: toUuid(propertyId) };
 }
+
+/** หน้าที่ส่งบิล/ใบเสร็จเข้า LINE ได้ (ปุ่มอยู่ในหน้าเหล่านี้ + หน้าต่างรายละเอียดห้อง) */
+export const BILL_TABS = ["dashboard", "room-grid", "meter", "invoices", "slips", "receipts"];
 
 export function decodeSlipImage(value: string): Buffer {
   if (typeof value !== "string" || !/^\\x(?:[0-9a-f]{2})+$/i.test(value)) {

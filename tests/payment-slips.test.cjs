@@ -11,6 +11,12 @@ function loadBranchOwnership() {
   return exports;
 }
 
+function loadPassword() {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/password.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports, Buffer, require });
+  return exports;
+}
+
 // ทะเบียนฐานข้อมูลตัวจริง (มีฐานหลักฐานเดียว = เหมือนก่อนมีหลายฐาน)
 function loadDbRegistry(env) {
   const exports = {};
@@ -45,7 +51,7 @@ function setup(results, configured = true) {
       if (name === '@/lib/branch-ownership') return loadBranchOwnership();
       if (name === '@/lib/impersonation') {
         const ex = {};
-        vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/impersonation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports: ex, Buffer, process: { env }, require });
+        vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/impersonation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, { exports: ex, Buffer, process: { env }, require: (n) => (n === '@/lib/password' ? loadPassword() : require(n)) });
         return ex;
       }
       if (name === '@/lib/staff') {
@@ -126,4 +132,15 @@ test('missing server key and corrupt database image fail closed', () => {
   const { api } = setup([], false);
   assert.throws(() => api.slipDatabase(), e => e.status === 503);
   assert.throws(() => api.decodeSlipImage('\\x0zz'), e => e.status === 422);
+});
+
+test('page permission of a staff account is checked on the server', async () => {
+  const staffRow = (tags) => ({ data: { id: 'U0009', role: 'manager', is_active: true, phone: '', assigned_branch_ids: ['all', 'owner:U0002', 'pwd:secret', ...tags] } });
+  const branch = { data: [{ id: 'P0003', owner_id: 'U0002' }] };
+  const owner = { data: { id: 'U0002', phone: '', is_active: true } };
+  const ask = (tags, tabs) => setup([staffRow(tags), branch, owner]).api.authorizeSlipRequest(new Request('https://example.test', basicAuth('U0009')), 'P0003', tabs);
+  await assert.rejects(ask(['page:meter'], ['broadcast']), e => e.status === 403);
+  await ask(['page:meter', 'page:broadcast'], ['broadcast']);
+  await ask([], ['broadcast']); // บัญชีเดิมที่ยังไม่ได้เลือกหน้า = ทุกหน้า
+  await ask(['page:meter'], undefined);
 });

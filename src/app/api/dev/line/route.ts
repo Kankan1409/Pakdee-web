@@ -9,6 +9,7 @@ import { clearLineSuspensionCache } from "@/lib/line/account-suspension";
 import { createImpersonationToken } from "@/lib/impersonation";
 import { buildSessionForAccount } from "@/lib/session-builder";
 import { parseStaffTags } from "@/lib/staff";
+import { hashPassword } from "@/lib/password";
 import { applyExpiredPlans, getBillingConfig, ownerAccountStatus, saveBillingConfig, setAccountPlan } from "@/lib/billing";
 import { saveSystemLine, systemLineSummary } from "@/lib/system-line";
 import { branchLockState } from "@/lib/plan-rules";
@@ -257,7 +258,7 @@ async function setPassword(body: any) {
   const { data: acc } = await mainDb.from("user_profiles").select("id, assigned_branch_ids").eq("id", accountId).maybeSingle();
   if (!acc) return NextResponse.json({ ok: false, error: "ไม่พบบัญชีนี้" }, { status: 404, headers: noStore });
   const tags: string[] = Array.isArray(acc.assigned_branch_ids) ? acc.assigned_branch_ids : [];
-  const nextTags = [...tags.filter((x) => !(typeof x === "string" && x.startsWith("pwd:"))), `pwd:${newPassword}`];
+  const nextTags = [...tags.filter((x) => !(typeof x === "string" && x.startsWith("pwd:"))), `pwd:${hashPassword(newPassword)}`];
   const { error } = await mainDb
     .from("user_profiles")
     .update({ assigned_branch_ids: nextTags, updated_at: new Date().toISOString() })

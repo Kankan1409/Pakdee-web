@@ -4,10 +4,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function load(env, now = Date.now) {
+function load(env, now = Date.now, file = 'src/lib/impersonation.ts') {
   const exports = {};
-  const src = ts.transpileModule(fs.readFileSync('src/lib/impersonation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  vm.runInNewContext(src, { exports, Buffer, process: { env }, require, Date: { now } });
+  const src = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  vm.runInNewContext(src, { exports, Buffer, process: { env }, require: (n) => (n === '@/lib/password' ? load(env, now, 'src/lib/password.ts') : require(n)), Date: { now } });
   return exports;
 }
 const env = { SUPABASE_SERVICE_ROLE_KEY: 'service-key-for-test' };

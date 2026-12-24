@@ -311,7 +311,8 @@ CREATE POLICY "Public Access on daily_bookings" ON public.daily_bookings FOR ALL
 
 ALTER TABLE public.user_profiles ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public Access on user_profiles" ON public.user_profiles;
-CREATE POLICY "Public Access on user_profiles" ON public.user_profiles FOR ALL USING (true) WITH CHECK (true);
+-- ไม่มีกฎ = หน้าเว็บอ่านไม่ได้ (มีรหัสผ่าน) ใช้ผ่านเซิร์ฟเวอร์เท่านั้น — docs/supabase_user_profiles_lock.sql
+REVOKE ALL ON public.user_profiles FROM anon, authenticated;
 
 ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public Access on activity_logs" ON public.activity_logs;

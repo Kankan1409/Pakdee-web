@@ -1,5 +1,6 @@
 // ใช้ฝั่งเซิร์ฟเวอร์เท่านั้น — dev เข้าบัญชีลูกค้าแทน (หน้าผู้ดูแลระบบ → "เข้าบัญชีนี้")
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { passwordMatches } from "@/lib/password";
 
 /**
  * กุญแจชั่วคราว (ไม่ใช้/ไม่เปิดเผยรหัสผ่านจริงของลูกค้า):
@@ -59,7 +60,5 @@ export function accountSecretMatches(accountId: string, storedPassword: string, 
     const v = verifyImpersonationToken(given);
     return Boolean(v && v.accountId === String(accountId));
   }
-  const a = Buffer.from(given);
-  const b = Buffer.from(storedPassword || "");
-  return Boolean(storedPassword) && a.length === b.length && timingSafeEqual(a, b);
+  return passwordMatches(storedPassword, given);
 }

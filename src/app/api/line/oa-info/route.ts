@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { DatabaseService } from "@/lib/database.service";
 import { branchLineToken } from "@/lib/line/branch-line-config";
 import { dbKeyFromRequest, runWithDb } from "@/lib/db-context-server";
+import { authorizeSlipRequest, SlipError } from "@/lib/payment-slips-server";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,12 @@ export async function GET(req: NextRequest) {
   const propertyId = (req.nextUrl.searchParams.get("propertyId") || "").trim();
   if (!propertyId) return NextResponse.json({ connected: false });
   const db = dbKeyFromRequest(req);
+  try {
+    await runWithDb(db, () => authorizeSlipRequest(req, propertyId));
+  } catch (e: any) {
+    const status = e instanceof SlipError ? e.status : 500;
+    return NextResponse.json({ connected: false, error: e?.message || "ตรวจสอบสิทธิ์ไม่สำเร็จ" }, { status });
+  }
   const key = `${db}:${propertyId}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS && !req.nextUrl.searchParams.has("refresh")) {

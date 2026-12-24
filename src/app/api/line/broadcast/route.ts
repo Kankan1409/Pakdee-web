@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withRequestDb } from "@/lib/db-context-server";
+import { authorizeSlipRequest, SlipError } from "@/lib/payment-slips-server";
 import { branchLineToken, LINE_OA_NOT_CONFIGURED } from "@/lib/line/branch-line-config";
 import { DatabaseService } from "@/lib/database.service";
 import {
@@ -20,6 +21,8 @@ async function handlePOST(req: NextRequest) {
       targetValue,
       propertyId,
     } = body;
+
+    await authorizeSlipRequest(req, String(propertyId || ""), ["broadcast"]);
 
     if (!title || !title.trim() || !message || !message.trim()) {
       return NextResponse.json(
@@ -138,6 +141,7 @@ async function handlePOST(req: NextRequest) {
       message: `ส่งประกาศ LINE "${title.trim()}" ถึง ${targetInfo} สำเร็จเรียบร้อยแล้ว`,
     });
   } catch (error: any) {
+    if (error instanceof SlipError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error("[API-LINE-BROADCAST-FATAL]", error);
     return NextResponse.json(
       { error: "Internal server error", details: error.message },

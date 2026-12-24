@@ -3,6 +3,7 @@ import { DatabaseService } from "@/lib/database.service";
 import { branchOwnerKey } from "@/lib/branch-ownership";
 import { branchLineSecret, branchLineToken } from "@/lib/line/branch-line-config";
 import { dbKeyFromRequest, runWithDb } from "@/lib/db-context-server";
+import { authorizeSlipRequest, SlipError } from "@/lib/payment-slips-server";
 import { listDatabases } from "@/lib/db-registry";
 
 export const runtime = "nodejs";
@@ -28,6 +29,7 @@ export async function POST(req: NextRequest) {
     }
 
     const requestDb = dbKeyFromRequest(req);
+    await runWithDb(requestDb, () => authorizeSlipRequest(req, propertyId, ["settings"]));
     const sameChannel = (settings: any) =>
       Boolean((secret && branchLineSecret(settings) === secret) || (token && branchLineToken(settings) === token));
 
@@ -51,6 +53,9 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ conflict: false });
   } catch (e: any) {
+    if (e instanceof SlipError && e.status < 500) {
+      return NextResponse.json({ conflict: false, unchecked: true, error: e.message }, { status: e.status });
+    }
     console.warn("[LINE check-channel] error:", e?.message);
     // ตรวจไม่ได้ → ไม่บล็อกการบันทึก (หน้าเว็บแจ้งเตือนแทน)
     return NextResponse.json({ conflict: false, unchecked: true });

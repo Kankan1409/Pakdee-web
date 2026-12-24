@@ -1,71 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withRequestDb } from "@/lib/db-context-server";
-import { syncKeyToRelationalTable, loadFromRelationalTables } from "@/lib/supabase-relational";
+import { authorizeSlipRequest, SlipError } from "@/lib/payment-slips-server";
+import { syncKeyToRelationalTable } from "@/lib/supabase-relational";
 
-function normalizeKey(k: string): string {
-  return k.replace(/^pakdee_(dev|test)_/, "");
-}
-
-// GET: Read current database state directly from Supabase Relational Tables (pakdee_store completely removed)
-async function handleGET() {
-  try {
-    const { hasRelationalData, data: relationalData } = await loadFromRelationalTables({});
-
-    const db: Record<string, any> = {};
-    if (hasRelationalData && relationalData) {
-      for (const [key, value] of Object.entries(relationalData)) {
-        if (value !== undefined) {
-          const normKey = normalizeKey(key);
-          db[`pakdee_dev_${normKey}`] = value;
-          db[normKey] = value;
-        }
-      }
-    }
-
-    return NextResponse.json({
-      success: true,
-      dbPath: "Supabase Cloud Relational Tables",
-      data: db,
-    });
-  } catch (err: any) {
-    return NextResponse.json(
-      { success: false, error: err?.message || "Failed to read from Supabase Relational Tables" },
-      { status: 500 }
-    );
-  }
-}
-
-// POST: Save key/value or batch data directly to Supabase Relational Tables (pakdee_store completely removed)
+/**
+ * บันทึกห้องพักทันทีหลังกด "เพิ่มห้องพัก" (กันรีเฟรชหน้าก่อนข้อมูลขึ้นฐาน)
+ * ต้องเป็นบัญชีที่ล็อกอิน + มีสิทธิ์ในทุกสาขาที่ส่งมา + เข้าหน้าผังห้องได้ · รับเฉพาะข้อมูลห้อง
+ * (เดิม GET อ่านทั้งฐานได้โดยไม่ล็อกอิน — ไม่มีหน้าไหนใช้ จึงเอาออก 2026-12-24)
+ */
 async function handlePOST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const key = String(body?.key || "").replace(/^pakdee_(dev|test)_/, "");
+    const rooms = body?.value;
+    if (key !== "rooms" || !Array.isArray(rooms) || rooms.length === 0) throw new SlipError("คำขอไม่ถูกต้อง");
 
-    if (body && typeof body === "object") {
-      if (typeof body.key === "string" && body.value !== undefined) {
-        const normKey = normalizeKey(body.key);
-        await syncKeyToRelationalTable(normKey, body.value, body.data || {});
-      } else if (body.data && typeof body.data === "object") {
-        for (const [k, val] of Object.entries(body.data)) {
-          const normKey = normalizeKey(k);
-          await syncKeyToRelationalTable(normKey, val, body.data || {});
-        }
-      }
-    }
+    const branchIds = [...new Set(rooms.map((r: any) => String(r?.propertyId || "")))];
+    for (const id of branchIds) await authorizeSlipRequest(req, id, ["room-grid"]);
 
-    return NextResponse.json({
-      success: true,
-      dbPath: "Supabase Cloud Relational Tables",
-    });
+    await syncKeyToRelationalTable("rooms", rooms, {});
+    return NextResponse.json({ success: true });
   } catch (err: any) {
-    return NextResponse.json(
-      { success: false, error: err?.message || "Failed to write to Supabase Relational Tables" },
-      { status: 500 }
-    );
+    const status = err instanceof SlipError ? err.status : 500;
+    return NextResponse.json({ success: false, error: err?.message || "บันทึกไม่สำเร็จ" }, { status });
   }
 }
-
-// ทำงานกับฐานข้อมูลของบัญชีที่ส่งคำขอมา (header x-pakdee-db)
-export const GET = withRequestDb(handleGET);
 
 // ทำงานกับฐานข้อมูลของบัญชีที่ส่งคำขอมา (header x-pakdee-db)
 export const POST = withRequestDb(handlePOST);

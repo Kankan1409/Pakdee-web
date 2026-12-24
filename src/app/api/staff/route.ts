@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getDbConfig, isReleasedDb, MAIN_DB_KEY, normalizeDbKey, serviceKeyFor } from "@/lib/db-registry";
 import { ALL_BRANCHES, buildStaffTags, parseStaffTags, STAFF_ACTIONS, STAFF_PAGE_IDS, STAFF_ROLE, staffQuotaError } from "@/lib/staff";
 import { accountSecretMatches, IMPERSONATION_PREFIX } from "@/lib/impersonation";
+import { hashPassword } from "@/lib/password";
 
 export const runtime = "nodejs";
 
@@ -165,7 +166,7 @@ export async function POST(req: NextRequest) {
         email,
         role: STAFF_ROLE,
         is_active: true,
-        assigned_branch_ids: buildStaffTags({ ownerId: user.id, password, branches: picked, pages, perms: pickPerms(body.perms) }),
+        assigned_branch_ids: buildStaffTags({ ownerId: user.id, password: hashPassword(password), branches: picked, pages, perms: pickPerms(body.perms) }),
         // ผู้ดูแลใช้ฐานข้อมูลเดียวกับเจ้าของ
         data_db: user.data_db || null,
       });
@@ -196,7 +197,7 @@ export async function POST(req: NextRequest) {
       if (body.perms !== undefined) tags.perms = pickPerms(body.perms);
       if (body.password !== undefined && String(body.password) !== "") {
         if (String(body.password).length < 6) return fail("รหัสผ่านต้องยาวอย่างน้อย 6 ตัว");
-        tags.password = String(body.password);
+        tags.password = hashPassword(String(body.password));
       }
       patch.assigned_branch_ids = buildStaffTags(tags);
       if (body.active !== undefined) patch.is_active = Boolean(body.active);

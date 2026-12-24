@@ -7,11 +7,13 @@ import { generatePromptPayQRCode } from "@/lib/promptpay";
 import { globalPopup } from "@/lib/popup-context";
 import { X, Printer, Share2, CheckCircle2, Sparkles } from "lucide-react";
 import { displayItemName } from "@/lib/invoice-labels";
+import { accountAuthHeader } from "@/lib/account-auth";
 
 interface InvoicePreviewModalProps {
   invoice: Invoice | null;
   isOpen: boolean;
   onClose: () => void;
+  propertyId?: string;
   promptpayNumber: string;
   propertyName?: string;
   propertyAddress?: string;
@@ -25,6 +27,7 @@ export function InvoicePreviewModal({
   invoice,
   isOpen,
   onClose,
+  propertyId,
   promptpayNumber,
   propertyName,
   propertyAddress,
@@ -57,9 +60,9 @@ export function InvoicePreviewModal({
     try {
       const res = await fetch("/api/line/send-invoice", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...accountAuthHeader() },
         // ต้องส่งสาขาไปด้วย ไม่งั้นเซิร์ฟเวอร์ใช้สาขาที่จำไว้ล่าสุด (อาจเป็น OA ของสาขาอื่น)
-        body: JSON.stringify({ invoiceId: invoice.id, propertyId: invoice.propertyId }),
+        body: JSON.stringify({ invoiceId: invoice.id, propertyId: invoice.propertyId || propertyId }),
       });
       const data = await res.json();
       if (data.success && data.hasLinkedLine) {

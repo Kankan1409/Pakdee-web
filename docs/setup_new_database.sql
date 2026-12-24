@@ -382,7 +382,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, se
 DO $$
 DECLARE t TEXT;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['user_profiles', 'properties', 'branch_settings', 'tenants', 'rooms', 'contracts',
+  FOREACH t IN ARRAY ARRAY['properties', 'branch_settings', 'tenants', 'rooms', 'contracts',
     'daily_bookings', 'invoices', 'invoice_items', 'meter_readings', 'repairs', 'expenses', 'activity_logs']
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
@@ -392,6 +392,9 @@ BEGIN
 END $$;
 
 -- ตารางที่ใช้ผ่านเซิร์ฟเวอร์ (service role key) เท่านั้น: เปิด RLS ไม่มีกฎ = anon key อ่านไม่ได้
+ALTER TABLE public.user_profiles ENABLE ROW LEVEL SECURITY;  -- บัญชีผู้ใช้ + รหัสผ่าน
+DROP POLICY IF EXISTS "Public Access on user_profiles" ON public.user_profiles;
+REVOKE ALL ON public.user_profiles FROM anon, authenticated;
 ALTER TABLE public.payment_slips ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.contract_sign_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.line_reminder_logs ENABLE ROW LEVEL SECURITY;

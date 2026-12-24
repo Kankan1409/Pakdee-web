@@ -1,11 +1,6 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
-// บัญชีผู้ใช้ทุกคนอยู่ในฐานหลักเสมอ (ข้อมูลหอของแต่ละบัญชีอาจอยู่คนละฐาน — ดู user_profiles.data_db)
-import { supabaseMain as supabase } from "@/lib/supabase";
-import { isReleasedDb, listDatabases, MAIN_DB_KEY } from "@/lib/db-registry";
-import { parseStaffTags, STAFF_ROLE_TITLE } from "@/lib/staff";
-import { toUuid } from "@/lib/supabase-relational";
 import { clearLocalBusinessData } from "@/lib/database.service";
 
 export type UserRole = "owner" | "manager";
@@ -108,6 +103,20 @@ async function claimDeviceSession(userId: string, password: string): Promise<voi
   try {
     if (r?.ok && r.sessionId) localStorage.setItem(SESSION_ID_KEY, r.sessionId);
   } catch {}
+}
+
+async function postAuth(url: string, body: unknown): Promise<{ session?: AuthUser; error?: string } | null> {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+    return await res.json();
+  } catch {
+    return null;
+  }
 }
 
 function getAvatarInitials(fullName: string): string {
@@ -298,107 +307,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { success: false, error: "กรุณากรอกรหัสผ่าน" };
     }
 
-    // 1. Check Registered Users in Supabase `user_profiles` table first
+    // ตรวจรหัสผ่านที่เซิร์ฟเวอร์ (src/lib/accounts-server.ts) — เบราว์เซอร์ไม่อ่านตารางบัญชีเอง
+    const r = await postAuth("/api/auth/login", { identifier, password: pass });
+    if (!r?.session) return { success: false, error: r?.error || "เชื่อมต่อฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
+    await enterSession(r.session, pass, !opts.restore);
+    return { success: true };
+  };
+
+  /** บันทึกการเข้าสู่ระบบในเครื่องนี้ · claim = เครื่องนี้เป็นเครื่องปัจจุบัน (เครื่องอื่นของบัญชีนี้จะเด้งออก) */
+  const enterSession = async (session: AuthUser, pass: string, claim: boolean): Promise<AuthUser> => {
+    const user: AuthUser = { ...session, avatarText: getAvatarInitials(session.name || "พด") };
+    setSessionExpired(false);
+    lastActivityRef.current = Date.now();
     try {
-      const { data: sbUsers, error: sbErr } = await supabase
-        .from("user_profiles")
-        .select("*");
-
-      if (sbErr || !Array.isArray(sbUsers)) {
-        return { success: false, error: "เชื่อมต่อฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
-      }
-      if (Array.isArray(sbUsers)) {
-        const matchedSb = sbUsers.find((row: any) => {
-          const rowPhoneClean = String(row.phone || "").replace(/[-\s]/g, "").trim();
-          const rowEmail = String(row.email || "").trim().toLowerCase();
-          return (
-            (cleanPhone.length >= 9 && rowPhoneClean === cleanPhone) ||
-            (term && rowEmail === term)
-          );
-        });
-
-        if (!matchedSb) {
-          return { success: false, error: "ไม่พบบัญชีเบอร์โทรศัพท์หรืออีเมลนี้ในฐานข้อมูล กรุณาตรวจสอบข้อมูล หรือสมัครสมาชิกก่อนเข้าสู่ระบบ" };
-        }
-        if (isReleasedDb(matchedSb.data_db)) {
-          return { success: false, error: "บัญชีนี้ถูกปิดและล้างข้อมูลแล้ว กรุณาติดต่อผู้ดูแลระบบ" };
-        }
-        if (matchedSb.is_active !== true || !["owner", "manager"].includes(matchedSb.role)) {
-          return { success: false, error: "บัญชีนี้ยังไม่เปิดใช้งานหรือไม่มีสิทธิ์เข้าใช้งาน กรุณาติดต่อผู้ดูแลระบบ" };
-        }
-        if (matchedSb) {
-          const branchArr: string[] = Array.isArray(matchedSb.assigned_branch_ids)
-            ? matchedSb.assigned_branch_ids
-            : [];
-          const pwdTag = branchArr.find((x) => typeof x === "string" && x.startsWith("pwd:"));
-          const storedPwd = pwdTag ? pwdTag.slice(4) : null;
-
-          if (!storedPwd) {
-            return { success: false, error: "บัญชีนี้ยังไม่มีรหัสผ่านในฐานข้อมูล กรุณาติดต่อผู้ดูแลระบบ" };
-          }
-          if (pass !== storedPwd) {
-            return {
-              success: false,
-              error: "รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบรหัสผ่านของคุณอีกครั้ง",
-            };
-          }
-          const isOwner = (matchedSb.role || "owner") === "owner";
-          // ผู้ดูแล (src/lib/staff.ts): ใช้สาขา/ฐานข้อมูลของเจ้าของ · เจ้าของถูกปิดบัญชี = ผู้ดูแลเข้าไม่ได้ด้วย
-          const staff = parseStaffTags(matchedSb.assigned_branch_ids);
-          const owner = isOwner ? null : sbUsers.find((u: any) => String(u.id) === staff.ownerId);
-          if (!isOwner) {
-            if (!owner) {
-              return { success: false, error: "ไม่พบบัญชีเจ้าของหอของบัญชีนี้ กรุณาติดต่อเจ้าของหอ" };
-            }
-            if (owner.is_active !== true || isReleasedDb(owner.data_db)) {
-              return { success: false, error: "บัญชีเจ้าของหอถูกปิดใช้งาน ผู้ดูแลจึงเข้าใช้งานไม่ได้ กรุณาติดต่อเจ้าของหอ" };
-            }
-          }
-          const dataDb = isOwner ? matchedSb.data_db : owner?.data_db;
-          const sbAuthUser: AuthUser = {
-            id: matchedSb.id,
-            name: matchedSb.full_name,
-            email: matchedSb.email || `${cleanPhone}@pakdee.com`,
-            phone: matchedSb.phone,
-            role: isOwner ? "owner" : "manager",
-            roleTitle: isOwner ? "เจ้าของหอพัก (Owner / Super Admin)" : STAFF_ROLE_TITLE,
-            avatarText: getAvatarInitials(matchedSb.full_name || "พด"),
-            assignedBranches: isOwner ? ["all"] : staff.branches,
-            ownerId: isOwner ? undefined : String(owner.id),
-            ownerPhone: isOwner ? undefined : String(owner.phone || ""),
-            ownerName: isOwner ? undefined : String(owner.full_name || ""),
-            dataDb: dataDb ? String(dataDb) : undefined,
-            // ผู้ดูแล: หน้าที่เจ้าของเลือกให้เข้าได้ (2026-12-04)
-            allowedTabs: isOwner ? undefined : staff.pages || undefined,
-            // สิทธิ์ผู้ดูแล (เจ้าของเลือก 2026-12-02): ห้ามรีเซ็ตระบบ + ห้ามจัดการผู้ดูแล · บัญชีธนาคารเปิดได้ด้วย perm:bank
-            permissions: {
-              canDeleteBranch: true,
-              canEditBankSettings: isOwner || (staff.perms || []).includes("bank"),
-              canEditRentalMode: isOwner || (staff.perms || []).includes("rental"),
-              canViewExecutivePL: true,
-              canResetSystem: isOwner,
-              canManageManagers: isOwner,
-            },
-          };
-          setSessionExpired(false);
-          lastActivityRef.current = Date.now();
-          try {
-            localStorage.setItem("pakdee_user_password", pass);
-          } catch {}
-          // กรอกรหัสเข้าสู่ระบบเอง = เครื่องนี้เป็นเครื่องปัจจุบัน (เครื่องอื่นของบัญชีนี้จะเด้งออก)
-          if (!opts.restore) {
-            setKickedOut(false);
-            await claimDeviceSession(String(matchedSb.id), pass);
-          }
-          saveUserSession(sbAuthUser);
-          return { success: true };
-        }
-      }
-    } catch (e) {
-      return { success: false, error: "เชื่อมต่อฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
+      localStorage.setItem("pakdee_user_password", pass);
+    } catch {}
+    if (claim) {
+      setKickedOut(false);
+      await claimDeviceSession(String(user.id), pass);
     }
-
-    return { success: false, error: "ไม่สามารถตรวจสอบบัญชีได้ กรุณาลองใหม่อีกครั้ง" };
+    saveUserSession(user);
+    return user;
   };
 
   const register = async (
@@ -425,107 +354,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.removeItem(REGISTERED_USERS_KEY);
       } catch {}
 
-      // Check Supabase `user_profiles` table as primary source of truth
-      const { data: sbUsers, error: sbCheckErr } = await supabase
-        .from("user_profiles")
-        .select("id, full_name, phone, email, data_db");
-
-      if (!sbCheckErr && Array.isArray(sbUsers)) {
-        const sbDuplicate = sbUsers.find((row: any) => {
-          const rowPhone = String(row.phone || "").replace(/[-\s]/g, "").trim();
-          const rowEmail = String(row.email || "").trim().toLowerCase();
-          return (
-            rowPhone === cleanPhone ||
-            (cleanEmail && rowEmail && rowEmail === cleanEmail)
-          );
-        });
-
-        if (sbDuplicate) {
-          const isPhoneDup = String(sbDuplicate.phone || "").replace(/[-\s]/g, "").trim() === cleanPhone;
-          return {
-            success: false,
-            error: isPhoneDup
-              ? "เบอร์โทรศัพท์นี้ถูกใช้งานในระบบแล้ว กรุณาเข้าสู่ระบบด้วยเบอร์นี้ หรือใช้เบอร์โทรศัพท์อื่น"
-              : "อีเมลนี้ถูกใช้งานในระบบแล้ว กรุณาเข้าสู่ระบบหรือใช้อีเมลอื่น",
-          };
-        }
-      }
-
-      const assignedBranches: string[] = ["all", `pwd:${payload.password}`];
-      const existingNums = (sbUsers || []).map((u: any) => {
-        const m = String(u.id || "").match(/^U(\d+)$/i);
-        return m ? parseInt(m[1], 10) : 0;
-      });
-      const nextNum = Math.max(0, ...existingNums) + 1;
-
-      // ลูกค้าใหม่ 1 คน = ฐานข้อมูลของตัวเอง 1 ฐาน: ได้ฐานแรก (ตามลำดับใน .env, main ก่อน) ที่ยังไม่มีบัญชีใช้
-      // ไม่มีฐานว่างเหลือ → สมัครไม่ได้ (ผู้ดูแลต้องสร้างฐานใหม่ + เพิ่มใน .env ก่อน)
-      // ตั้งค่าไว้ฐานเดียว (ไม่มี NEXT_PUBLIC_EXTRA_DATABASES) = ทุกบัญชีใช้ main เหมือนเดิม
-      const dbKeys = listDatabases().map((d) => d.key);
-      let assignedDb = MAIN_DB_KEY;
-      if (dbKeys.length > 1) {
-        if (sbCheckErr || !Array.isArray(sbUsers)) {
-          return { success: false, error: "ตรวจสอบฐานข้อมูลว่างไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
-        }
-        const usedDbs = new Set(sbUsers.map((u: any) => String(u.data_db || MAIN_DB_KEY)));
-        const freeDb = dbKeys.find((k) => !usedDbs.has(k));
-        if (!freeDb) {
-          return {
-            success: false,
-            error: "ขณะนี้ยังไม่มีพื้นที่ฐานข้อมูลว่างสำหรับบัญชีใหม่ กรุณาติดต่อผู้ดูแลระบบ PAKDEE เพื่อเปิดใช้งานบัญชี",
-          };
-        }
-        assignedDb = freeDb;
-      }
-      const newUserId = `U${String(nextNum).padStart(4, "0")}`;
-      const newUser: AuthUser = {
-        id: newUserId,
-        name: payload.fullName.trim(),
-        email: cleanEmail || `${cleanPhone}@pakdee.com`,
+      const r = await postAuth("/api/auth/register", {
+        fullName: payload.fullName,
         phone: cleanPhone,
-        role: "owner",
-        dataDb: assignedDb === MAIN_DB_KEY ? undefined : assignedDb,
-        roleTitle: "เจ้าของหอพัก (Owner / Super Admin)",
-        avatarText: getAvatarInitials(payload.fullName),
-        assignedBranches,
-        permissions: {
-          canDeleteBranch: true,
-          canEditBankSettings: true,
-          canEditRentalMode: true,
-          canViewExecutivePL: true,
-          canResetSystem: true,
-          canManageManagers: true,
-        },
-      };
-
-      // 1. Direct Persist to Supabase `user_profiles` table (Pure Cloud Source of Truth)
-      const { error: sbInsertErr } = await supabase.from("user_profiles").insert({
-        id: newUserId,
-        full_name: payload.fullName.trim(),
-        phone: cleanPhone,
-        email: cleanEmail || `${cleanPhone}@pakdee.com`,
-        role: "owner",
-        is_active: true,
-        assigned_branch_ids: assignedBranches,
-        data_db: assignedDb === MAIN_DB_KEY ? null : assignedDb,
+        email: cleanEmail,
+        password: payload.password,
       });
-
-      if (sbInsertErr) {
-        console.error("Supabase user_profiles insert error:", sbInsertErr);
-        return { success: false, error: "ไม่สามารถบันทึกบัญชีลงฐานข้อมูลได้ กรุณาลองใหม่อีกครั้ง" };
-      }
-
-      // Auto login
-      setSessionExpired(false);
-      lastActivityRef.current = Date.now();
-      try {
-        localStorage.setItem("pakdee_user_password", payload.password);
-      } catch {}
-      setKickedOut(false);
-      await claimDeviceSession(String(newUser.id), payload.password);
-      saveUserSession(newUser);
-
-      return { success: true, user: newUser };
+      if (!r?.session) return { success: false, error: r?.error || "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" };
+      const user = await enterSession(r.session, payload.password, true);
+      return { success: true, user };
     } catch (e) {
       console.error("Registration error:", e);
       return { success: false, error: "เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง" };
