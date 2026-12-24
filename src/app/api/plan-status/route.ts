@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
         isOwner: user.role !== "manager",
         // แพ็กเกจต่อบัญชี (2026-12-04): ใช้เช็กจำนวนสาขาที่สร้างได้
         account: { plan: st.account.plan, branchCount: st.account.branchCount, branchLimit: st.account.branchLimit },
-        branches: branches.map((b) => ({ id: b.id, name: b.name, plan: b.plan, period: b.period, expiresAt: b.expiresAt, locked: b.locked, trial: b.trial })),
+        branches: branches.map((b) => ({ id: b.id, name: b.name, plan: b.plan, period: b.period, expiresAt: b.expiresAt, locked: b.locked, trial: b.trial, graceUntil: b.graceUntil })),
       },
       { headers: noStore }
     );

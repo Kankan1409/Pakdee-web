@@ -8,6 +8,8 @@ interface PakdeeLogoProps {
   subtitle?: string;
   className?: string;
   variant?: "light" | "dark" | "default";
+  /** ป้ายต่อท้ายคำว่า PAKDEE เช่น แพ็กเกจที่ใช้อยู่ (ต้องเปิด showText) */
+  badge?: React.ReactNode;
 }
 
 /**
@@ -20,6 +22,7 @@ export function PakdeeLogo({
   subtitle = "ระบบบริหารจัดการหอพัก & อพาร์ตเมนต์",
   className = "",
   variant = "default",
+  badge,
 }: PakdeeLogoProps) {
   const dimMap = {
     xs: { box: "w-7 h-7", fontTitle: "text-sm", fontSub: "text-[9px]" },
@@ -50,8 +53,11 @@ export function PakdeeLogo({
 
       {showText && (
         <div className="flex flex-col leading-tight min-w-0">
-          <span className={`font-bold tracking-wide ${ink} ${dim.fontTitle}`} style={{ fontFamily: "var(--font-serif-th)" }}>
-            PAKDEE
+          <span className="flex items-center gap-1.5">
+            <span className={`font-bold tracking-wide ${ink} ${dim.fontTitle}`} style={{ fontFamily: "var(--font-serif-th)" }}>
+              PAKDEE
+            </span>
+            {badge}
           </span>
           {subtitle && (
             <span

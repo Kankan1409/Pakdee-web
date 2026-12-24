@@ -25,6 +25,9 @@ const nextConfig: NextConfig = {
     "0.0.0.0:3001",
     // Cloudflare quick tunnel (ที่อยู่เปลี่ยนทุกครั้ง) — ให้หน้าเซ็นสัญญาที่ผู้เช่าเปิดจาก LINE โหลด JavaScript ได้ตอน npm run dev
     "*.trycloudflare.com",
+    // ngrok (ngrok http 3000) — โดเมนฟรีเก่าและใหม่
+    "*.ngrok-free.app",
+    "*.ngrok-free.dev",
   ],
   async rewrites() {
     return [

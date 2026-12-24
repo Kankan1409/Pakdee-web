@@ -42,6 +42,8 @@ interface BranchRow {
   locked?: boolean;
   /** อยู่ในช่วงทดลองฟรี 30 วัน */
   trial?: boolean;
+  /** รายปีที่หมดอายุแล้วแต่ยังใช้ได้ → วันที่จะล็อก */
+  graceUntil?: string | null;
   /** แพ็กเกจต่อบัญชี: จำนวนสาขาที่มี / สร้างได้ (null = ไม่จำกัด) */
   branchCount?: number;
   branchLimit?: number | null;
@@ -66,7 +68,7 @@ const PLAN_INFO: Record<
   starter: {
     name: "Starter",
     headline: "เริ่มต้นใช้งาน",
-    tagline: "ครบงานพื้นฐาน · ทดลองฟรี 30 วันแรก",
+    tagline: "ครบงานพื้นฐาน",
     features: [
       [Building2, "1 สาขา / ไม่เกิน 30 ห้อง"],
       [Gauge, "จดมิเตอร์น้ำ-ไฟ"],
@@ -292,18 +294,15 @@ export function BillingView({
           const switchPeriod = samePlan && !current;
           const paid = true; // ทุกแพ็กเกจต้องจ่าย (Starter มีทดลองฟรีครั้งแรก)
           const price = status.prices[p][period];
-          // การ์ดสีเขียว = แพ็กเกจที่ใช้อยู่ในรอบนี้ · ถ้าไม่มีแพ็กเกจเสียเงินที่ใช้อยู่ในรอบนี้ → เน้น Pro (แนะนำ)
-          const hasCurrentPaid = (["starter", "pro", "elite"] as Plan[]).some(
-            (x) => branch?.plan === x && branchPeriod === period
-          );
-          const recommended = hasCurrentPaid ? current && paid : p === "pro";
+          // การ์ดสีเขียว = แพ็กเกจที่ใช้อยู่ในรอบที่ดูเท่านั้น · ไม่มี = ไม่มีการ์ดไหนเขียว (ผู้ใช้ขอ 2026-12-24)
+          const highlighted = current;
           return (
             <div
               key={p}
               // เอาเมาส์ชี้ = การ์ดลอยขึ้นนิดนึง + เงาเข้มขึ้น + ขอบเปลี่ยนสี (ปิดเองถ้าเครื่องตั้ง "ลดการเคลื่อนไหว")
               className={`group rounded-3xl border p-6 flex flex-col transition-all duration-300 ease-out will-change-transform
                 hover:-translate-y-2 hover:scale-[1.015] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:hover:scale-100 ${
-                recommended
+                highlighted
                   ? "border-emerald-500/60 bg-gradient-to-b from-emerald-500/10 to-teal-500/5 shadow-lg shadow-emerald-500/10 hover:shadow-2xl hover:shadow-emerald-500/25 hover:border-emerald-500"
                   : p === "elite"
                   ? "border-[var(--border)] bg-[var(--card)] hover:shadow-2xl hover:shadow-violet-500/15 hover:border-violet-400/70"
@@ -329,7 +328,7 @@ export function BillingView({
                     ใช้อยู่แบบ{branchPeriod === "yearly" ? "รายปี" : "รายเดือน"}
                   </span>
                 ) : p === "pro" ? (
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold tracking-wide">
+                  <span className="px-2.5 py-1 rounded-full bg-[var(--subtle)] text-[var(--muted)] text-[10px] font-bold tracking-wide">
                     แนะนำ
                   </span>
                 ) : null}
@@ -358,7 +357,7 @@ export function BillingView({
                     title={BRANCH_LIMIT[p] !== null && branchCount > (BRANCH_LIMIT[p] as number) ? `บัญชีมี ${branchCount} สาขา เกินที่แพ็กเกจนี้รองรับ` : undefined}
                     onClick={() => startCheckout(p as Plan)}
                     className={`w-full py-2.5 rounded-full text-sm font-bold transition cursor-pointer disabled:opacity-40 inline-flex items-center justify-center gap-1.5 ${
-                      recommended
+                      highlighted
                         ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                         : "bg-[var(--foreground)] text-[var(--background)] hover:opacity-90"
                     }`}
@@ -379,11 +378,11 @@ export function BillingView({
                     : switchPeriod && paid
                     ? `ตอนนี้ใช้แบบ${branchPeriod === "yearly" ? "รายปี" : "รายเดือน"}${branch?.expiresAt ? ` ถึง ${thaiDate(branch.expiresAt)}` : ""}`
                     : current && paid
-                    ? branch?.expiresAt
+                    ? branch?.graceUntil
+                      ? `หมดอายุ ${thaiDate(branch.expiresAt)} — ใช้ต่อได้ถึง ${thaiDate(branch.graceUntil)}`
+                      : branch?.expiresAt
                       ? `ใช้ได้ถึง ${thaiDate(branch.expiresAt)}`
                       : "ไม่มีวันหมดอายุ"
-                    : paid
-                    ? "จ่ายผ่านพร้อมเพย์ · ต่ออายุทาง LINE ได้"
                     : ""}
                 </div>
               </div>
@@ -408,12 +407,14 @@ export function BillingView({
               <ul className="mt-5 space-y-3 text-sm flex-1">
                 {info.features.map(([Icon, text]) => (
                   <li key={text} className="flex items-start gap-3 text-[var(--foreground)]">
-                    <Icon className={`w-4 h-4 shrink-0 mt-0.5 transition-transform duration-300 group-hover:scale-110 ${recommended ? "text-emerald-600" : "text-[var(--muted)] group-hover:text-[var(--foreground)]"}`} />
+                    <Icon className={`w-4 h-4 shrink-0 mt-0.5 transition-transform duration-300 group-hover:scale-110 ${highlighted ? "text-emerald-600" : "text-[var(--muted)] group-hover:text-[var(--foreground)]"}`} />
                     {text}
                   </li>
                 ))}
               </ul>
-              <div className="mt-6 text-[11px] text-[var(--muted)]">{info.footnote}</div>
+              <div className="mt-6 text-[11px] text-[var(--muted)]">
+                {period === "yearly" ? info.footnote.replace("หมดอายุแล้วระบบล็อก", "หมดอายุสิ้นเดือน ใช้ต่อได้อีก 7 วันแล้วระบบล็อก") : info.footnote}
+              </div>
             </div>
           );
         })}

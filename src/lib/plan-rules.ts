@@ -2,18 +2,59 @@
  * กติกาแพ็กเกจแบบไม่พึ่งฐานข้อมูล (ใช้ได้ทั้งเซิร์ฟเวอร์และเบราว์เซอร์ + ทดสอบง่าย)
  * - ไม่มีแถว subscription = สาขาของเดิม → ใช้ได้ ไม่หมดอายุ
  * - มีวันหมดอายุ + เลยแล้ว = ล็อก (หมดทดลอง / หมดอายุ / ยังไม่ชำระ)
+ * - รายปี (ผู้ใช้กำหนด 2026-12-24): หมดสิ้นเดือน + ใช้ต่อได้อีก 7 วันก่อนล็อก · รายเดือน/ทดลอง/ทีมงานตั้งเอง ล็อกทันทีเหมือนเดิม
  */
 
 export const TRIAL_DAYS = 30;
+/** รายปี: หมดอายุแล้วใช้ต่อได้อีกกี่วันก่อนล็อก */
+export const YEARLY_GRACE_DAYS = 7;
+const DAY_MS = 86_400_000;
+const BKK_MS = 7 * 3_600_000;
+
+/**
+ * วันหมดอายุใหม่: ต่อจากของเดิมถ้าแพ็กเกจเดิม + ยังไม่หมด (รวมช่วงทดลอง) · ไม่งั้นเริ่มนับจากวันนี้
+ * - รายเดือน = +1 เดือน
+ * - รายปี = +1 ปี แล้วปัดไปสิ้นเดือน 23:59:59 น. เวลาไทย (22 ม.ค. 2570 → 31 ม.ค. 2571)
+ *   จ่ายช่วงผ่อนผัน 7 วัน = ต่อจากวันหมดเดิม (ไม่ได้เดือนเพิ่มฟรีจากการจ่ายช้า)
+ */
+export function nextExpiry(
+  period: "monthly" | "yearly",
+  current?: { plan?: string; period?: string | null; expires_at?: string | null } | null,
+  plan?: string
+): Date {
+  const now = Date.now();
+  const curEnd = current?.expires_at ? new Date(current.expires_at).getTime() : 0;
+  const grace = period === "yearly" && current?.period === "yearly" ? YEARLY_GRACE_DAYS * DAY_MS : 0;
+  const start = new Date(current?.plan === plan && curEnd + grace > now ? curEnd : now);
+  if (period === "yearly") {
+    const bkk = new Date(start.getTime() + BKK_MS);
+    return new Date(Date.UTC(bkk.getUTCFullYear() + 1, bkk.getUTCMonth() + 1, 0, 23, 59, 59) - BKK_MS);
+  }
+  start.setMonth(start.getMonth() + 1);
+  return start;
+}
 
 export function branchLockState(
   sub: { expires_at?: string | null; period?: string | null } | null | undefined,
   now: number = Date.now()
-): { locked: boolean; trial: boolean; expiresAt: string | null } {
-  if (!sub) return { locked: false, trial: false, expiresAt: null };
+): {
+  locked: boolean;
+  trial: boolean;
+  expiresAt: string | null;
+  /** หมดอายุแล้วแต่ยังใช้ได้ (รายปี) → ล็อกเมื่อถึงเวลานี้ · ไม่อยู่ในช่วงผ่อนผัน = null */
+  graceUntil: string | null;
+} {
+  if (!sub) return { locked: false, trial: false, expiresAt: null, graceUntil: null };
   const exp = sub.expires_at ? new Date(sub.expires_at).getTime() : NaN;
-  const locked = Number.isFinite(exp) && exp <= now;
-  return { locked, trial: sub.period === "trial" && !locked, expiresAt: sub.expires_at || null };
+  const lockAt = exp + (sub.period === "yearly" ? YEARLY_GRACE_DAYS * DAY_MS : 0);
+  const expired = Number.isFinite(exp) && exp <= now;
+  const locked = expired && lockAt <= now;
+  return {
+    locked,
+    trial: sub.period === "trial" && !locked,
+    expiresAt: sub.expires_at || null,
+    graceUntil: expired && !locked ? new Date(lockAt).toISOString() : null,
+  };
 }
 
 /**

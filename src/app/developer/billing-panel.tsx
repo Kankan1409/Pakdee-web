@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw, Save, X } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
+import { nextExpiry, YEARLY_GRACE_DAYS } from "@/lib/plan-rules";
 
 /**
  * หน้าผู้ดูแลระบบ → แท็บ "แพ็กเกจ & ราคา" (src/lib/billing.ts)
@@ -13,6 +14,9 @@ import { copyText } from "@/lib/copy-text";
 
 type Call = (body: Record<string, unknown>) => Promise<any>;
 type Plan = "starter" | "pro" | "elite";
+/** manual = กำหนดวันเอง / ไม่หมดอายุ */
+type EditPeriod = "monthly" | "yearly" | "manual";
+type EditState = { row: BranchRow; plan: Plan; period: EditPeriod; expiresAt: string };
 
 /** แพ็กเกจต่อบัญชี (2026-12-04): 1 แถว = 1 บัญชีเจ้าของ */
 interface BranchRow {
@@ -29,11 +33,17 @@ interface BranchRow {
   updatedBy: string | null;
   locked?: boolean;
   trial?: boolean;
+  graceUntil?: string | null;
 }
 
 const thaiDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" }) : "";
 const bkkDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+/** กดรอบ / เปลี่ยนแพ็กเกจ → วันหมดอายุคำนวณให้ (กติกาเดียวกับลูกค้าซื้อเอง) · กำหนดเอง = คงวันเดิม */
+const withAutoExpiry = (e: EditState): EditState =>
+  e.period === "manual"
+    ? e
+    : { ...e, expiresAt: bkkDay(nextExpiry(e.period, { plan: e.row.plan, period: e.row.period, expires_at: e.row.expiresAt }, e.plan).toISOString()) };
 const PERIOD_TH: Record<string, string> = { monthly: "รายเดือน", yearly: "รายปี", manual: "ทีมงานตั้งให้", trial: "ทดลองฟรี", unpaid: "ยังไม่ชำระ" };
 const PLAN_TONE: Record<string, string> = {
   starter: "bg-slate-500/10 text-slate-600",
@@ -47,7 +57,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
   const [loading, setLoading] = useState(false);
   const [cfg, setCfg] = useState<any>(null);
   const [saving, setSaving] = useState(false);
-  const [edit, setEdit] = useState<{ row: BranchRow; plan: Plan; expiresAt: string } | null>(null);
+  const [edit, setEdit] = useState<EditState | null>(null);
   const [editErr, setEditErr] = useState("");
   // LINE OA ของ PAKDEE: token/secret ไม่โหลดกลับมา (เห็นแค่ 4 ตัวท้าย) · addFriendUrl undefined = ใช้ค่าที่บันทึกไว้
   const [sysLine, setSysLine] = useState<{ token: string; secret: string; addFriendUrl?: string }>({ token: "", secret: "", addFriendUrl: undefined });
@@ -93,6 +103,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
         db: edit.row.db,
         ownerId: edit.row.ownerId,
         plan: edit.plan,
+        period: edit.period,
         expiresAt: edit.expiresAt || null,
       });
       toast(`ตั้งแพ็กเกจบัญชี ${edit.row.ownerName || edit.row.ownerId} เป็น ${edit.plan.toUpperCase()} แล้ว (ทุกสาขา)`);
@@ -173,7 +184,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
             ))}
           </tbody>
         </table>
-        <div className="text-[11px] text-[var(--muted)]">ราคา 0 = ยังไม่เปิดขายแพ็กเกจ/รอบนั้น · ทุกแพ็กเกจต้องจ่าย · บัญชีใหม่ทดลอง Starter ฟรี 30 วัน (สาขาแรก) · หมดอายุ = ล็อก · ปลดล็อก/ขยายเวลาให้ได้ที่ "ตั้งแพ็กเกจ"</div>
+        <div className="text-[11px] text-[var(--muted)]">ราคา 0 = ยังไม่เปิดขายแพ็กเกจ/รอบนั้น · ทุกแพ็กเกจต้องจ่าย · บัญชีใหม่ทดลอง Starter ฟรี 30 วัน (สาขาแรก) · รายปีหมดสิ้นเดือน + ใช้ต่อได้อีก 7 วัน · หมดอายุ = ล็อก · ปลดล็อก/ขยายเวลาให้ได้ที่ "ตั้งแพ็กเกจ"</div>
         <button
           onClick={saveConfig}
           disabled={saving}
@@ -307,13 +318,14 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
                 <td className="px-4 py-2.5">
                   {b.expiresAt ? thaiDate(b.expiresAt) : <span className="text-[var(--muted)]">ไม่หมดอายุ (ของเดิม)</span>}
                   {b.locked && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-700 text-[10px] font-bold">ล็อก</span>}
+                  {b.graceUntil && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-700 text-[10px] font-bold">หมดแล้ว · ล็อก {thaiDate(b.graceUntil)}</span>}
                   {b.trial && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 text-[10px] font-bold">ทดลองฟรี</span>}
                   {b.updatedBy && <div className="text-[10px] text-[var(--muted)]">ตั้งโดย {b.updatedBy === "payment" ? "ลูกค้าชำระเงิน" : b.updatedBy}</div>}
                 </td>
                 <td className="px-4 py-2.5 text-right">
                   <button
                     onClick={() => {
-                      setEdit({ row: b, plan: b.plan, expiresAt: b.expiresAt ? bkkDay(b.expiresAt) : "" });
+                      setEdit({ row: b, plan: b.plan, period: b.period === "monthly" || b.period === "yearly" ? b.period : "manual", expiresAt: b.expiresAt ? bkkDay(b.expiresAt) : "" });
                       setEditErr("");
                     }}
                     className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-[11px] font-semibold cursor-pointer"
@@ -390,7 +402,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
               {(["starter", "pro", "elite"] as Plan[]).map((p) => (
                 <button
                   key={p}
-                  onClick={() => setEdit({ ...edit, plan: p })}
+                  onClick={() => setEdit(withAutoExpiry({ ...edit, plan: p }))}
                   className={`py-2 rounded-xl border font-bold cursor-pointer ${
                     edit.plan === p ? "border-emerald-500 bg-emerald-500/10" : "border-[var(--border)]"
                   }`}
@@ -399,14 +411,33 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
                 </button>
               ))}
             </div>
-            {true && (
-              <label className="block space-y-1">
-                <span className="font-semibold">หมดอายุวันที่ (เว้นว่าง = ไม่หมดอายุ)</span>
-                <input type="date" value={edit.expiresAt} onChange={(e) => setEdit({ ...edit, expiresAt: e.target.value })} className={input} />
-              </label>
-            )}
+            <div className="grid grid-cols-3 gap-2">
+              {(["monthly", "yearly", "manual"] as EditPeriod[]).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setEdit(withAutoExpiry({ ...edit, period: p }))}
+                  className={`py-2 rounded-xl border font-bold cursor-pointer ${
+                    edit.period === p ? "border-emerald-500 bg-emerald-500/10" : "border-[var(--border)]"
+                  }`}
+                >
+                  {p === "monthly" ? "รายเดือน" : p === "yearly" ? "รายปี" : "กำหนดเอง"}
+                </button>
+              ))}
+            </div>
+            <label className="block space-y-1">
+              <span className="font-semibold">หมดอายุวันที่ (เว้นว่าง = ไม่หมดอายุ)</span>
+              <input type="date" value={edit.expiresAt} onChange={(e) => setEdit({ ...edit, expiresAt: e.target.value })} className={input} />
+              {edit.expiresAt && (
+                <span className="block text-[11px] text-emerald-700 font-semibold">
+                  หมดอายุ {thaiDate(`${edit.expiresAt}T23:59:59+07:00`)}
+                  {edit.period === "yearly"
+                    ? ` · ใช้ต่อได้ถึง ${thaiDate(new Date(new Date(`${edit.expiresAt}T23:59:59+07:00`).getTime() + YEARLY_GRACE_DAYS * 86_400_000).toISOString())} แล้วล็อกถ้าไม่ชำระ`
+                    : " แล้วล็อกทันที"}
+                </span>
+              )}
+            </label>
             <div className="text-[11px] text-[var(--muted)]">
-              ใช้กับทุกสาขาของบัญชีนี้ ({edit.row.branches.length} สาขา) · บันทึก log ว่า dev คนไหนตั้งให้ · ไม่ผ่านการชำระเงิน
+              กดรายเดือน/รายปี = คำนวณวันให้ (แพ็กเกจเดิมที่ยังไม่หมด นับต่อจากวันหมดเดิม · นอกนั้นนับจากวันนี้) แก้วันเองได้ · ใช้กับทุกสาขาของบัญชีนี้ ({edit.row.branches.length} สาขา) · บันทึก log ว่า dev คนไหนตั้งให้ · ไม่ผ่านการชำระเงิน
             </div>
             {editErr && <div className="text-rose-600 font-semibold">{editErr}</div>}
             <div className="flex justify-end gap-2">

@@ -13,7 +13,6 @@ import {
   RotateCcw,
   DoorOpen,
   LogOut,
-  ArrowLeft,
   Menu,
   X,
   User,
@@ -74,7 +73,6 @@ interface HeaderProps {
   totalRooms?: number;
   propertyPlan?: string;
   propertyName?: string;
-  onBackToBranches?: () => void;
   onLogout?: () => void;
   onNavigateToTab?: (tab: string) => void;
   onShowToast?: (msg: string, type?: "info" | "warning" | "success" | "error") => void;
@@ -107,7 +105,6 @@ export function Header({
   totalRooms,
   propertyPlan = "starter",
   propertyName,
-  onBackToBranches,
   onLogout,
   onNavigateToTab,
   onShowToast,
@@ -243,20 +240,8 @@ export function Header({
           </button>
         )}
         <div className="flex items-center gap-2 text-xs text-[var(--muted)] min-w-0 whitespace-nowrap">
-          {onBackToBranches && (
-            <button
-              type="button"
-              onClick={onBackToBranches}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--subtle)] hover:bg-emerald-500/10 text-slate-700 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 font-semibold border border-[var(--border)] transition cursor-pointer shadow-2xs group shrink-0"
-              title="ย้อนกลับไปหน้าเลือกสาขาหอพัก"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 text-emerald-600 group-hover:-translate-x-0.5 transition-transform" />
-              <span className="hidden sm:inline">เลือกสาขา</span>
-            </button>
-          )}
-          <span className="hidden md:inline">/</span>
           <span className="hidden md:inline text-slate-600 dark:text-slate-400 truncate max-w-[10rem]">{propertyName || "ยังไม่ได้ตั้งชื่อหอพัก"}</span>
-          <span className="shrink-0">/</span>
+          <span className="hidden md:inline shrink-0">/</span>
           <span className="font-bold text-[var(--foreground)] truncate min-w-0">
             {activeViewTitle}
           </span>

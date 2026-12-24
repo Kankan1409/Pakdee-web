@@ -2,7 +2,7 @@
 // ใช้: เตือนเจ้าของหอให้ต่ออายุแพ็กเกจ + รับสลิปในแชตแล้วต่ออายุอัตโนมัติ (ผู้ใช้เลือกแบบ ข 2026-12-03)
 import { MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
 import { getBillingConfig, ownerAccountStatus, PaidPlan, service } from "@/lib/billing";
-import { isAccountSubId } from "@/lib/plan-rules";
+import { isAccountSubId, branchLockState, YEARLY_GRACE_DAYS } from "@/lib/plan-rules";
 import { getSystemSetting, setSystemSetting } from "@/lib/system-settings";
 import { generatePromptPayQRCodeUrl } from "@/lib/promptpay";
 import { pushLineMessage } from "@/lib/line/line-client";
@@ -159,8 +159,11 @@ export async function renewalMessages(b: OwnerPlanBranch, daysLeft: number | nul
   const cfg = await getBillingConfig();
   const period = b.period === "yearly" ? "yearly" : "monthly";
   const price = cfg.prices[b.plan as PaidPlan]?.[period] || 0;
-  const when =
-    daysLeft === null ? "" : daysLeft <= 0 ? "หมดอายุแล้ว (ระบบล็อกอยู่)" : `จะหมดอายุในอีก ${daysLeft} วัน`;
+  // รายปี: หมดแล้วใช้ต่อได้อีก 7 วันก่อนล็อก (plan-rules.ts)
+  const { graceUntil } = branchLockState({ expires_at: b.expiresAt, period: b.period });
+  const when = graceUntil
+    ? `หมดอายุแล้ว — ใช้ต่อได้ถึง ${thaiDate(graceUntil)} แล้วระบบจะล็อก`
+    : daysLeft === null ? "" : daysLeft <= 0 ? "หมดอายุแล้ว (ระบบล็อกอยู่)" : `จะหมดอายุในอีก ${daysLeft} วัน`;
   const text =
     `🔔 ${b.trial ? "ทดลองใช้ฟรี" : `แพ็กเกจ ${PLAN_NAME[b.plan] || b.plan}`} ของ${b.id === "*" || isAccountSubId(b.id) ? "" : "สาขา "}"${b.name}" ${when}${b.expiresAt ? ` (${thaiDate(b.expiresAt)})` : ""}\n\n` +
     (price > 0 && cfg.promptpayNumber
@@ -168,7 +171,9 @@ export async function renewalMessages(b: OwnerPlanBranch, daysLeft: number | nul
         `1) สแกน QR ด้านล่าง โอนยอดนี้พอดี\n` +
         `2) ส่งรูปสลิปกลับมาในแชตนี้\n` +
         `ระบบตรวจสลิปและต่ออายุให้ทันที ✅\n\n` +
-        `ถ้าไม่ต่อ: หมดอายุแล้วระบบล็อกจนกว่าจะชำระ (ข้อมูลไม่หาย)`
+        (period === "yearly"
+          ? `ถ้าไม่ต่อ: หมดอายุแล้วใช้ต่อได้อีก ${YEARLY_GRACE_DAYS} วัน จากนั้นระบบล็อกจนกว่าจะชำระ (ข้อมูลไม่หาย)`
+          : `ถ้าไม่ต่อ: หมดอายุแล้วระบบล็อกจนกว่าจะชำระ (ข้อมูลไม่หาย)`)
       : `ต่ออายุได้ที่เมนู "แพ็กเกจ & อัปเกรด" ในเว็บ PAKDEE`);
   const msgs: any[] = [{ type: "text", text }];
   if (price > 0 && cfg.promptpayNumber) {

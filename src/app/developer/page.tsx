@@ -246,7 +246,7 @@ function describeLogDetail(l: DevLogRow): string {
   if (l.action === "impersonate" && d.accountName) parts.push(`${d.accountName} (${d.accountRole || "-"}) · ใช้ได้ 8 ชม.`);
   if (l.action === "inAccount" && d.description) parts.push(String(d.description));
   if (l.action === "billingSetConfig") parts.push(`${d.prices || ""}${d.promptpay ? ` · พร้อมเพย์ ${d.promptpay}` : ""}`);
-  if (l.action === "billingSetPlan") parts.push(`${d.plan} · หมดอายุ ${d.expiresAt}`);
+  if (l.action === "billingSetPlan") parts.push(`${d.plan}${d.period === "yearly" ? " รายปี" : d.period === "monthly" ? " รายเดือน" : ""} · หมดอายุ ${d.expiresAt}`);
   return parts.join(" · ");
 }
 

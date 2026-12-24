@@ -757,7 +757,7 @@ export default function HomePage() {
   // เจ้าของ → เข้าได้แค่หน้า "แพ็กเกจ & อัปเกรด" · ผู้ดูแล / dev → หน้าแจ้งว่าล็อก · ข้อมูลไม่หาย
   const [planStatus, setPlanStatus] = useState<{
     isOwner: boolean;
-    branches: { id: string; name: string; plan: string; expiresAt: string | null; locked: boolean; trial: boolean }[];
+    branches: { id: string; name: string; plan: string; expiresAt: string | null; locked: boolean; trial: boolean; graceUntil?: string | null }[];
     /** แพ็กเกจต่อบัญชี (2026-12-04): จำนวนสาขาที่มี / สร้างได้ (null = ไม่จำกัด) */
     account?: { plan: string; branchCount: number; branchLimit: number | null };
   } | null>(null);
@@ -882,6 +882,20 @@ export default function HomePage() {
     if (!branchPlan?.expiresAt || planLocked) return null;
     const exp = new Date(branchPlan.expiresAt).getTime();
     if (!Number.isFinite(exp)) return null;
+    // รายปีหมดแล้ว ใช้ต่อได้อีก 7 วันก่อนล็อก (ผู้ใช้กำหนด 2026-12-24)
+    if (branchPlan.graceUntil) {
+      const lockAt = new Date(branchPlan.graceUntil).getTime();
+      const left = Math.max(0, Math.ceil((lockAt - Date.now()) / 86_400_000));
+      const thai = (ms: number) => new Date(ms).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" });
+      return {
+        trial: false,
+        daysLeft: 0,
+        // id เปลี่ยนทุกวัน → ปิดแล้ววันถัดไปเตือนใหม่
+        id: `plan-expiry-grace-${branchPlan.expiresAt}-${left}`,
+        title: `แพ็กเกจ ${String(branchPlan.plan || "").toUpperCase()} หมดอายุแล้ว — ใช้ต่อได้อีก ${left} วัน`,
+        description: `หมดอายุ ${thai(exp)} · ชำระภายใน ${thai(lockAt)} ไม่งั้นทุกสาขาจะถูกล็อก (ข้อมูลยังอยู่ครบ)`,
+      };
+    }
     const daysLeft = Math.max(0, Math.ceil((exp - Date.now()) / 86_400_000));
     if (daysLeft > PLAN_WARN_DAYS) return null;
     const bucket = [7, 3, 1].filter((d) => daysLeft <= d).pop() ?? 7;
@@ -3871,6 +3885,7 @@ export default function HomePage() {
             setBranches(await DatabaseService.getAllProperties());
             void refreshPlanStatus();
           }}
+          accountPlan={planStatus?.account?.plan}
           branchQuota={branchQuota}
           // หน้าแพ็กเกจในหน้าเลือกสาขา (เจ้าของเท่านั้น · dev ที่เข้าบัญชีแทนไม่เห็น) — ผู้ใช้ขอ 2026-12-04
           billingPanel={(currentUser?.role || "owner") === "owner" && !financeHidden ? <BillingView activePropertyId={property.id} onPlanChanged={refreshPlanStatus} /> : undefined}
@@ -3966,7 +3981,6 @@ export default function HomePage() {
           totalRooms={rooms.length}
           propertyPlan={property.plan}
           propertyName={property.name}
-          onBackToBranches={handleOpenBranchSelector}
           onLogout={handleLogoutPrompt}
           onNavigateToTab={handleTabChange}
           onShowToast={showToast}

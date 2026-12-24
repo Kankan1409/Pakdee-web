@@ -4,9 +4,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function load(now) {
+function load(now, file = 'src/lib/plan-rules.ts') {
   const exports = {};
-  const src = ts.transpileModule(fs.readFileSync('src/lib/billing.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const src = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   const RealDate = Date;
   class FakeDate extends RealDate {
     constructor(...a) { super(...(a.length ? a : [now])); }
@@ -17,10 +17,10 @@ function load(now) {
 }
 const NOW = Date.UTC(2026, 11, 3, 5, 0, 0); // 3 ธ.ค. 2026
 
-test('first purchase starts today: monthly +1 month, yearly +1 year', () => {
+test('first purchase starts today: monthly +1 month, yearly +1 year to month end', () => {
   const b = load(NOW);
   assert.equal(b.nextExpiry('monthly', null, 'pro').toISOString().slice(0, 10), '2027-01-03');
-  assert.equal(b.nextExpiry('yearly', null, 'pro').toISOString().slice(0, 10), '2027-12-03');
+  assert.equal(b.nextExpiry('yearly', null, 'pro').toISOString().slice(0, 10), '2027-12-31');
 });
 
 test('renewing the same plan before it ends extends from the old end date', () => {
@@ -33,6 +33,38 @@ test('switching plan or renewing after expiry starts from today', () => {
   const b = load(NOW);
   assert.equal(b.nextExpiry('monthly', { plan: 'pro', expires_at: '2026-12-20T00:00:00Z' }, 'elite').toISOString().slice(0, 10), '2027-01-03');
   assert.equal(b.nextExpiry('monthly', { plan: 'pro', expires_at: '2026-11-01T00:00:00Z' }, 'pro').toISOString().slice(0, 10), '2027-01-03');
+});
+
+test('yearly ends on the last day of the month, Thai time (22 Jan 2027 -> 31 Jan 2028)', () => {
+  const b = load(Date.UTC(2027, 0, 22, 5));
+  assert.equal(b.nextExpiry('yearly', null, 'pro').toISOString(), '2028-01-31T16:59:59.000Z');
+  // ต่อจากวันหมดเดิมที่ยังไม่ถึง
+  const early = load(NOW);
+  assert.equal(early.nextExpiry('yearly', { plan: 'pro', period: 'trial', expires_at: '2027-01-22T05:00:00Z' }, 'pro').toISOString(), '2028-01-31T16:59:59.000Z');
+  // ต่อรายปีซ้ำ: สิ้นเดือน → สิ้นเดือนปีถัดไป (ก.พ. ปีอธิกสุรทิน = 29)
+  assert.equal(early.nextExpiry('yearly', { plan: 'pro', period: 'yearly', expires_at: '2027-02-28T16:59:59Z' }, 'pro').toISOString(), '2028-02-29T16:59:59.000Z');
+  // หลังเที่ยงคืนไทยแต่ยังเป็นเดือนก่อนใน UTC
+  assert.equal(load(Date.UTC(2027, 0, 31, 18)).nextExpiry('yearly', null, 'pro').toISOString(), '2028-02-29T16:59:59.000Z');
+});
+
+test('yearly paid in the 7-day grace continues from the old end · after grace starts today', () => {
+  const cur = { plan: 'pro', period: 'yearly', expires_at: '2028-01-31T16:59:59Z' };
+  assert.equal(load(Date.UTC(2028, 1, 5)).nextExpiry('yearly', cur, 'pro').toISOString(), '2029-01-31T16:59:59.000Z');
+  assert.equal(load(Date.UTC(2028, 1, 10)).nextExpiry('yearly', cur, 'pro').toISOString(), '2029-02-28T16:59:59.000Z');
+});
+
+test('only yearly gets 7 more days before locking', () => {
+  const st = load(NOW).branchLockState;
+  const exp = '2028-01-31T16:59:59.000Z';
+  const at = (d, h) => Date.UTC(2028, 1, d, h);
+  const y = (now) => st({ expires_at: exp, period: 'yearly' }, now);
+  assert.equal(y(Date.UTC(2028, 0, 31, 12)).graceUntil, null);
+  assert.equal(y(at(1, 0)).locked, false);
+  assert.equal(y(at(1, 0)).graceUntil, '2028-02-07T16:59:59.000Z');
+  assert.equal(y(at(7, 16)).locked, false);
+  assert.equal(y(at(7, 17)).locked, true);
+  assert.equal(y(at(7, 17)).graceUntil, null);
+  for (const period of ['monthly', 'manual', 'trial', 'unpaid']) assert.equal(st({ expires_at: exp, period }, at(1, 0)).locked, true);
 });
 
 test('slip sent in LINE renews the paid branch that expires soonest', () => {
@@ -52,7 +84,7 @@ test('lock rules: no row = legacy (open) · expired / unpaid = locked · trial s
   vm.runInNewContext(src, { exports, Date });
   const st = exports.branchLockState;
   const now = Date.UTC(2026, 11, 3);
-  assert.deepEqual({ ...st(null, now) }, { locked: false, trial: false, expiresAt: null });
+  assert.deepEqual({ ...st(null, now) }, { locked: false, trial: false, expiresAt: null, graceUntil: null });
   assert.equal(st({ expires_at: null, period: 'manual' }, now).locked, false);
   assert.equal(st({ expires_at: '2026-12-02T00:00:00Z', period: 'monthly' }, now).locked, true);
   assert.equal(st({ expires_at: '2026-12-03T00:00:00Z', period: 'unpaid' }, now).locked, true);

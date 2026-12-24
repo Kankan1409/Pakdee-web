@@ -8,6 +8,7 @@ import { accountSubId, bestPlan, branchLimitOf, branchLockState, isAccountSubId,
  * กติกา (ผู้ใช้กำหนด 2026-12-03):
  * - ทุกแพ็กเกจต้องจ่าย (Starter / Pro / Elite · รายเดือน / รายปี)
  * - ทดลองฟรี 30 วัน บัญชีละครั้ง เฉพาะสาขาแรก ระดับ Starter
+ * - รายปี: หมดสิ้นเดือน + ใช้ต่อได้อีก 7 วันก่อนล็อก (2026-12-24)
  * - หมดทดลอง / หมดอายุแล้วไม่จ่าย = ล็อกทั้งหมด (เข้าได้แค่หน้าแพ็กเกจ) ข้อมูลไม่หาย · แพ็กเกจไม่ถูกลด (ต่ออายุแล้วใช้ต่อได้เลย)
  * - สาขาที่สร้างก่อนเริ่มเก็บเงิน (billing_start) + ไม่มีแถว subscription = ใช้ได้ไม่หมดอายุแบบเดิม (dev ตั้งวันหมดเองได้)
  *
@@ -81,15 +82,8 @@ export async function billingStart(): Promise<string> {
   return now;
 }
 
-/** วันหมดอายุใหม่: ต่อจากของเดิมถ้าแพ็กเกจเดิม + ยังไม่หมด (รวมช่วงทดลอง Starter) · ไม่งั้นเริ่มนับจากวันนี้ */
-export function nextExpiry(period: Period, current?: { plan?: string; expires_at?: string | null } | null, plan?: string): Date {
-  const now = Date.now();
-  const curEnd = current?.expires_at ? new Date(current.expires_at).getTime() : 0;
-  const start = new Date(current?.plan === plan && curEnd > now ? curEnd : now);
-  if (period === "yearly") start.setFullYear(start.getFullYear() + 1);
-  else start.setMonth(start.getMonth() + 1);
-  return start;
-}
+// กติกาวันหมดอายุอยู่ใน plan-rules.ts (หน้าผู้ดูแลระบบใช้คำนวณวันร่วมกัน)
+export { nextExpiry } from "@/lib/plan-rules";
 
 /**
  * หมดอายุแล้ว = ล็อก (ดู branchLockState) — ไม่ลดแพ็กเกจแล้ว (เดิมลดเป็น Starter ฟรี)
@@ -182,6 +176,8 @@ export interface AccountPlanStatus {
   expiresAt: string | null;
   locked: boolean;
   trial: boolean;
+  /** รายปีที่หมดอายุแล้วแต่ยังใช้ได้ → วันที่จะล็อก */
+  graceUntil: string | null;
   updatedBy: string | null;
   branchCount: number;
   /** null = ไม่จำกัด */
@@ -202,6 +198,7 @@ export async function ownerAccountStatus(owner: any): Promise<{ account: Account
     expiresAt: acc?.expires_at || null,
     locked: st.locked,
     trial: st.trial,
+    graceUntil: st.graceUntil,
     updatedBy: acc?.updated_by || null,
     branchCount: (props || []).length,
     branchLimit: Number.isFinite(limit) ? limit : null,
@@ -214,6 +211,7 @@ export async function ownerAccountStatus(owner: any): Promise<{ account: Account
     expiresAt: account.expiresAt,
     locked: account.locked,
     trial: account.trial,
+    graceUntil: account.graceUntil,
   }));
   return { account, branches };
 }

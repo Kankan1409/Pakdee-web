@@ -74,6 +74,8 @@ interface BranchSelectorViewProps {
   onLogout?: () => void;
   /** เรียกหลังผูกสาขาเก่าเข้าบัญชี เพื่อให้หน้าหลักโหลดรายการสาขาใหม่ */
   onBranchesChanged?: () => void | Promise<void>;
+  /** แพ็กเกจของบัญชี (starter/pro/elite) — ป้ายข้างโลโก้ · ไม่มี = ยังโหลดไม่เสร็จ/ตรวจไม่ได้ ไม่แสดงป้าย */
+  accountPlan?: string;
   /** แพ็กเกจต่อบัญชี: จำนวนสาขาที่สร้างได้ (branchLimit null = ไม่จำกัด) — ครบแล้วสร้างเพิ่มไม่ได้ ต้องอัปเกรดก่อน */
   branchQuota?: { plan: string; branchCount: number; branchLimit: number | null };
   /** ไปหน้า "แพ็กเกจ & อัปเกรด" */
@@ -92,6 +94,7 @@ export function BranchSelectorView({
   onDeleteBranch,
   onLogout,
   onBranchesChanged,
+  accountPlan,
   branchQuota,
   onUpgrade,
   billingPanel,
@@ -362,23 +365,49 @@ export function BranchSelectorView({
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
       {/* 1. Top Navbar with Official PAKDEE Branding */}
       <header className="w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-8 py-3 sm:py-3.5 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-xs">
-        {/* Brand Logo AP */}
-        <div className="min-w-0 overflow-hidden"><PakdeeLogo size="sm" showText={true} subtitle="APARTMENT MANAGEMENT" /></div>
+        {/* Brand Logo AP — กด = กลับหน้าแรก (หน้าเลือกสาขา) */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowBilling(false);
+            window.scrollTo({ top: 0 });
+          }}
+          title="ไปหน้าแรก (เลือกสาขา)"
+          className="min-w-0 overflow-hidden text-left rounded-xl cursor-pointer hover:opacity-80 transition"
+        >
+          <PakdeeLogo
+            size="sm"
+            showText={true}
+            subtitle="APARTMENT MANAGEMENT"
+            badge={
+              accountPlan ? (
+                // สีเดียวกับป้ายแพ็กเกจในเมนูซ้าย (sidebar.tsx)
+                <span
+                  title="แพ็กเกจที่ใช้อยู่"
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase leading-none whitespace-nowrap ${
+                    accountPlan.toLowerCase() === "starter"
+                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                  }`}
+                >
+                  {accountPlan.toLowerCase() === "starter" ? "🥉 Starter" : accountPlan}
+                </span>
+              ) : undefined
+            }
+          />
+        </button>
 
         {/* User Profile & Actions */}
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-          {billingPanel && (
+          {/* อยู่หน้าแพ็กเกจแล้ว = ซ่อน (กลับด้วยปุ่ม "← กลับไปเลือกสาขา" ในหน้า) */}
+          {billingPanel && !showBilling && (
             <button
               type="button"
-              onClick={() => setShowBilling((v) => !v)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                showBilling
-                  ? "bg-emerald-600 text-white border-emerald-600"
-                  : "text-amber-700 dark:text-amber-300 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60"
-              }`}
+              onClick={() => setShowBilling(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer text-amber-700 dark:text-amber-300 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60"
             >
               <Crown className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{showBilling ? "กลับไปเลือกสาขา" : "แพ็กเกจ & อัปเกรด"}</span>
+              <span className="hidden sm:inline">แพ็กเกจ & อัปเกรด</span>
             </button>
           )}
           <div className="flex items-center gap-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 p-1 md:px-3.5 md:py-1.5 rounded-full shadow-xs text-xs font-semibold" title={currentUser?.name || ""}>
@@ -433,7 +462,8 @@ export function BranchSelectorView({
       </div>
 
       {/* 3. Main Center Container Card (PAKDEE Bento UI) */}
-      <div className="max-w-5xl w-full mx-auto px-4 pb-16 flex-1">
+      {/* นับการ์ด "เพิ่มสาขา" ด้วย: 3 สาขา = แถวละ 4 · 4 สาขาขึ้นไป = แถวละ 5 (จอเล็กลดเอง) — 1342/1660px = การ์ดกว้างเท่าตอนแถวละ 3 */}
+      <div className={`${branches.length >= 4 ? "max-w-[1660px]" : branches.length === 3 ? "max-w-[1342px]" : "max-w-5xl"} w-full mx-auto px-4 pb-16 flex-1`}>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-8 shadow-sm">
           {/* Top Card Action Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-5 mb-6">
@@ -508,7 +538,7 @@ export function BranchSelectorView({
           )}
 
           {/* Cards Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 ${branches.length >= 4 ? "xl:grid-cols-4 2xl:grid-cols-5" : branches.length === 3 ? "xl:grid-cols-4" : ""}`}>
             {/* Existing Branch Cards */}
             {branches.map((b) => {
               const isSelected = b.id === currentPropertyId;
@@ -516,7 +546,7 @@ export function BranchSelectorView({
                 <div
                   key={b.id}
                   onClick={() => onSelectBranch(b)}
-                  className={`bg-white dark:bg-slate-900 border rounded-3xl p-5 sm:p-6 flex flex-col items-center text-center transition hover:shadow-xl group cursor-pointer ${
+                  className={`bg-white dark:bg-slate-900 border rounded-3xl p-5 ${branches.length >= 3 ? "" : "sm:p-6"} flex flex-col items-center text-center transition hover:shadow-xl group cursor-pointer ${
                     isSelected
                       ? "border-emerald-500 ring-2 ring-emerald-500/30 shadow-lg shadow-emerald-500/15 bg-emerald-50/10 dark:bg-emerald-950/10"
                       : "border-slate-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-500/50"

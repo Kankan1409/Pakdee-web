@@ -645,8 +645,8 @@ function describeAction(body: any): { target?: string; detail: Record<string, un
       };
     case "billingSetPlan":
       return {
-        target: `ฐาน ${body.db || "-"} · สาขา ${body.propertyId || "-"}`,
-        detail: { plan: String(body.plan || "").toUpperCase(), expiresAt: body.expiresAt || "ไม่หมดอายุ" },
+        target: `ฐาน ${body.db || "-"} · บัญชี ${body.ownerId || "-"}`,
+        detail: { plan: String(body.plan || "").toUpperCase(), period: body.period || undefined, expiresAt: body.expiresAt || "ไม่หมดอายุ" },
       };
     default:
       return { detail: {} };
@@ -813,6 +813,7 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
             updatedBy: st.account.updatedBy,
             locked: st.account.locked,
             trial: st.account.trial,
+            graceUntil: st.account.graceUntil,
           });
         } catch {
           // ฐานของบัญชีนี้เชื่อมไม่ได้ — ข้าม
@@ -859,7 +860,8 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
         dbKey: String(body.db || MAIN_DB_KEY),
         accountId: String(body.ownerId || ""),
         plan: plan as any,
-        period: "manual",
+        // ไม่มีวันหมดอายุ / กำหนดวันเอง = manual · รายปี = มีผ่อนผัน 7 วันก่อนล็อก (plan-rules.ts)
+        period: expires && ["monthly", "yearly"].includes(body.period) ? body.period : "manual",
         expiresAt: expires,
         by: `dev ${body.__dev}`,
       });
