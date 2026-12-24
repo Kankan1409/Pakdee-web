@@ -9,6 +9,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  Download,
   FileSignature,
   Gauge,
   Loader2,
@@ -25,12 +26,13 @@ import {
 } from "lucide-react";
 import { generatePromptPayQRCode } from "@/lib/promptpay";
 import { QrPayment, SlipLink, type QrCharge } from "@/components/billing/qr-payment";
+import { PhoneSlip } from "@/components/billing/phone-slip";
 import { PlanSkyline } from "@/components/billing/plan-skyline";
 
 /**
  * แพ็กเกจ & การชำระเงิน (เจ้าของหอเท่านั้น) — ซื้อ PRO / ELITE ต่อสาขา รายเดือน / รายปี
  * ทางหลัก: สแกน QR → ระบบตรวจเงินเข้าเอง (Beam — qr-payment.tsx) · ทางสำรอง / ยังไม่ได้ตั้ง Beam:
- * โอนพร้อมเพย์บริษัท → แนบสลิป → ตรวจอัตโนมัติ (Slip2Go) → อัปเกรดทันที (/api/billing)
+ * โอนพร้อมเพย์บริษัท → ส่งสลิปจากมือถือ (phone-slip.tsx) หรือแนบในเครื่อง → ตรวจอัตโนมัติ (Slip2Go) → อัปเกรดทันที (/api/billing)
  */
 
 type Plan = "starter" | "pro" | "elite";
@@ -633,7 +635,7 @@ export function BillingView({
       {/* Checkout */}
       {checkout && branch && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
-          <div className="bg-[var(--card)] w-full max-w-md rounded-2xl border border-[var(--border)] shadow-2xl p-6 space-y-4 text-xs max-h-[95vh] overflow-y-auto">
+          <div className={`bg-[var(--card)] w-full max-w-md ${!done && method === "slip" ? "md:max-w-2xl" : ""} rounded-2xl border border-[var(--border)] shadow-2xl p-6 space-y-4 text-xs max-h-[95vh] overflow-y-auto`}>
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
               <h4 className="text-sm font-bold">
                 {done ? "ชำระเงินสำเร็จ" : `อัปเกรดบัญชี → ${PLAN_INFO[checkout.plan].name}`}
@@ -697,36 +699,51 @@ export function BillingView({
                         </button>
                       </div>
                     )}
-                    <div className="flex flex-col items-center gap-1 p-3 rounded-xl bg-white border border-[var(--border)]">
-                      {checkout.qr && <img src={checkout.qr} alt="PromptPay QR" className="w-52 h-52" />}
-                      <div className="text-slate-700 font-semibold">{status.promptpayName || "PAKDEE"}</div>
-                      <div className="text-slate-500 font-mono">พร้อมเพย์ {status.promptpayNumber}</div>
+                    {/* คอม: จ่ายเงิน | ส่งสลิป ข้างกัน · มือถือ: เรียงบนลงล่าง */}
+                    <div className="grid gap-5 md:grid-cols-2">
+                      <section className="space-y-3">
+                        <h5 className="text-sm font-bold">1. สแกนจ่ายด้วยแอปธนาคาร</h5>
+                        <div className="flex flex-col items-center gap-1 p-3 rounded-xl bg-white border border-[var(--border)]">
+                          {checkout.qr && <img src={checkout.qr} alt="PromptPay QR" className="w-52 h-52" />}
+                          <div className="text-slate-700 font-semibold">{status.promptpayName || "PAKDEE"}</div>
+                          <div className="text-slate-500 font-mono">พร้อมเพย์ {status.promptpayNumber}</div>
+                          {checkout.qr && (
+                            <a href={checkout.qr} download="PAKDEE-QR.png" className="mt-1 inline-flex items-center gap-1.5 text-emerald-700 font-semibold underline underline-offset-4 md:hidden">
+                              <Download className="w-3.5 h-3.5" /> บันทึกรูป QR
+                            </a>
+                          )}
+                        </div>
+                        <p className="text-center text-[var(--muted)]">โอนยอด {baht(checkout.amount)} พอดี แล้วบันทึกสลิปไว้</p>
+                      </section>
+                      <section className="space-y-3">
+                        <h5 className="text-sm font-bold">2. ส่งสลิป</h5>
+                        <PhoneSlip key={`${checkout.plan}-${period}`} plan={checkout.plan} period={period} onPaid={onQrPaid} />
+                        <label className="flex flex-col items-center justify-center gap-1 p-4 rounded-xl border-2 border-dashed border-[var(--border)] cursor-pointer hover:bg-[var(--subtle)]">
+                          {slip ? (
+                            <img src={slip} alt="สลิป" className="max-h-48 rounded-lg" />
+                          ) : (
+                            <>
+                              <Upload className="w-5 h-5 text-[var(--muted)]" />
+                              <span className="font-semibold">
+                                <span className="hidden md:inline">หรือแนบรูปจากคอมเครื่องนี้</span>
+                                <span className="md:hidden">แนบรูปสลิป</span>
+                              </span>
+                              <span className="text-[10px] text-[var(--muted)]">JPG / PNG ไม่เกิน 5MB</span>
+                            </>
+                          )}
+                          <input type="file" accept="image/*" className="hidden" onChange={(e) => onPickSlip(e.target.files?.[0])} />
+                        </label>
+                        {payError && <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 font-semibold">{payError}</div>}
+                        <button
+                          onClick={pay}
+                          disabled={!slip || paying}
+                          className={`w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-40 cursor-pointer ${slip ? "" : "md:hidden"}`}
+                        >
+                          {paying ? "กำลังตรวจสลิป..." : "ยืนยันการชำระ"}
+                        </button>
+                        <p className="text-center text-[var(--muted)]">สลิปผ่านแล้ว ระบบเปิดแพ็กเกจให้ทันที</p>
+                      </section>
                     </div>
-                    <ol className="list-decimal pl-5 space-y-0.5 text-[var(--muted)]">
-                      <li>สแกน QR ด้วยแอปธนาคาร โอนยอด {baht(checkout.amount)} พอดี</li>
-                      <li>แนบรูปสลิปด้านล่าง แล้วกด "ยืนยันการชำระ"</li>
-                      <li>ระบบตรวจสลิปอัตโนมัติ ผ่านแล้วอัปเกรดทันที</li>
-                    </ol>
-                    <label className="flex flex-col items-center justify-center gap-1 p-4 rounded-xl border-2 border-dashed border-[var(--border)] cursor-pointer hover:bg-[var(--subtle)]">
-                      {slip ? (
-                        <img src={slip} alt="สลิป" className="max-h-48 rounded-lg" />
-                      ) : (
-                        <>
-                          <Upload className="w-5 h-5 text-[var(--muted)]" />
-                          <span className="font-semibold">แนบรูปสลิป</span>
-                          <span className="text-[10px] text-[var(--muted)]">JPG / PNG ไม่เกิน 5MB</span>
-                        </>
-                      )}
-                      <input type="file" accept="image/*" className="hidden" onChange={(e) => onPickSlip(e.target.files?.[0])} />
-                    </label>
-                    {payError && <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 font-semibold">{payError}</div>}
-                    <button
-                      onClick={pay}
-                      disabled={!slip || paying}
-                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-40 cursor-pointer"
-                    >
-                      {paying ? "กำลังตรวจสลิป..." : "ยืนยันการชำระ"}
-                    </button>
                   </>
                 )}
               </>

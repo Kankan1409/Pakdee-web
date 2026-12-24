@@ -83,6 +83,15 @@ export async function saveBillingConfig(input: any): Promise<string | null> {
   return setSystemSetting(BILLING_SETTING_KEY, JSON.stringify(cfg));
 }
 
+/** สาขาของเจ้าของหอ (ฐานที่บัญชีใช้) */
+export async function ownerBranches(owner: any) {
+  const dbKey = normalizeDbKey(owner.data_db);
+  const db = service(dbKey);
+  if (!db) return [];
+  const { data } = await db.from("properties").select("*").eq("owner_id", owner.id).order("id");
+  return (data || []).map((p: any) => ({ id: String(p.id), name: String(p.name || ""), plan: String(p.plan || "pro").toLowerCase() }));
+}
+
 /** วันเริ่มเก็บเงิน: ตั้งครั้งแรกที่ระบบแพ็กเกจทำงาน — สาขาที่สร้างก่อนหน้านี้ = ของเดิม (ไม่หมดอายุ) */
 export async function billingStart(): Promise<string> {
   const v = await getSystemSetting(BILLING_START_KEY);

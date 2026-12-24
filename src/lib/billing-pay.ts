@@ -24,6 +24,8 @@ export async function payPlanWithSlip(args: {
   period: Period;
   image: Buffer;
   via: "web" | "line";
+  /** ใครจ่าย / จ่ายทางไหน (ประวัติชำระ) — ไม่ส่ง = ตาม via */
+  paidBy?: string;
 }): Promise<PayResult> {
   const { owner, branch, plan, period, image } = args;
   const main = service(MAIN_DB_KEY);
@@ -45,7 +47,7 @@ export async function payPlanWithSlip(args: {
   const record = (status: "passed" | "failed", extra: Record<string, unknown>) =>
     main.from("plan_payments").insert({
       account_id: owner.id,
-      paid_by: args.via === "line" ? `${owner.id} (LINE)` : owner.id,
+      paid_by: args.paidBy || (args.via === "line" ? `${owner.id} (LINE)` : owner.id),
       db_key: dbKey,
       property_id: accountSubId(owner.id),
       branch_name: branch.name,

@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import QRCode from "qrcode";
 import { isReleasedDb, MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
 import { IMPERSONATION_PREFIX } from "@/lib/impersonation";
 import { accountSecretValid, readBasicAuth } from "@/lib/account-session";
 import { parseStaffTags } from "@/lib/staff";
-import { applyExpiredPlans, getBillingConfig, ownerAccountStatus, PaidPlan, Period, service } from "@/lib/billing";
+import { applyExpiredPlans, getBillingConfig, ownerAccountStatus, ownerBranches, PaidPlan, Period, planOrder, service } from "@/lib/billing";
 import { payPlanWithSlip } from "@/lib/billing-pay";
 import { createPlanCharge, planChargeState, qrGateway, recheckOpenCharges, simulatePaid } from "@/lib/plan-charge";
-import { getPublicOrigin } from "@/lib/public-origin";
+import { getPublicOrigin, resolvePublicOrigin } from "@/lib/public-origin";
+import { createSlipLink, slipLinkState } from "@/lib/slip-link";
 import { createLinkCode, getOwnerLink, getSystemLine, unlinkOwner } from "@/lib/system-line";
 import { resolveSlip2goKey } from "@/lib/system-settings";
 
@@ -16,6 +18,7 @@ export const runtime = "nodejs";
  * ซื้อแพ็กเกจต่อสาขา (หน้า "แพ็กเกจ & การชำระเงิน" ของเจ้าของหอ)
  *   status : ราคา + พร้อมเพย์บริษัท + แพ็กเกจ/วันหมดอายุของทุกสาขา + ประวัติชำระ
  *   pay    : ส่งรูปสลิป → ตรวจด้วย Slip2Go (ยอดตรง + เข้าพร้อมเพย์บริษัท + ไม่ซ้ำ) → อัปเกรดทันที
+ *   slipLink / slipLinkStatus : QR ให้มือถือเปิดหน้าส่งสลิป + ถามผล (src/lib/slip-link.ts)
  *   charge / chargeStatus : จ่ายด้วย QR ที่ตรวจเงินเข้าเอง (Beam — src/lib/plan-charge.ts) · chargeSimulate = โหมดจำลองเท่านั้น
  * เจ้าของเท่านั้น (ผู้ดูแล / dev ที่เข้าบัญชีแทน ซื้อไม่ได้) · ยืนยันตัวตน Basic แบบ /api/payment-slips
  */
@@ -42,14 +45,6 @@ async function authenticate(req: NextRequest) {
   return { user, main };
 }
 
-async function ownerBranches(owner: any) {
-  const dbKey = normalizeDbKey(owner.data_db);
-  const db = service(dbKey);
-  if (!db) return [];
-  const { data } = await db.from("properties").select("*").eq("owner_id", owner.id).order("id");
-  return (data || []).map((p: any) => ({ id: String(p.id), name: String(p.name || ""), plan: String(p.plan || "pro").toLowerCase() }));
-}
-
 export async function POST(req: NextRequest) {
   const auth = await authenticate(req);
   if ("error" in auth) {
@@ -62,6 +57,12 @@ export async function POST(req: NextRequest) {
   const action = String(body.action || "");
 
   try {
+    if (action === "slipLinkStatus") {
+      const st = await slipLinkState(main, String(user.id), String(body.id || ""));
+      if (!st) return fail("ไม่พบรายการ", 404);
+      return NextResponse.json({ ok: true, ...st }, { headers: noStore });
+    }
+
     await applyExpiredPlans().catch(() => 0);
     const config = await getBillingConfig();
     const branches = await ownerBranches(user);
@@ -140,6 +141,20 @@ export async function POST(req: NextRequest) {
       const err = await simulatePaid(String(user.id), String(body.id || ""));
       if (err) return fail(err);
       return NextResponse.json({ ok: true }, { headers: noStore });
+    }
+
+    if (action === "slipLink") {
+      const plan = String(body.plan) as PaidPlan;
+      const period = String(body.period) as Period;
+      if (!PLANS.includes(plan) || !PERIODS.includes(period)) return fail("เลือกแพ็กเกจ / รอบชำระไม่ถูกต้อง");
+      const order = planOrder(config, plan, period, branches.length);
+      if ("error" in order) return fail(order.error);
+      // มือถือต้องเปิดเว็บจากอินเทอร์เน็ตได้ — เปิดในเครื่องอย่างเดียว (localhost) ใช้ไม่ได้
+      const origin = await resolvePublicOrigin(req);
+      const link = origin ? createSlipLink(String(user.id), plan, period) : null;
+      if (!link) return fail("ตอนนี้ส่งจากมือถือยังไม่ได้ กรุณาแนบรูปจากเครื่องนี้แทน", 503);
+      const qr = await QRCode.toDataURL(`${origin}/pay-slip/${link.token}`, { margin: 2, width: 400 });
+      return NextResponse.json({ ok: true, id: link.id, expiresAt: link.expiresAt, qr }, { headers: noStore });
     }
 
     if (action === "pay") {
