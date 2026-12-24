@@ -5,6 +5,8 @@ import { accountSecretValid, readBasicAuth } from "@/lib/account-session";
 import { parseStaffTags } from "@/lib/staff";
 import { applyExpiredPlans, getBillingConfig, ownerAccountStatus, PaidPlan, Period, service } from "@/lib/billing";
 import { payPlanWithSlip } from "@/lib/billing-pay";
+import { createPlanCharge, planChargeState, qrGateway, recheckOpenCharges, simulatePaid } from "@/lib/plan-charge";
+import { getPublicOrigin } from "@/lib/public-origin";
 import { createLinkCode, getOwnerLink, getSystemLine, unlinkOwner } from "@/lib/system-line";
 import { resolveSlip2goKey } from "@/lib/system-settings";
 
@@ -14,6 +16,7 @@ export const runtime = "nodejs";
  * ซื้อแพ็กเกจต่อสาขา (หน้า "แพ็กเกจ & การชำระเงิน" ของเจ้าของหอ)
  *   status : ราคา + พร้อมเพย์บริษัท + แพ็กเกจ/วันหมดอายุของทุกสาขา + ประวัติชำระ
  *   pay    : ส่งรูปสลิป → ตรวจด้วย Slip2Go (ยอดตรง + เข้าพร้อมเพย์บริษัท + ไม่ซ้ำ) → อัปเกรดทันที
+ *   charge / chargeStatus : จ่ายด้วย QR ที่ตรวจเงินเข้าเอง (Beam — src/lib/plan-charge.ts) · chargeSimulate = โหมดจำลองเท่านั้น
  * เจ้าของเท่านั้น (ผู้ดูแล / dev ที่เข้าบัญชีแทน ซื้อไม่ได้) · ยืนยันตัวตน Basic แบบ /api/payment-slips
  */
 
@@ -64,6 +67,7 @@ export async function POST(req: NextRequest) {
     const branches = await ownerBranches(user);
 
     if (action === "status") {
+      await recheckOpenCharges(String(user.id));
       const { error: subErr } = await main.from("plan_subscriptions").select("db_key").eq("db_key", dbKey).limit(1);
       const { data: pays } = await main
         .from("plan_payments")
@@ -76,6 +80,8 @@ export async function POST(req: NextRequest) {
         {
           ok: true,
           ready: Boolean(config.promptpayNumber && key && !subErr),
+          // จ่ายด้วย QR ไม่ต้องแนบสลิป — ไม่พร้อม = ใช้แนบสลิปอย่างเดียว
+          gateway: subErr ? { ready: false, test: null } : await qrGateway(main, String(user.id)),
           needsSql: Boolean(subErr && /plan_subscriptions/.test(subErr.message)),
           promptpayNumber: config.promptpayNumber,
           promptpayName: config.promptpayName,
@@ -112,6 +118,26 @@ export async function POST(req: NextRequest) {
     }
     if (action === "lineUnlink") {
       const err = await unlinkOwner(String(user.id));
+      if (err) return fail(err);
+      return NextResponse.json({ ok: true }, { headers: noStore });
+    }
+
+    if (action === "charge") {
+      const plan = String(body.plan) as PaidPlan;
+      const period = String(body.period) as Period;
+      if (!PLANS.includes(plan) || !PERIODS.includes(period)) return fail("เลือกแพ็กเกจ / รอบชำระไม่ถูกต้อง");
+      const origin = getPublicOrigin(req);
+      const r = await createPlanCharge({ owner: user, branchCount: branches.length, plan, period, returnUrl: origin ? `${origin}/billing` : undefined });
+      if (!r.ok) return fail(r.error, r.status || 400);
+      return NextResponse.json(r, { headers: noStore });
+    }
+    if (action === "chargeStatus") {
+      const st = await planChargeState(String(user.id), String(body.id || ""), body.force === true);
+      if (!st) return fail("ไม่พบรายการชำระ", 404);
+      return NextResponse.json({ ok: true, ...st }, { headers: noStore });
+    }
+    if (action === "chargeSimulate") {
+      const err = await simulatePaid(String(user.id), String(body.id || ""));
       if (err) return fail(err);
       return NextResponse.json({ ok: true }, { headers: noStore });
     }

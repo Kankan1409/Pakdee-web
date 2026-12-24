@@ -119,3 +119,39 @@ test('per-account plan: branch limits 1 / 3 / unlimited · account row id · bes
   assert.equal(exports.bestPlan(['ELITE', 'pro']), 'elite');
   assert.equal(exports.bestPlan([]), 'starter');
 });
+
+test('trial countdown: not started, counting, ended, and hidden when not on trial', () => {
+  const t = load(NOW).trialInfo;
+  const at = (ms) => ({ period: 'trial', expiresAt: new Date(NOW + ms).toISOString() });
+  const day = 86_400_000;
+  assert.equal(t({ trialReady: true, period: null, expiresAt: null }).state, 'ready');
+  assert.equal(t({ trialReady: true }).daysLeft, 30);
+  assert.equal(t(at(30 * day)).daysLeft, 30);
+  assert.equal(t(at(29.2 * day)).daysLeft, 30);
+  assert.equal(t(at(1000)).daysLeft, 1);
+  assert.equal(t(at(1000)).state, 'active');
+  assert.equal(t(at(0)).state, 'ended');
+  for (const a of [null, undefined, { period: 'monthly', expiresAt: at(day).expiresAt }, { period: 'unpaid', expiresAt: at(-day).expiresAt }, { period: null, expiresAt: null, trialReady: false }]) assert.equal(t(a), null);
+});
+
+test('new account without a branch is told about the trial only when it can still get one', async () => {
+  const run = async ({ props = [], subs = [], subsError = null }) => {
+    const table = (rows, error) => {
+      const q = { select: () => q, eq: () => q, order: () => q, then: (ok) => ok({ data: error ? null : rows, error }) };
+      return q;
+    };
+    const { loadApp } = require('./load-app.cjs');
+    const rules = load(NOW);
+    const b = loadApp('src/lib/billing.ts', {
+      '@supabase/supabase-js': { createClient: () => ({ from: (n) => (n === 'properties' ? table(props, null) : table(subs, subsError)) }) },
+      '@/lib/db-registry': { getDbConfig: () => ({ url: 'x' }), MAIN_DB_KEY: 'main', normalizeDbKey: () => 'main', serviceKeyFor: () => 'k' },
+      '@/lib/system-settings': { getSystemSetting: async () => '2026-12-01T00:00:00Z', setSystemSetting: async () => null },
+      '@/lib/plan-rules': rules,
+    }, NOW);
+    return (await b.ownerAccountStatus({ id: 'U0001' })).account.trialReady;
+  };
+  assert.equal(await run({}), true);
+  assert.equal(await run({ subs: [{ period: 'migrated', trial_used: true, property_id: 'P0001', db_key: 'main' }] }), false);
+  assert.equal(await run({ subsError: { message: 'down' } }), false);
+  assert.equal(await run({ props: [{ id: 'P0001', created_at: '2026-11-01T00:00:00Z' }] }), false);
+});

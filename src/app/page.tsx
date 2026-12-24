@@ -63,7 +63,7 @@ import { staffCanOpenTab } from "@/lib/staff";
 import { accountAuthHeader } from "@/lib/account-auth";
 import { rentalHiddenTabs, hasDaily, hasMonthly, roomAllowsDaily, roomAllowsMonthly } from "@/lib/rental-mode";
 import { activeContractForRoom, orphanedOccupant, type OrphanedOccupant } from "@/lib/room-occupancy";
-import { bestPlan, branchLimitOf } from "@/lib/plan-rules";
+import { bestPlan, branchLimitOf, trialInfo } from "@/lib/plan-rules";
 import { BillingView } from "@/components/billing/billing-view";
 import { isInvoiceSeries } from "@/lib/invoice-number";
 import { LoginView } from "@/components/auth/login-view";
@@ -795,7 +795,7 @@ export default function HomePage() {
     isOwner: boolean;
     branches: { id: string; name: string; plan: string; expiresAt: string | null; locked: boolean; trial: boolean; graceUntil?: string | null }[];
     /** แพ็กเกจต่อบัญชี (2026-12-04): จำนวนสาขาที่มี / สร้างได้ (null = ไม่จำกัด) */
-    account?: { plan: string; branchCount: number; branchLimit: number | null };
+    account?: { plan: string; branchCount: number; branchLimit: number | null; period?: string | null; expiresAt?: string | null; trialReady?: boolean };
   } | null>(null);
   // โหลดสถานะแพ็กเกจครั้งแรกเสร็จแล้วหรือยัง (สำเร็จหรือไม่ก็ได้) — ยังไม่เสร็จ = ยังไม่บล็อกปุ่มสร้างสาขา (กันปุ่มอัปเกรดแวบ)
   const [planStatusTried, setPlanStatusTried] = useState(false);
@@ -4031,6 +4031,7 @@ export default function HomePage() {
           }}
           accountPlan={planStatus?.account?.plan}
           branchQuota={branchQuota}
+          trial={planStatus?.isOwner ? trialInfo(planStatus.account) : null}
           // หน้าแพ็กเกจในหน้าเลือกสาขา (เจ้าของเท่านั้น · dev ที่เข้าบัญชีแทนไม่เห็น) — ผู้ใช้ขอ 2026-12-04
           billingPanel={(currentUser?.role || "owner") === "owner" && !financeHidden ? <BillingView activePropertyId={property.id} onPlanChanged={refreshPlanStatus} /> : undefined}
           onUpgrade={() => {

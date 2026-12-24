@@ -35,6 +35,26 @@ export function nextExpiry(
   return start;
 }
 
+export interface TrialInfo {
+  /** ready = มีสิทธิ์ทดลองแต่ยังไม่เริ่มนับ (เริ่มตอนสร้างสาขาแรก) · active = กำลังทดลอง · ended = หมดแล้ว */
+  state: "ready" | "active" | "ended";
+  /** เศษของวันนับเป็น 1 วัน (วิธีเดียวกับแถบเตือนใกล้หมด) */
+  daysLeft: number;
+  expiresAt: string | null;
+}
+
+/** ช่วงทดลองฟรีของบัญชี สำหรับแสดงผล · ไม่เกี่ยวกับทดลอง (ซื้อแล้ว / ยังไม่ชำระ / ของเดิม) = null */
+export function trialInfo(
+  account: { period?: string | null; expiresAt?: string | null; trialReady?: boolean } | null | undefined,
+  now: number = Date.now()
+): TrialInfo | null {
+  if (account?.trialReady) return { state: "ready", daysLeft: TRIAL_DAYS, expiresAt: null };
+  if (account?.period !== "trial" || !account.expiresAt) return null;
+  const left = new Date(account.expiresAt).getTime() - now;
+  if (!Number.isFinite(left)) return null;
+  return { state: left > 0 ? "active" : "ended", daysLeft: Math.max(0, Math.ceil(left / DAY_MS)), expiresAt: account.expiresAt };
+}
+
 export function branchLockState(
   sub: { expires_at?: string | null; period?: string | null } | null | undefined,
   now: number = Date.now()

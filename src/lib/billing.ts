@@ -62,6 +62,16 @@ export async function getBillingConfig(): Promise<BillingConfig> {
   }
 }
 
+/** ราคาที่ต้องจ่าย + ตรวจว่าแพ็กเกจรองรับจำนวนสาขาที่มี (STARTER 1 · PRO 3 · ELITE ไม่จำกัด) — ใช้ทั้งแนบสลิปและ QR */
+export function planOrder(config: BillingConfig, plan: PaidPlan, period: Period, branchCount: number): { price: number } | { error: string } {
+  const price = config.prices[plan]?.[period] || 0;
+  if (!(price > 0)) return { error: "ยังไม่ได้ตั้งราคาแพ็กเกจนี้ — กรุณาติดต่อทีมงาน PAKDEE" };
+  if (branchCount > branchLimitOf(plan)) {
+    return { error: `บัญชีนี้มี ${branchCount} สาขา — แพ็กเกจ ${plan.toUpperCase()} ใช้ได้ ${branchLimitOf(plan)} สาขา เลือกแพ็กเกจที่ใหญ่กว่า` };
+  }
+  return { price };
+}
+
 export async function saveBillingConfig(input: any): Promise<string | null> {
   const promptpay = String(input?.promptpayNumber || "").replace(/\D/g, "");
   if (promptpay && ![10, 13].includes(promptpay.length)) return "พร้อมเพย์ต้องเป็นเบอร์มือถือ 10 หลัก หรือเลขบัตร/นิติบุคคล 13 หลัก";
@@ -176,6 +186,8 @@ export interface AccountPlanStatus {
   expiresAt: string | null;
   locked: boolean;
   trial: boolean;
+  /** บัญชีใหม่ที่ยังไม่มีสาขา: มีสิทธิ์ทดลองฟรี แต่ยังไม่เริ่มนับ (เริ่มตอนสร้างสาขาแรก) */
+  trialReady: boolean;
   /** หมดอายุแล้วแต่ยังใช้ได้ (ผ่อนผัน 7 วัน) → วันที่จะล็อก */
   graceUntil: string | null;
   updatedBy: string | null;
@@ -184,11 +196,20 @@ export interface AccountPlanStatus {
   branchLimit: number | null;
 }
 
+/** ยังไม่เคยใช้สิทธิ์ทดลองฟรี (เงื่อนไขเดียวกับตอนสร้างแถวใน ensureAccountSubscription) · ตรวจไม่ได้ = false ไม่บอกว่าได้ทดลอง */
+async function trialUnused(accountId: string): Promise<boolean> {
+  const main = service(MAIN_DB_KEY);
+  if (!main) return false;
+  const { data, error } = await main.from("plan_subscriptions").select("*").eq("account_id", accountId);
+  if (error || !data) return false;
+  return !data.some((s: any) => s.period === "trial" || s.trial_used === true);
+}
+
 /** สถานะแพ็กเกจของบัญชี + สาขาทั้งหมด (ทุกสาขาล็อก/หมดอายุพร้อมกันตามบัญชี) */
 export async function ownerAccountStatus(owner: any): Promise<{ account: AccountPlanStatus; branches: any[] }> {
   const acc = await ensureAccountSubscription(owner).catch(() => null);
   const db = service(normalizeDbKey(owner?.data_db));
-  const { data: props } = db ? await db.from("properties").select("*").eq("owner_id", owner.id).order("id") : { data: [] };
+  const { data: props } = db ? await db.from("properties").select("*").eq("owner_id", owner.id).order("id") : { data: null };
   const plan = (acc?.plan || bestPlan((props || []).map((p: any) => p.plan))) as PaidPlan;
   const st = branchLockState(acc || null);
   const limit = branchLimitOf(plan);
@@ -198,6 +219,7 @@ export async function ownerAccountStatus(owner: any): Promise<{ account: Account
     expiresAt: acc?.expires_at || null,
     locked: st.locked,
     trial: st.trial,
+    trialReady: !acc && props?.length === 0 && (await trialUnused(owner.id)),
     graceUntil: st.graceUntil,
     updatedBy: acc?.updated_by || null,
     branchCount: (props || []).length,

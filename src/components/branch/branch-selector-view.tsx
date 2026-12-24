@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth-context";
 import { passwordProblem } from "@/lib/account-auth";
 import { globalPopup } from "@/lib/popup-context";
 import { RENTAL_MODES, RentalMode } from "@/lib/rental-mode";
+import { TRIAL_DAYS, type TrialInfo } from "@/lib/plan-rules";
 import { ThaiAddressFields } from "@/components/ui/thai-address-fields";
 
 // ป้ายประเภทการเช่าบนการ์ดสาขา (ผู้ใช้ขอ 2026-12-04)
@@ -79,10 +80,58 @@ interface BranchSelectorViewProps {
   accountPlan?: string;
   /** แพ็กเกจต่อบัญชี: จำนวนสาขาที่สร้างได้ (branchLimit null = ไม่จำกัด) — ครบแล้วสร้างเพิ่มไม่ได้ ต้องอัปเกรดก่อน */
   branchQuota?: { plan: string; branchCount: number; branchLimit: number | null };
+  /** ช่วงทดลองฟรีของบัญชี (เจ้าของเท่านั้น) — แถบนับวันใต้หัวเว็บ · null = ไม่แสดง */
+  trial?: TrialInfo | null;
   /** ไปหน้า "แพ็กเกจ & อัปเกรด" */
   onUpgrade?: () => void;
   /** หน้าแพ็กเกจ & อัปเกรด แสดงในหน้าเลือกสาขา (เจ้าของเท่านั้น — แพ็กเกจต่อบัญชี) */
   billingPanel?: React.ReactNode;
+}
+
+/** แถบนับวันทดลองฟรี (ผู้ใช้ขอ 2026-12-24) — เหลือ ≤ 7 วันเปลี่ยนเป็นสีส้ม · หมดแล้วเป็นสีแดง */
+function TrialStrip({ trial, onViewPlans }: { trial: TrialInfo; onViewPlans?: () => void }) {
+  const urgent = trial.state === "active" && trial.daysLeft <= 7;
+  const tone =
+    trial.state === "ended"
+      ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/60 text-rose-800 dark:text-rose-200"
+      : urgent
+        ? "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200"
+        : "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200";
+  const endDate = trial.expiresAt
+    ? new Date(trial.expiresAt).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" })
+    : "";
+  return (
+    <div role="status" className={`w-full border-b px-4 py-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-sm text-center ${tone}`}>
+      {trial.state === "ready" && (
+        <span>
+          <strong>ทดลองใช้ฟรี {TRIAL_DAYS} วัน</strong> เริ่มนับเมื่อสร้างสาขาแรก
+        </span>
+      )}
+      {trial.state === "active" && (
+        <>
+          <span>
+            ทดลองใช้ฟรี <strong>เหลืออีก {trial.daysLeft} วัน</strong> (ถึง {endDate})
+          </span>
+          <span aria-hidden="true" className="hidden sm:block w-32 h-1.5 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
+            <span
+              className={`block h-full rounded-full ${urgent ? "bg-amber-500" : "bg-emerald-600"}`}
+              style={{ width: `${Math.min(100, (trial.daysLeft / TRIAL_DAYS) * 100)}%` }}
+            />
+          </span>
+        </>
+      )}
+      {trial.state === "ended" && (
+        <span>
+          <strong>หมดช่วงทดลองใช้ฟรีแล้ว</strong> เลือกแพ็กเกจเพื่อใช้งานต่อ ข้อมูลยังอยู่ครบ
+        </span>
+      )}
+      {trial.state !== "ready" && onViewPlans && (
+        <button type="button" onClick={onViewPlans} className="font-bold underline underline-offset-4 hover:opacity-75 cursor-pointer">
+          ดูแพ็กเกจ
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function BranchSelectorView({
@@ -97,6 +146,7 @@ export function BranchSelectorView({
   onBranchesChanged,
   accountPlan,
   branchQuota,
+  trial,
   onUpgrade,
   billingPanel,
 }: BranchSelectorViewProps) {
@@ -435,6 +485,8 @@ export function BranchSelectorView({
           </button>
         </div>
       </header>
+
+      {trial && !showBilling && <TrialStrip trial={trial} onViewPlans={billingPanel ? () => setShowBilling(true) : undefined} />}
 
       {showBilling && billingPanel ? (
         <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-4">

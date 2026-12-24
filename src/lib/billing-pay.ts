@@ -2,8 +2,8 @@
 // ใช้ร่วมกัน: หน้าเว็บ (/api/billing "pay") และ LINE OA ของ PAKDEE (ส่งสลิปในแชต — /api/line/system-webhook)
 import { createHash } from "node:crypto";
 import { MAIN_DB_KEY, normalizeDbKey } from "@/lib/db-registry";
-import { getBillingConfig, nextExpiry, PaidPlan, Period, service, setAccountPlan } from "@/lib/billing";
-import { accountSubId, branchLimitOf } from "@/lib/plan-rules";
+import { getBillingConfig, nextExpiry, PaidPlan, Period, planOrder, service, setAccountPlan } from "@/lib/billing";
+import { accountSubId } from "@/lib/plan-rules";
 import { resolveSlip2goKey } from "@/lib/system-settings";
 import { verifyWithSlip2Go } from "@/lib/slip2go";
 import { validateImageSignature } from "@/lib/slip-verification";
@@ -30,12 +30,9 @@ export async function payPlanWithSlip(args: {
   if (!main) return { ok: false, error: "ระบบยังไม่พร้อม", status: 503 };
   const dbKey = normalizeDbKey(owner.data_db);
   const config = await getBillingConfig();
-  const price = config.prices[plan]?.[period] || 0;
-  if (!(price > 0)) return { ok: false, error: "ยังไม่ได้ตั้งราคาแพ็กเกจนี้ — กรุณาติดต่อทีมงาน PAKDEE" };
-  // แพ็กเกจที่ซื้อต้องรองรับจำนวนสาขาที่มีอยู่ (STARTER 1 · PRO 3 · ELITE ไม่จำกัด)
-  if ((args.branchCount || 0) > branchLimitOf(plan)) {
-    return { ok: false, error: `บัญชีนี้มี ${args.branchCount} สาขา — แพ็กเกจ ${plan.toUpperCase()} ใช้ได้ ${branchLimitOf(plan)} สาขา เลือกแพ็กเกจที่ใหญ่กว่า` };
-  }
+  const order = planOrder(config, plan, period, args.branchCount || 0);
+  if ("error" in order) return { ok: false, error: order.error };
+  const price = order.price;
   const pp = config.promptpayNumber;
   const receiverAccountType = pp.length === 10 ? "02001" : pp.length === 13 ? "02003" : undefined;
   if (!receiverAccountType) return { ok: false, error: "ยังไม่ได้ตั้งบัญชีรับเงิน — กรุณาติดต่อทีมงาน PAKDEE" };

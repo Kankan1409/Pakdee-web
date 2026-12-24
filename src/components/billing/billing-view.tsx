@@ -1,6 +1,6 @@
 "use client";
 
-import { requireAccountAuthHeader } from "@/lib/account-auth";
+import { requestBilling } from "@/lib/billing-client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bell,
@@ -24,10 +24,12 @@ import {
   X,
 } from "lucide-react";
 import { generatePromptPayQRCode } from "@/lib/promptpay";
+import { QrPayment, SlipLink, type QrCharge } from "@/components/billing/qr-payment";
 import { PlanSkyline } from "@/components/billing/plan-skyline";
 
 /**
  * แพ็กเกจ & การชำระเงิน (เจ้าของหอเท่านั้น) — ซื้อ PRO / ELITE ต่อสาขา รายเดือน / รายปี
+ * ทางหลัก: สแกน QR → ระบบตรวจเงินเข้าเอง (Beam — qr-payment.tsx) · ทางสำรอง / ยังไม่ได้ตั้ง Beam:
  * โอนพร้อมเพย์บริษัท → แนบสลิป → ตรวจอัตโนมัติ (Slip2Go) → อัปเกรดทันที (/api/billing)
  */
 
@@ -51,7 +53,10 @@ interface BranchRow {
   branchLimit?: number | null;
 }
 interface Status {
+  /** แนบสลิปได้ */
   ready: boolean;
+  /** จ่ายด้วย QR ที่ตรวจเงินเข้าเองได้ · test = ไม่ใช่เงินจริง */
+  gateway?: { ready: boolean; test: "mock" | "playground" | null; needsSql?: boolean };
   needsSql: boolean;
   promptpayNumber: string;
   promptpayName: string;
@@ -118,19 +123,6 @@ const thaiDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" }) : "";
 const baht = (n: number) => `฿${Number(n || 0).toLocaleString("th-TH")}`;
 
-async function requestBilling(action: string, body: Record<string, unknown> = {}) {
-  const auth = requireAccountAuthHeader();
-  const res = await fetch("/api/billing", {
-    method: "POST",
-    headers: { ...auth, "Content-Type": "application/json" },
-    body: JSON.stringify({ action, ...body }),
-    cache: "no-store",
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) throw new Error(data.error || "ดำเนินการไม่สำเร็จ");
-  return data;
-}
-
 export function BillingView({
   activePropertyId,
   onPlanChanged,
@@ -144,6 +136,10 @@ export function BillingView({
   const [loading, setLoading] = useState(false);
   const [branchId, setBranchId] = useState("");
   const [period, setPeriod] = useState<Period>("monthly");
+  const [method, setMethod] = useState<"qr" | "slip">("slip");
+  const [charge, setCharge] = useState<QrCharge | null>(null);
+  const [chargeError, setChargeError] = useState("");
+  const chargeSeq = useRef(0);
   const [checkout, setCheckout] = useState<{ plan: Plan; amount: number; qr: string } | null>(null);
   const [slip, setSlip] = useState<string>("");
   const [paying, setPaying] = useState(false);
@@ -205,10 +201,41 @@ export function BillingView({
   const branch: BranchRow | undefined = status?.account ? { id: "*", name: "บัญชีของคุณ", ...status.account } : undefined;
   const branchCount = status?.account?.branchCount ?? status?.branches.length ?? 0;
 
+  // แนบสลิปหรือ QR อย่างใดอย่างหนึ่งพร้อม = ซื้อได้
+  const canPay = Boolean(status?.ready || status?.gateway?.ready);
+
+  const newCharge = async (plan: Plan) => {
+    const seq = ++chargeSeq.current;
+    setCharge(null);
+    setChargeError("");
+    try {
+      const c = await requestBilling("charge", { plan, period });
+      // ปิดหน้าต่าง / เลือกแพ็กเกจอื่นไปแล้ว = ไม่ใช้ QR ใบนี้
+      if (seq === chargeSeq.current) setCharge(c);
+    } catch (e: any) {
+      if (seq === chargeSeq.current) setChargeError(e.message);
+    }
+  };
+
+  const closeCheckout = () => {
+    chargeSeq.current++;
+    setCheckout(null);
+    setCharge(null);
+  };
+
+  const onQrPaid = (r: { plan: string; expiresAt: string }) => {
+    setDone({ ...r, branch: "" });
+    void load();
+    void onPlanChanged?.();
+  };
+
   const startCheckout = async (plan: Plan) => {
     if (!status) return;
     const amount = status.prices[plan][period];
-    const qr = await generatePromptPayQRCode(status.promptpayNumber, amount);
+    const useQr = Boolean(status.gateway?.ready);
+    setMethod(useQr ? "qr" : "slip");
+    if (useQr) void newCharge(plan);
+    const qr = status.ready ? await generatePromptPayQRCode(status.promptpayNumber, amount) : "";
     setCheckout({ plan, amount, qr });
     setSlip("");
     setPayError("");
@@ -301,7 +328,7 @@ export function BillingView({
         {!branch && <div className="text-xs text-[var(--muted)]">ไม่พบข้อมูลแพ็กเกจของบัญชี</div>}
       </div>
 
-      {!status.ready && (
+      {!canPay && (
         <div className="max-w-5xl mx-auto p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-400 text-center">
           ระบบชำระเงินยังไม่พร้อม (ทีมงานยังตั้งค่าไม่ครบ) — ดูราคาได้ แต่ยังชำระเงินไม่ได้ กรุณาติดต่อทีมงาน PAKDEE
         </div>
@@ -402,7 +429,7 @@ export function BillingView({
               {/* ปุ่ม */}
               <div className="px-6 pt-4">
                 {current && !branch?.trial && !branch?.locked ? (
-                  paid && price > 0 && status.ready ? (
+                  paid && price > 0 && canPay ? (
                     <button
                       onClick={() => startCheckout(p as Plan)}
                       className="w-full py-3 rounded-full border border-[var(--border)] text-base font-semibold text-[var(--foreground)] bg-[var(--card)] hover:bg-[var(--subtle)] cursor-pointer"
@@ -416,7 +443,7 @@ export function BillingView({
                   )
                 ) : (
                   <button
-                    disabled={!status.ready || !(price > 0) || !branch || (BRANCH_LIMIT[p] !== null && branchCount > (BRANCH_LIMIT[p] as number))}
+                    disabled={!canPay || !(price > 0) || !branch || (BRANCH_LIMIT[p] !== null && branchCount > (BRANCH_LIMIT[p] as number))}
                     title={BRANCH_LIMIT[p] !== null && branchCount > (BRANCH_LIMIT[p] as number) ? `บัญชีมี ${branchCount} สาขา เกินที่แพ็กเกจนี้รองรับ` : undefined}
                     onClick={() => startCheckout(p as Plan)}
                     className={`w-full py-3 rounded-full text-base font-bold transition cursor-pointer disabled:opacity-40 inline-flex items-center justify-center gap-1.5 ${
@@ -611,7 +638,7 @@ export function BillingView({
               <h4 className="text-sm font-bold">
                 {done ? "ชำระเงินสำเร็จ" : `อัปเกรดบัญชี → ${PLAN_INFO[checkout.plan].name}`}
               </h4>
-              <button onClick={() => setCheckout(null)} disabled={paying} className="p-1 rounded-lg text-[var(--muted)] cursor-pointer">
+              <button onClick={closeCheckout} disabled={paying} aria-label="ปิด" className="p-1 rounded-lg text-[var(--muted)] cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -622,7 +649,7 @@ export function BillingView({
                   บัญชีของคุณเป็น {String(done.plan).toUpperCase()} แล้ว (ทุกสาขา)
                 </div>
                 <div className="text-[var(--muted)]">ใช้งานได้ถึง {thaiDate(done.expiresAt)}</div>
-                <button onClick={() => setCheckout(null)} className="px-6 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer">
+                <button onClick={closeCheckout} className="px-6 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer">
                   เสร็จสิ้น
                 </button>
               </div>
@@ -634,41 +661,74 @@ export function BillingView({
                   </div>
                   <div className="text-3xl font-black text-emerald-600">{baht(checkout.amount)}</div>
                 </div>
-                <div className="flex flex-col items-center gap-1 p-3 rounded-xl bg-white border border-[var(--border)]">
-                  {checkout.qr && <img src={checkout.qr} alt="PromptPay QR" className="w-52 h-52" />}
-                  <div className="text-slate-700 font-semibold">{status.promptpayName || "PAKDEE"}</div>
-                  <div className="text-slate-500 font-mono">พร้อมเพย์ {status.promptpayNumber}</div>
-                </div>
-                <ol className="list-decimal pl-5 space-y-0.5 text-[var(--muted)]">
-                  <li>สแกน QR ด้วยแอปธนาคาร โอนยอด {baht(checkout.amount)} พอดี</li>
-                  <li>แนบรูปสลิปด้านล่าง แล้วกด "ยืนยันการชำระ"</li>
-                  <li>ระบบตรวจสลิปอัตโนมัติ ผ่านแล้วอัปเกรดทันที</li>
-                </ol>
                 {branch.plan !== "starter" && branch.plan !== checkout.plan && (
                   <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700">
                     เปลี่ยนจาก {branch.plan.toUpperCase()} → {checkout.plan.toUpperCase()}: เริ่มนับวันใหม่จากวันนี้ (ไม่คืนเงินส่วนที่เหลือของแพ็กเกจเดิม)
                   </div>
                 )}
-                <label className="flex flex-col items-center justify-center gap-1 p-4 rounded-xl border-2 border-dashed border-[var(--border)] cursor-pointer hover:bg-[var(--subtle)]">
-                  {slip ? (
-                    <img src={slip} alt="สลิป" className="max-h-48 rounded-lg" />
-                  ) : (
-                    <>
-                      <Upload className="w-5 h-5 text-[var(--muted)]" />
-                      <span className="font-semibold">แนบรูปสลิป</span>
-                      <span className="text-[10px] text-[var(--muted)]">JPG / PNG ไม่เกิน 5MB</span>
-                    </>
-                  )}
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => onPickSlip(e.target.files?.[0])} />
-                </label>
-                {payError && <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 font-semibold">{payError}</div>}
-                <button
-                  onClick={pay}
-                  disabled={!slip || paying}
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-40 cursor-pointer"
-                >
-                  {paying ? "กำลังตรวจสลิป..." : "ยืนยันการชำระ"}
-                </button>
+                {method === "qr" ? (
+                  <>
+                    {charge ? (
+                      <QrPayment key={charge.id} charge={charge} test={status.gateway?.test ?? null} onPaid={onQrPaid} onRenew={() => void newCharge(checkout.plan)} onUseSlip={status.ready ? () => setMethod("slip") : undefined} />
+                    ) : chargeError ? (
+                      <div className="space-y-3">
+                        <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 font-semibold">{chargeError}</div>
+                        <button
+                          onClick={() => void newCharge(checkout.plan)}
+                          className="w-full py-2.5 rounded-xl border border-[var(--border)] hover:bg-[var(--subtle)] font-bold cursor-pointer"
+                        >
+                          ลองสร้าง QR อีกครั้ง
+                        </button>
+                        {status.ready && <SlipLink onClick={() => setMethod("slip")} />}
+                      </div>
+                    ) : (
+                      <div className="py-16 flex flex-col items-center gap-3 text-[var(--muted)]">
+                        <Loader2 className="w-8 h-8 animate-spin" /> กำลังสร้าง QR...
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {status.gateway?.ready && (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 leading-relaxed">
+                        ถ้าจ่ายผ่าน QR หน้าที่แล้วไปแล้ว <b>ไม่ต้องโอนซ้ำ</b>{" "}
+                        <button onClick={() => setMethod("qr")} className="font-bold underline underline-offset-4 cursor-pointer">
+                          กลับไปตรวจผล
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex flex-col items-center gap-1 p-3 rounded-xl bg-white border border-[var(--border)]">
+                      {checkout.qr && <img src={checkout.qr} alt="PromptPay QR" className="w-52 h-52" />}
+                      <div className="text-slate-700 font-semibold">{status.promptpayName || "PAKDEE"}</div>
+                      <div className="text-slate-500 font-mono">พร้อมเพย์ {status.promptpayNumber}</div>
+                    </div>
+                    <ol className="list-decimal pl-5 space-y-0.5 text-[var(--muted)]">
+                      <li>สแกน QR ด้วยแอปธนาคาร โอนยอด {baht(checkout.amount)} พอดี</li>
+                      <li>แนบรูปสลิปด้านล่าง แล้วกด "ยืนยันการชำระ"</li>
+                      <li>ระบบตรวจสลิปอัตโนมัติ ผ่านแล้วอัปเกรดทันที</li>
+                    </ol>
+                    <label className="flex flex-col items-center justify-center gap-1 p-4 rounded-xl border-2 border-dashed border-[var(--border)] cursor-pointer hover:bg-[var(--subtle)]">
+                      {slip ? (
+                        <img src={slip} alt="สลิป" className="max-h-48 rounded-lg" />
+                      ) : (
+                        <>
+                          <Upload className="w-5 h-5 text-[var(--muted)]" />
+                          <span className="font-semibold">แนบรูปสลิป</span>
+                          <span className="text-[10px] text-[var(--muted)]">JPG / PNG ไม่เกิน 5MB</span>
+                        </>
+                      )}
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => onPickSlip(e.target.files?.[0])} />
+                    </label>
+                    {payError && <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 font-semibold">{payError}</div>}
+                    <button
+                      onClick={pay}
+                      disabled={!slip || paying}
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-40 cursor-pointer"
+                    >
+                      {paying ? "กำลังตรวจสลิป..." : "ยืนยันการชำระ"}
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>
