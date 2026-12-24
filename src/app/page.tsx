@@ -644,6 +644,7 @@ export default function HomePage() {
   }, [loadData, currentUser?.id, isAuthLoading, isAuthenticated]);
 
   // Clean URL Routing & Dynamic Page Title Map (No ?tab= or ?view=)
+  // title ใช้ทั้งชื่อบนหัวเว็บและชื่อแท็บเบราว์เซอร์ — เพิ่มหน้าใหม่ต้องเพิ่มที่นี่
   const ROUTE_CONFIG: Record<string, { path: string; title: string }> = {
     login: { path: "/login", title: "เข้าสู่ระบบ" },
     branches: { path: "/branches", title: "เลือกสาขาหอพัก" },
@@ -664,6 +665,8 @@ export default function HomePage() {
     broadcast: { path: "/broadcast", title: "บรอดแคสต์ LINE OA & แชร์ QR Code" },
     settings: { path: "/settings", title: "ตั้งค่าหอพัก & LINE OA" },
     billing: { path: "/billing", title: "แพ็กเกจ & การชำระเงิน" },
+    // ไม่มี URL ของตัวเอง: /rooms เปิดผังห้อง แล้วถูกพามาหน้านี้เองถ้าสาขาถูกล็อก
+    "plan-locked": { path: "/rooms", title: "แพ็กเกจหมดอายุ" },
   };
 
   const parseRouteFromUrl = useCallback((pathname: string, search: string): { tab: string; isBranches: boolean } => {
@@ -3808,43 +3811,6 @@ export default function HomePage() {
     return false;
   };
 
-  const getActiveViewTitle = () => {
-    switch (currentTab) {
-      case "dashboard":
-        return "แดชบอร์ดภาพรวม";
-      case "room-grid":
-        return "ผังสถานะห้องพักเรียลไทม์";
-      case "daily":
-        return "ปฏิทินจองห้องพักรายวัน";
-      case "meter":
-        return "ระบบจดมิเตอร์น้ำ-ไฟ";
-      case "invoices":
-        return "ระบบใบแจ้งหนี้ & การชำระเงิน";
-      case "slips":
-        return "ระบบตรวจสลิปโอนเงิน (AI & PromptPay)";
-      case "receipts":
-        return "ระบบออกใบเสร็จรับเงิน";
-      case "tenants":
-        return "ทะเบียนผู้เช่าและเอกสาร";
-      case "leases":
-        return "สัญญาเช่าดิจิทัล (เซ็นออนไลน์)";
-      case "checkout":
-        return "ระบบสรุปย้ายออก & คืนเงินประกัน";
-      case "cleaning":
-        return "งานแม่บ้านทำความสะอาด";
-      case "repairs":
-        return "ระบบแจ้งซ่อมบำรุงห้องพัก";
-      case "reports":
-        return "บัญชีรายรับ-รายจ่าย & กำไรขาดทุน";
-      case "settings":
-        return "ตั้งค่าหอพัก & LINE OA";
-      case "branches":
-        return "เลือกและจัดการสาขาหอพัก";
-      default:
-        return "ผังห้องพัก";
-    }
-  };
-
   // Synchronize URL to /login when unauthenticated
   useEffect(() => {
     if (!isAuthenticated && !isAuthLoading && typeof window !== "undefined" && window.location.pathname !== "/login") {
@@ -3990,7 +3956,7 @@ export default function HomePage() {
           onOpenAddRoom={() => setIsAddRoomOpen(true)}
           // ผู้ดูแลกดรีเซ็ตระบบไม่ได้ (src/lib/staff.ts)
           onClearAllData={currentUser?.permissions?.canResetSystem === false ? undefined : handleClearAllData}
-          activeViewTitle={getActiveViewTitle()}
+          activeViewTitle={(ROUTE_CONFIG[currentTab] || ROUTE_CONFIG["room-grid"]).title}
           totalRooms={rooms.length}
           propertyPlan={property.plan}
           propertyName={property.name}
