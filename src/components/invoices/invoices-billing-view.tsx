@@ -19,7 +19,8 @@ import {
   FileText,
   Image as ImageIcon,
 } from "lucide-react";
-import { buildYearMonthsList, formatCurrency, formatMonthThai, normalizeYearMonth } from "@/lib/utils";
+import { buildYearMonthsList, formatCurrency, formatMonthThai } from "@/lib/utils";
+import { invoiceMonth } from "@/lib/invoice-dates";
 import { shortSlipReason } from "@/lib/slip-reason";
 
 interface InvoicesBillingViewProps {
@@ -74,7 +75,7 @@ export function InvoicesBillingView({
   // Pre-populate all 12 billing months (January - December) even when no invoices exist yet
   const invoiceMonths = useMemo(() => {
     return buildYearMonthsList(
-      invoices.map((i) => (i.billingDate && i.billingDate.length >= 7 ? i.billingDate.slice(0, 7) : ""))
+      invoices.map(invoiceMonth)
     );
   }, [invoices]);
 
@@ -82,8 +83,7 @@ export function InvoicesBillingView({
     return invoices.filter((i) => {
       let matchMonth = true;
       if (monthFilter !== "all") {
-        const invYm = normalizeYearMonth(i.billingDate) || (i.billingDate || "").slice(0, 7);
-        matchMonth = invYm === monthFilter;
+        matchMonth = invoiceMonth(i) === monthFilter;
       }
       const q = searchQuery.trim().toLowerCase();
       const matchSearch =
@@ -95,8 +95,8 @@ export function InvoicesBillingView({
     })
       // บิลใหม่สุดอยู่บนเสมอ (ข้อมูลที่โหลดจากฐานข้อมูลไม่เรียงลำดับ บิลที่เพิ่งออกเลยไปจมอยู่ล่าง ๆ)
       .sort((a, b) => {
-        const ma = normalizeYearMonth(a.billingDate) || (a.billingDate || "").slice(0, 7);
-        const mb = normalizeYearMonth(b.billingDate) || (b.billingDate || "").slice(0, 7);
+        const ma = invoiceMonth(a);
+        const mb = invoiceMonth(b);
         if (ma !== mb) return mb.localeCompare(ma);
         return String(b.id).localeCompare(String(a.id), undefined, { numeric: true });
       });
@@ -239,7 +239,7 @@ export function InvoicesBillingView({
                 <option value="all">ทุกรอบเดือน (ทั้งหมด - All Time)</option>
                 {invoiceMonths.map((ym) => {
                   const monthCount = invoices.filter(
-                    (i) => (normalizeYearMonth(i.billingDate) || (i.billingDate || "").slice(0, 7)) === ym
+                    (i) => invoiceMonth(i) === ym
                   ).length;
                   const isCurrent = ym === new Date().toISOString().slice(0, 7);
                   return (
@@ -341,7 +341,9 @@ export function InvoicesBillingView({
                     <span>|</span>
                     <span>กำหนดชำระ: {inv.dueDate || "5 ของเดือน"}</span>
                     <span>|</span>
-                    <span>รอบบิล: {inv.billingDate || "-"}</span>
+                    <span>รอบบิล: {invoiceMonth(inv) || "-"}</span>
+                    <span>|</span>
+                    <span>วันที่ออก: {inv.billingDate || "-"}</span>
                     <span>|</span>
                     {inv.lineDeliveryStatus === "sent" ? (
                       <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">

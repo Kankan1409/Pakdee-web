@@ -183,6 +183,7 @@ test('loadFromRelationalTables preserves branch property_id, tenant_name, lineUs
       select() { return this; },
       order() { return this; },
       limit() { return this; },
+      range() { return this; },
       then(resolve, reject) { return res.then(resolve, reject); },
     };
   };

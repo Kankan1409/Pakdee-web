@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { accountBranchIds, getSessionUser } from "@/lib/branch-ownership";
 import { MAIN_DB_KEY, currentDbKey } from "@/lib/db-registry";
+import { invoiceMonth, thaiDate } from "@/lib/invoice-dates";
 import {
   tenantTypeOf,
   Property,
@@ -794,11 +795,95 @@ export async function syncContractsToSupabase(
   await safeUpsert("contracts", rows, "id");
 }
 
+/** หน้าเว็บฟัง event นี้เพื่อเด้งเตือน (src/app/page.tsx) */
+export const INVOICE_SAVE_PROBLEM_EVENT = "pakdee_invoice_save_problem";
+
+function reportInvoiceProblem(message: string): void {
+  console.warn("[Supabase Relational] Invoice problem:", message);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(INVOICE_SAVE_PROBLEM_EVENT, { detail: { message } }));
+}
+
+const INVOICE_SAVE_FAILED_MESSAGE =
+  "บันทึกบิลลงฐานข้อมูลไม่สำเร็จ บิลล่าสุดอาจยังไม่ถูกเก็บ กรุณาเช็กอินเทอร์เน็ต อย่าเพิ่งรีเฟรชหน้า แล้วลองบันทึกอีกครั้ง";
+
+/** รหัสรายการในบิล = รหัสบิล + ลำดับ (I0002-1, I0002-2) จึงไม่ชนกับบิลอื่น (PK-26) */
+function invoiceItemId(invoiceId: string, index: number): string {
+  return `${invoiceId}-${index + 1}`;
+}
+
+/** ลำดับของรายการจากรหัสแบบใหม่ หรือ 0 ถ้าเป็นรหัสเก่า (M0001) */
+function invoiceItemOrder(itemId: unknown, invoiceId: string): number {
+  const id = String(itemId || "").toLowerCase();
+  const prefix = `${invoiceId.toLowerCase()}-`;
+  return id.startsWith(prefix) ? Number(id.slice(prefix.length)) || 0 : 0;
+}
+
+// บิลที่เตือนว่ายอดไม่ตรงไปแล้ว (เตือนครั้งเดียวต่อยอดเดิม ไม่เด้งซ้ำทุกครั้งที่บันทึก)
+const warnedInvoiceTotals = new Set<string>();
+
+function warnInvoiceTotalMismatch(invoices: Invoice[]): void {
+  const lines: string[] = [];
+  for (const inv of invoices) {
+    const total = Number(inv.totalAmount) || 0;
+    const sum = (inv.items || []).reduce((acc, it) => acc + (Number(it.amount) || 0), 0);
+    if (Math.abs(total - sum) < 0.01) continue;
+    const key = `${currentDbKey()}|${inv.id}|${total}|${sum}`;
+    if (warnedInvoiceTotals.has(key)) continue;
+    warnedInvoiceTotals.add(key);
+    lines.push(`${inv.invoiceNumber} (ยอดบิล ฿${total.toLocaleString()} แต่รายการรวม ฿${sum.toLocaleString()})`);
+  }
+  if (lines.length === 0) return;
+  const more = lines.length > 3 ? ` และอีก ${lines.length - 3} ใบ` : "";
+  reportInvoiceProblem(`ยอดบิลไม่ตรงกับรายการในบิล: ${lines.slice(0, 3).join(", ")}${more} กรุณาตรวจบิลก่อนส่งให้ผู้เช่า`);
+}
+
+/**
+ * ลบรายการเก่าที่ไม่อยู่ในบิลแล้ว (คำนวณบิลใหม่แล้วรายการน้อยลง / รหัสเก่าแบบ M0001)
+ * - เฉพาะเบราว์เซอร์ เหมือน pruneOrphanRows: ฝั่งเซิร์ฟเวอร์อาจถือข้อมูลเก่ากว่า
+ * - keepByInvoice มีเฉพาะบิลที่มีรายการ: บิลที่รายการว่างอาจแค่โหลดมาไม่ครบ ห้ามลบ
+ */
+async function deleteStaleInvoiceItems(keepByInvoice: Map<string, Set<string>>): Promise<boolean> {
+  if (typeof window === "undefined") return true;
+  const invoiceIds = Array.from(keepByInvoice.keys());
+  const chunks: string[][] = [];
+  for (let i = 0; i < invoiceIds.length; i += 100) chunks.push(invoiceIds.slice(i, i + 100));
+
+  const results = await Promise.all(
+    chunks.map((ids) =>
+      selectAllRows((from, to) =>
+        supabase.from("invoice_items").select("id,invoice_id").in("invoice_id", ids).order("id").range(from, to)
+      )
+    )
+  );
+  if (results.some((r) => r.error)) return false;
+
+  const stale = results
+    .flatMap((r) => r.data || [])
+    .filter((row: any) => {
+      const keep = keepByInvoice.get(String(row.invoice_id));
+      return keep !== undefined && !keep.has(String(row.id));
+    })
+    .map((row: any) => String(row.id));
+  for (let i = 0; i < stale.length; i += 100) {
+    const { error } = await supabase.from("invoice_items").delete().in("id", stale.slice(i, i + 100));
+    if (error) return false;
+  }
+  return true;
+}
+
+/**
+ * @param scopePropertyIds สาขาของบัญชีนี้ — ลบรายการเก่าและเตือนเฉพาะบิลของสาขาเหล่านี้ (ไม่ส่ง = ไม่ลบ ไม่เตือน)
+ */
 export async function syncInvoicesToSupabase(
   invoices: Invoice[],
   rooms: Room[] = [],
-  tenants: Tenant[] = []
+  tenants: Tenant[] = [],
+  scopePropertyIds?: string[]
 ): Promise<void> {
+  const scopeSet = new Set((scopePropertyIds || []).map((id) => id.toLowerCase()));
+  const inScope = (inv: Invoice) => scopeSet.has(toUuid(inv.propertyId || "prop-1").toLowerCase());
+  const keepByInvoice = new Map<string, Set<string>>();
   const todayStr = new Date().toISOString().slice(0, 10);
   const unifiedTenants = collectUnifiedTenants(tenants, rooms);
 
@@ -829,7 +914,7 @@ export async function syncInvoicesToSupabase(
           )
         : undefined);
 
-    const billingMonth = (inv.billingDate || todayStr).slice(0, 7);
+    const billingMonth = invoiceMonth(inv) || todayStr.slice(0, 7);
 
     invoiceRows.push({
       id: invUuid,
@@ -857,9 +942,13 @@ export async function syncInvoicesToSupabase(
       ...(inv.slipBank ? { slip_bank: inv.slipBank } : {}),
     });
 
+    if (inv.items?.length && inScope(inv)) {
+      keepByInvoice.set(invUuid, new Set(inv.items.map((_, idx) => invoiceItemId(invUuid, idx))));
+    }
     (inv.items || []).forEach((item, idx) => {
       itemRows.push({
-        id: toUuid(item.id || `${invUuid}-item-${idx}`),
+        // ไม่ใช้ item.id เดิม: รหัสเก่า (M0001) ออกจากตัวนับในเบราว์เซอร์และซ้ำกับบิลอื่นได้ (PK-26)
+        id: invoiceItemId(invUuid, idx),
         invoice_id: invUuid,
         name: item.name || "รายการค่าใช้จ่าย",
         units: item.units !== undefined ? Number(item.units) : null,
@@ -871,11 +960,13 @@ export async function syncInvoicesToSupabase(
     });
   }
 
-  await safeUpsert("invoices", invoiceRows, "id");
-
-  if (itemRows.length > 0) {
-    await safeUpsert("invoice_items", itemRows, "id");
-  }
+  // ลบรายการเก่าได้ก็ต่อเมื่อรายการใหม่บันทึกสำเร็จแล้วเท่านั้น
+  const saved =
+    (await safeUpsert("invoices", invoiceRows, "id")) &&
+    (await safeUpsert("invoice_items", itemRows, "id")) &&
+    (await deleteStaleInvoiceItems(keepByInvoice));
+  if (!saved) reportInvoiceProblem(INVOICE_SAVE_FAILED_MESSAGE);
+  warnInvoiceTotalMismatch(invoices.filter(inScope));
 }
 
 export async function syncMeterReadingsToSupabase(
@@ -1070,7 +1161,7 @@ export async function syncKeyToRelationalTable(
       await syncContractsToSupabase(value, rooms, tenants);
       await pruneOrphanRows("contracts", value.map((c: any) => toUuid(c.id, `contract-${c.contractNumber}`)), scope);
     } else if (normKey === "invoices" && Array.isArray(value)) {
-      await syncInvoicesToSupabase(value, rooms, tenants);
+      await syncInvoicesToSupabase(value, rooms, tenants, scope);
       await pruneOrphanRows("invoices", value.map((inv: any) => toUuid(inv.id, `inv-${inv.invoiceNumber}`)), scope);
     } else if (normKey === "meter_readings" && Array.isArray(value)) {
       await syncMeterReadingsToSupabase(value, rooms);
@@ -1089,6 +1180,7 @@ export async function syncKeyToRelationalTable(
     }
   } catch (e: any) {
     console.warn(`[Supabase Relational] Sync warning for [${normKey}]:`, e?.message);
+    if (normKey === "invoices") reportInvoiceProblem(INVOICE_SAVE_FAILED_MESSAGE);
   }
 }
 
@@ -1168,6 +1260,21 @@ export async function loadCoreContextFromSupabase(
   return { hasCoreData: hasRelationalData, data: core };
 }
 
+const SELECT_PAGE_SIZE = 1000;
+
+/** อ่านทุกแถว: Supabase ส่งให้สูงสุด 1,000 แถวต่อครั้ง (query ต้องเรียงลำดับคงที่ เช่น order("id")) */
+async function selectAllRows(
+  page: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: any }>
+): Promise<{ data: any[] | null; error: any }> {
+  const rows: any[] = [];
+  for (;;) {
+    const { data, error } = await page(rows.length, rows.length + SELECT_PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    rows.push(...(data || []));
+    if ((data || []).length < SELECT_PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
 /** อ่านค่าที่แคชไว้ใน localStorage ของเบราว์เซอร์ (ฝั่งเซิร์ฟเวอร์ = undefined) */
 function readCachedValue(key: string): any {
   if (typeof window === "undefined") return undefined;
@@ -1213,8 +1320,8 @@ export async function loadFromRelationalTables(
       supabase.from("rooms").select("*"),
       // coreOnly: the other tables are not queried (loadCoreContextFromSupabase does not return them)
       nonCore(() => supabase.from("contracts").select("*")),
-      nonCore(() => supabase.from("invoices").select("*")),
-      nonCore(() => supabase.from("invoice_items").select("*")),
+      nonCore(() => selectAllRows((from, to) => supabase.from("invoices").select("*").order("id").range(from, to))),
+      nonCore(() => selectAllRows((from, to) => supabase.from("invoice_items").select("*").order("id").range(from, to))),
       nonCore(() => supabase.from("meter_readings").select("*").order("recorded_at", { ascending: false })),
       nonCore(() => supabase.from("repairs").select("*")),
       nonCore(() => supabase.from("expenses").select("*")),
@@ -1516,24 +1623,35 @@ export async function loadFromRelationalTables(
       ? existingMemoryDb["invoices"]
       : [];
     const invRows = invoicesRes.data || [];
-    const itemRows = invoiceItemsRes.data || [];
+    const itemRowsByInvoice = new Map<string, any[]>();
+    for (const it of invoiceItemsRes.data || []) {
+      const key = String(it.invoice_id).toLowerCase();
+      const list = itemRowsByInvoice.get(key);
+      if (list) list.push(it);
+      else itemRowsByInvoice.set(key, [it]);
+    }
+    /** รายการของบิลตามลำดับ — ถ้ามีรหัสแบบใหม่แล้ว ไม่นับแถวรหัสเก่าที่ยังลบไม่หมด (ไม่งั้นรายการซ้ำ) */
+    const itemRowsOf = (invoiceId: string): any[] => {
+      const rows = itemRowsByInvoice.get(invoiceId) || [];
+      const current = rows.filter((it) => invoiceItemOrder(it.id, invoiceId) > 0);
+      if (current.length === 0) return rows;
+      return current.sort((a, b) => invoiceItemOrder(a.id, invoiceId) - invoiceItemOrder(b.id, invoiceId));
+    };
     result["invoices"] = invRows.filter(belongsToKnownBranch).map((iRow: any) => {
       const rowUuid = String(iRow.id).toLowerCase();
       const propId = uuidToPropId.get(String(iRow.property_id || "").toLowerCase()) || String(iRow.property_id || fallbackPropFor(iRow));
       const existingInv = existingInvoices.find(
         (ei) => toUuid(ei.id).toLowerCase() === rowUuid || (ei.invoiceNumber === iRow.invoice_number && (ei.propertyId || defaultPropId) === propId)
       );
-      const relItems = itemRows
-        .filter((it: any) => String(it.invoice_id).toLowerCase() === rowUuid)
-        .map((it: any) => ({
-          id: String(it.id),
-          name: it.name,
-          units: it.units !== null && it.units !== undefined ? Number(it.units) : undefined,
-          rate: it.rate !== null && it.rate !== undefined ? Number(it.rate) : undefined,
-          amount: Number(it.amount || 0),
-          meterPrev: it.meter_prev !== null && it.meter_prev !== undefined ? Number(it.meter_prev) : undefined,
-          meterCurr: it.meter_curr !== null && it.meter_curr !== undefined ? Number(it.meter_curr) : undefined,
-        }));
+      const relItems = itemRowsOf(rowUuid).map((it: any) => ({
+        id: String(it.id),
+        name: it.name,
+        units: it.units !== null && it.units !== undefined ? Number(it.units) : undefined,
+        rate: it.rate !== null && it.rate !== undefined ? Number(it.rate) : undefined,
+        amount: Number(it.amount || 0),
+        meterPrev: it.meter_prev !== null && it.meter_prev !== undefined ? Number(it.meter_prev) : undefined,
+        meterCurr: it.meter_curr !== null && it.meter_curr !== undefined ? Number(it.meter_curr) : undefined,
+      }));
       const linkedTenant = iRow.tenant_id
         ? tenantByUuid.get(String(iRow.tenant_id).toLowerCase())
         : undefined;
@@ -1551,7 +1669,9 @@ export async function loadFromRelationalTables(
         roomNumber,
         tenantName: existingInv?.tenantName || iRow.tenant_name || linkedTenant?.fullName || "ผู้เช่า",
         tenantPhone: existingInv?.tenantPhone || iRow.tenant_phone || linkedTenant?.phone || "-",
-        billingDate: existingInv?.billingDate || `${iRow.billing_month}-25`,
+        // วันที่ออกจริง = วันที่บันทึกบิลครั้งแรก (เดิมเติม "-25" ต่อท้ายรอบบิล)
+        billingDate: (iRow.created_at && thaiDate(iRow.created_at)) || existingInv?.billingDate || "",
+        billingMonth: iRow.billing_month || existingInv?.billingMonth,
         dueDate: iRow.due_date,
         totalAmount: Number(iRow.total_amount || 0),
         status: (iRow.status || "unpaid") as Invoice["status"],

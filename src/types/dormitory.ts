@@ -175,7 +175,10 @@ export interface Invoice {
   tenantId?: string;
   tenantName: string;
   tenantPhone: string;
+  /** วันที่ออกบิลจริง (YYYY-MM-DD เวลาไทย) — ไม่ใช่รอบบิล ดู src/lib/invoice-dates.ts */
   billingDate: string;
+  /** รอบบิล "YYYY-MM" — อ่านผ่าน invoiceMonth() */
+  billingMonth?: string;
   dueDate: string;
   items: InvoiceItem[];
   totalAmount: number;

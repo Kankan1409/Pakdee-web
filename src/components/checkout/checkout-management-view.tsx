@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
+import { invoiceMonth } from "@/lib/invoice-dates";
 
 export interface CheckoutExecutionData {
   targetRoom: Room;
@@ -289,7 +290,7 @@ export function CheckoutManagementView({
                         <div className="font-semibold text-xs text-[var(--foreground)] flex items-center gap-2">
                           <span>{inv.invoiceNumber}</span>
                           <span className="text-[11px] text-[var(--muted)]">
-                            รอบ {(inv as any).billingMonth || (inv as any).month || "-"}
+                            รอบ {invoiceMonth(inv) || "-"}
                           </span>
                         </div>
                         <div className="text-[11px] text-[var(--muted)]">

@@ -35,6 +35,8 @@ import { DailyCheckoutModal, dailyCheckoutAmounts } from "@/components/dashboard
 import { DailyCheckInModal, DailyPayMethod, PayMethodPicker, dailyRoomAmounts } from "@/components/dashboard/daily-checkin-modal";
 import { DatabaseInspectorModal } from "@/components/admin/database-inspector-modal";
 import { ConfirmModal, ConfirmVariant, ConfirmIconType } from "@/components/ui/confirm-modal";
+import { invoiceDateKey, invoiceMonth, thaiDate } from "@/lib/invoice-dates";
+import { INVOICE_SAVE_PROBLEM_EVENT } from "@/lib/supabase-relational";
 import { DatabaseService } from "@/lib/database.service";
 import { globalPopup } from "@/lib/popup-context";
 import {
@@ -208,6 +210,16 @@ export default function HomePage() {
       });
     }
   };
+
+  // บันทึกบิลลงฐานข้อมูลไม่สำเร็จ / ยอดบิลไม่ตรงกับรายการ → เด้งเตือน (ส่งมาจาก src/lib/supabase-relational.ts)
+  useEffect(() => {
+    const onInvoiceProblem = (e: Event) => {
+      const message = (e as CustomEvent<{ message?: string }>).detail?.message;
+      if (message) showToast(message, "warning");
+    };
+    window.addEventListener(INVOICE_SAVE_PROBLEM_EVENT, onInvoiceProblem);
+    return () => window.removeEventListener(INVOICE_SAVE_PROBLEM_EVENT, onInvoiceProblem);
+  }, []);
 
   // Form states
   const [newTenantForm, setNewTenantForm] = useState({
@@ -1735,7 +1747,7 @@ export default function HomePage() {
   };
 
   const billingBlockedReason = (() => {
-    const month = invoiceMonthFilter !== "all" ? invoiceMonthFilter : new Date().toISOString().slice(0, 7);
+    const month = invoiceMonthFilter !== "all" ? invoiceMonthFilter : thaiDate().slice(0, 7);
     const activeRoomList = rooms.filter((r) => r.status === "occupied" || r.status === "overdue");
     const { ready, unchanged } = splitRoomsByNewMeter(month, activeRoomList, billingMeterReadings, invoices);
     if (ready.length > 0) return "";
@@ -1761,7 +1773,7 @@ export default function HomePage() {
     }
 
     // ถ้าระบุตัวกรองเดือนอยู่ ให้ออกบิลของรอบเดือนนั้น หากไม่ได้เลือกให้ใช้เดือนปัจจุบัน
-    const currentMonth = invoiceMonthFilter !== "all" ? invoiceMonthFilter : new Date().toISOString().slice(0, 7);
+    const currentMonth = invoiceMonthFilter !== "all" ? invoiceMonthFilter : thaiDate().slice(0, 7);
     let successCount = 0;
 
     let carriedCount = 0;
@@ -1878,7 +1890,7 @@ export default function HomePage() {
           isMonthlyBillNo(inv.invoiceNumber) &&
           // ขอค้างชำระ (deferred) = ผู้เช่าขอให้ยกไปบิลถัดไป → ยกเสมอ แม้อยู่เดือนเดียวกัน
           // ค้างชำระธรรมดา → ยกเฉพาะบิลของเดือนก่อน ๆ
-          (inv.status === "deferred" || (inv.billingDate || "").slice(0, 7) < currentMonth) &&
+          (inv.status === "deferred" || invoiceMonth(inv) < currentMonth) &&
           ["unpaid", "overdue", "deferred", "partial"].includes(inv.status)
       );
       // ถ้าคำนวณบิลเดือนนี้ซ้ำ (บันทึกมิเตอร์ใหม่) ให้คงรายการยกยอดเดิมไว้ ไม่ให้หายตอนเขียนทับ
@@ -2088,8 +2100,8 @@ export default function HomePage() {
     // ถ้ายังไม่มี → รอยกตอนกดคำนวณบิลครั้งถัดไป (handleGenerateMonthlyInvoices)
     const isMonthlyBillNo = (no: string) => /^INV-\d{6}-/.test(no || "");
     const isNewer = (inv: Invoice) =>
-      (inv.billingDate || "") > (target.billingDate || "") ||
-      ((inv.billingDate || "") === (target.billingDate || "") && inv.id > target.id);
+      invoiceDateKey(inv) > invoiceDateKey(target) ||
+      (invoiceDateKey(inv) === invoiceDateKey(target) && inv.id > target.id);
     const nextBill = invoices
       .filter(
         (inv) =>
@@ -2101,7 +2113,7 @@ export default function HomePage() {
           isNewer(inv) &&
           !(inv.items || []).some((it) => it.name.includes(`(${target.invoiceNumber})`))
       )
-      .sort((a, b) => ((a.billingDate || "") + a.id < (b.billingDate || "") + b.id ? 1 : -1))[0];
+      .sort((a, b) => (invoiceDateKey(a) + a.id < invoiceDateKey(b) + b.id ? 1 : -1))[0];
 
     const owed =
       target.status === "partial"
@@ -2719,7 +2731,7 @@ export default function HomePage() {
     waterUnits?: number;
   }) => {
     const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10);
+    const dateStr = thaiDate(now);
     // ยอดตามขั้นตอนใหม่ (จอง/เช็คอิน/เช็คเอาท์) — src/components/dashboard/daily-checkout-modal.tsx
     const amounts = dailyCheckoutAmounts(booking, extraCharges || 0);
     const totalAmount = amounts.collect;
@@ -3027,6 +3039,7 @@ export default function HomePage() {
     if (merged.branchName) propUpdates.name = merged.branchName;
     if (merged.address) propUpdates.address = merged.address;
     if (merged.phone) propUpdates.phone = merged.phone;
+    if (merged.ownerName !== undefined) propUpdates.ownerName = merged.ownerName;
     if (merged.electricRate !== undefined) propUpdates.electricRate = Number(merged.electricRate);
     if (merged.waterRate !== undefined) propUpdates.waterRate = Number(merged.waterRate);
     if (merged.promptpayNumber) propUpdates.promptpayNumber = merged.promptpayNumber;
@@ -3394,8 +3407,8 @@ export default function HomePage() {
             roomNumber: targetRoom.roomNumber,
             tenantName: targetRoom.currentTenant?.fullName || "ผู้เช่าย้ายออก",
             tenantPhone: targetRoom.currentTenant?.phone || "-",
-            billingDate: new Date().toISOString().split("T")[0],
-            dueDate: new Date().toISOString().split("T")[0],
+            billingDate: thaiDate(),
+            dueDate: thaiDate(),
             items: invoiceItems,
             totalAmount: amountDue,
             status: isCoveredByDeposit ? "paid" : "unpaid",
@@ -4532,7 +4545,7 @@ export default function HomePage() {
             x.tenantId && t.id ? x.tenantId === t.id : (x.tenantName || "").replace(/\s*\(รายวัน\)\s*$/, "").trim() === (t.fullName || "").trim();
           const invs = invoices
             .filter((i) => i.roomNumber === selectedRoom.roomNumber && sameTenant(i) && i.status !== "cancelled" && i.status !== "carried_forward")
-            .sort((a, b) => (b.billingDate || "").localeCompare(a.billingDate || "") || b.invoiceNumber.localeCompare(a.invoiceNumber));
+            .sort((a, b) => invoiceDateKey(b).localeCompare(invoiceDateKey(a)) || b.invoiceNumber.localeCompare(a.invoiceNumber));
           const contract = contracts
             .filter((c) => c.roomNumber === selectedRoom.roomNumber && sameTenant(c))
             .sort((a, b) => (a.status === "active" ? -1 : 0) - (b.status === "active" ? -1 : 0) || (b.startDate || "").localeCompare(a.startDate || ""))[0];

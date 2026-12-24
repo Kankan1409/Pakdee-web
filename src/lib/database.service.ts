@@ -30,6 +30,7 @@ import { supabase } from "@/lib/supabase";
 import { formatMeterTimestampThai } from "@/lib/utils";
 import { nextContractNumber } from "@/lib/contract-number";
 import { isInvoiceSeries, nextInvoiceNumber } from "@/lib/invoice-number";
+import { thaiDate } from "@/lib/invoice-dates";
 import { AuditChange, BRANCH_SECRET_FIELDS, BRANCH_SETTING_LABELS, CONTRACT_LABELS, diffFields, REPAIR_LABELS, writeAuditLog } from "@/lib/audit-log";
 import { currentDbKey } from "@/lib/db-registry";
 import {
@@ -764,6 +765,8 @@ export const DatabaseService = {
         name: bSettings?.branchName || p.name,
         address: bSettings?.address || p.address,
         phone: bSettings?.phone || p.phone,
+        // ชื่อเจ้าของเก็บใน branch_settings เท่านั้น (ใช้ ?? : ลบชื่อในหน้าตั้งค่าแล้วต้องว่างตาม)
+        ownerName: bSettings?.ownerName ?? p.ownerName,
         promptpayNumber: bSettings?.promptpayNumber || p.promptpayNumber,
         promptpayName: bSettings?.promptpayName || p.promptpayName,
         // รูปสาขาเก็บใน branch_settings (ตาราง properties ไม่มีคอลัมน์รูป → รีเฟรชแล้ว p.imageUrl หาย)
@@ -2029,7 +2032,9 @@ export const DatabaseService = {
       tenantId: invoiceData.tenantId,
       tenantName: invoiceData.tenantName,
       tenantPhone: invoiceData.tenantPhone,
-      billingDate: invoiceData.billingMonth + "-25",
+      // คำนวณบิลเดิมซ้ำ = คงวันที่ออกครั้งแรก (เลขบิลเดิม)
+      billingDate: (isOverwrite && allInvoices[existingIdx].billingDate) || thaiDate(),
+      billingMonth: invoiceData.billingMonth,
       dueDate: invoiceData.dueDate,
       totalAmount: invoiceData.totalAmount,
       status: targetStatus,

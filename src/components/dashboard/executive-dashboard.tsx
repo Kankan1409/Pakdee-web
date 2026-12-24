@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Room, Invoice, Property, RoomStatus } from "@/types/dormitory";
 import { formatCurrency, formatMonthThai } from "@/lib/utils";
+import { invoiceMonth } from "@/lib/invoice-dates";
 import {
   TrendingUp,
   BarChart3,
@@ -84,9 +85,8 @@ export function ExecutiveDashboard({
     const nowStr = new Date().toISOString().slice(0, 7);
     set.add(nowStr);
     invoices.forEach((inv) => {
-      if (inv.billingDate && inv.billingDate.length >= 7) {
-        set.add(inv.billingDate.slice(0, 7));
-      }
+      const month = invoiceMonth(inv);
+      if (month) set.add(month);
     });
     return Array.from(set).sort().reverse();
   }, [invoices]);
@@ -100,7 +100,7 @@ export function ExecutiveDashboard({
     if (selectedMonth === "all") {
       return invoices;
     }
-    return invoices.filter((i) => (i.billingDate || "").startsWith(selectedMonth));
+    return invoices.filter((i) => invoiceMonth(i) === selectedMonth);
   }, [invoices, selectedMonth]);
 
   // Real database values calculated directly from filtered invoices
@@ -125,7 +125,7 @@ export function ExecutiveDashboard({
 
   const prevMonthInvoices = React.useMemo(() => {
     if (!prevMonthStr) return [];
-    return invoices.filter((i) => (i.billingDate || "").startsWith(prevMonthStr));
+    return invoices.filter((i) => invoiceMonth(i) === prevMonthStr);
   }, [invoices, prevMonthStr]);
 
   const prevMonthPaid = prevMonthInvoices
@@ -193,14 +193,7 @@ export function ExecutiveDashboard({
 
     return months.map(({ ym, label }) => {
       // Filter real invoices belonging to this billing month
-      const monthInvs = invoices.filter((inv) => {
-        const invDate =
-          inv.billingDate ||
-          (inv as any).billingMonth ||
-          (inv as any).createdAt ||
-          "";
-        return invDate.startsWith(ym);
-      });
+      const monthInvs = invoices.filter((inv) => invoiceMonth(inv) === ym);
 
       const rev = monthInvs.reduce((sum, inv) => sum + (inv.totalAmount || 0), 0);
       const coll = monthInvs
@@ -1163,7 +1156,7 @@ export function ExecutiveDashboard({
                           <span className="font-medium">{inv.tenantName}</span>
                           <span className="text-[10px] text-slate-500 block">{inv.invoiceNumber}</span>
                         </td>
-                        <td className="border border-slate-200 dark:border-slate-800 p-1.5 text-center text-slate-500">{inv.billingDate || "-"}</td>
+                        <td className="border border-slate-200 dark:border-slate-800 p-1.5 text-center text-slate-500">{invoiceMonth(inv) || "-"}</td>
                         <td className="border border-slate-200 dark:border-slate-800 p-1.5 text-right font-medium">{formatCurrency(inv.totalAmount)}</td>
                         <td className="border border-slate-200 dark:border-slate-800 p-1.5 text-center">
                           <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${
