@@ -31,6 +31,7 @@ import { formatMeterTimestampThai } from "@/lib/utils";
 import { nextContractNumber } from "@/lib/contract-number";
 import { isInvoiceSeries, nextInvoiceNumber } from "@/lib/invoice-number";
 import { thaiDate } from "@/lib/invoice-dates";
+import { findRepairExpense, repairExpenseAction, repairExpenseOf } from "@/lib/repair-expense";
 import { AuditChange, BRANCH_SECRET_FIELDS, BRANCH_SETTING_LABELS, CONTRACT_LABELS, diffFields, REPAIR_LABELS, writeAuditLog } from "@/lib/audit-log";
 import { currentDbKey } from "@/lib/db-registry";
 import {
@@ -2655,9 +2656,11 @@ export const DatabaseService = {
       return next;
     });
     if (!updatedItem) return null;
-    setLocal(KEYS.REPAIRS, updated);
+    // ลงฐานข้อมูลก่อน: ไม่สำเร็จ = ไม่เปลี่ยนอะไรในเครื่อง กดซ้ำได้ (รวมการลงรายจ่ายตอนปิดงาน)
     await saveRepairPatchToDb(id, patch);
+    setLocal(KEYS.REPAIRS, updated);
     const before = all.find((r) => r.id === id);
+    if (before) await this.syncRepairExpense(before, updatedItem);
     const changes = diffFields(before as any, patch as any, REPAIR_LABELS);
     if (before && changes.length) {
       await this.logActivity(
@@ -2697,9 +2700,10 @@ export const DatabaseService = {
           }
         : r
     );
-    setLocal(KEYS.REPAIRS, updated);
     await saveRepairPatchToDb(id, { status });
+    setLocal(KEYS.REPAIRS, updated);
     const before = all.find((r) => r.id === id);
+    if (before) await this.syncRepairExpense(before, { ...before, status });
     if (before && before.status !== status) {
       const changes = diffFields(before as any, { status } as any, REPAIR_LABELS);
       await this.logActivity("UPDATE", "REPAIR", `เปลี่ยนสถานะใบแจ้งซ่อม ${id} ห้อง ${before.roomNumber}`, before.propertyId, {
@@ -2713,6 +2717,28 @@ export const DatabaseService = {
   // -------------------------------------------------------------
   // 8. EXPENSES (BRANCH-ISOLATED)
   // -------------------------------------------------------------
+  /** ปิดงานซ่อม / แก้ค่าซ่อม → รายจ่ายหมวดซ่อมบำรุงตามให้ (src/lib/repair-expense.ts) */
+  async syncRepairExpense(before: RepairItem, after: RepairItem): Promise<void> {
+    const all = getLocal<ExpenseItem[]>(KEYS.EXPENSES, []);
+    const existing = findRepairExpense(all, after);
+    const action = repairExpenseAction(before, after, existing);
+    if (action === "create") {
+      await this.addExpense(repairExpenseOf(after, thaiDate()));
+    } else if (action === "delete" && existing) {
+      await this.deleteExpense(existing.id, existing.propertyId);
+    } else if (action === "update" && existing) {
+      const amount = Number(after.cost) || 0;
+      setLocal(KEYS.EXPENSES, all.map((e) => (e.id === existing.id ? { ...e, amount } : e)));
+      await this.logActivity(
+        "UPDATE",
+        "SETTINGS",
+        `แก้รายจ่าย: ${existing.title} (฿${existing.amount.toLocaleString()} → ฿${amount.toLocaleString()})`,
+        existing.propertyId,
+        { audit: false }
+      );
+    }
+  },
+
   async getExpenses(propertyId?: string): Promise<ExpenseItem[]> {
     const targetPropId = propertyId || this.getActivePropertyId();
     const all = getLocal<ExpenseItem[]>(KEYS.EXPENSES, []);

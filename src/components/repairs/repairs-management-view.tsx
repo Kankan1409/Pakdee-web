@@ -57,7 +57,10 @@ export function RepairsManagementView({
   const pendingCount = repairs.filter((r) => r.status === "pending").length;
   const inProgressCount = repairs.filter((r) => r.status === "in_progress").length;
   const completedCount = repairs.filter((r) => r.status === "completed").length;
-  const totalCost = repairs.reduce((acc, r) => acc + (r.cost || 0), 0);
+  // ค่าซ่อมของงานที่เสร็จแล้ว แยกจากยอดประมาณการของงานที่ยังไม่เสร็จ
+  const sumCost = (items: RepairItem[]) => items.reduce((acc, r) => acc + (Number(r.cost) || 0), 0);
+  const completedCost = sumCost(repairs.filter((r) => r.status === "completed"));
+  const openCost = sumCost(repairs.filter((r) => r.status !== "completed"));
 
   // Filtered
   const filtered = repairs.filter((r) => {
@@ -158,7 +161,9 @@ export function RepairsManagementView({
         >
           <div className="text-xs text-[var(--muted)] font-medium">คำร้องทั้งหมด</div>
           <div className="text-2xl font-bold text-[var(--foreground)] mt-1">{repairs.length}</div>
-          <div className="text-[11px] text-[var(--muted)] mt-1">รวมทุกสถานะ</div>
+          <div className="text-[11px] text-[var(--muted)] mt-1">
+            รวมทุกสถานะ{openCost > 0 ? ` · ประมาณการงานที่ยังไม่เสร็จ ฿${openCost.toLocaleString()}` : ""}
+          </div>
         </div>
 
         <div
@@ -206,7 +211,7 @@ export function RepairsManagementView({
             <span>เสร็จสิ้นแล้ว</span>
           </div>
           <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">{completedCount}</div>
-          <div className="text-[11px] text-[var(--muted)] mt-1">ค่าซ่อมรวม ฿{totalCost.toLocaleString()}</div>
+          <div className="text-[11px] text-[var(--muted)] mt-1">ค่าซ่อมรวม ฿{completedCost.toLocaleString()}</div>
         </div>
       </div>
 

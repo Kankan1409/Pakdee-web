@@ -22,6 +22,8 @@ import {
 import { formatCurrency } from "@/lib/utils";
 import { DailyPayMethod, PayMethodPicker } from "@/components/dashboard/daily-checkin-modal";
 import { dailyCheckoutAmounts } from "@/lib/daily-payments";
+import { isMeterDecreased } from "@/lib/meter-check";
+import { MeterDecreaseWarning } from "@/components/meter/meter-decrease-warning";
 export { dailyCheckoutAmounts };
 
 interface DailyCheckoutModalProps {
@@ -102,12 +104,16 @@ export function DailyCheckoutModal({
   const waterUnitsUsed = Math.max(0, waterCurrNum - waterPrevNum);
   const waterCost = waterUnitsUsed * waterRate;
 
+  // ซ่อนช่องมิเตอร์ (สาขารายวันอย่างเดียว) = ไม่ได้กรอกเลข ไม่ต้องตรวจ
+  const hasDecreasedMeter =
+    !hideMeters && (isMeterDecreased(elecPrevNum, elecCurr) || isMeterDecreased(waterPrevNum, waterCurr));
+
   const totalUtilityCost = elecCost + waterCost;
   const grandTotal = amounts.collect + (chargeUtilities ? totalUtilityCost : 0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || hasDecreasedMeter) return;
     setIsSubmitting(true);
     try {
       await onConfirmCheckout({
@@ -293,6 +299,7 @@ export function DailyCheckoutModal({
                       />
                     </div>
                   </div>
+                  <MeterDecreaseWarning prev={elecPrevNum} curr={elecCurr} />
                 </div>
 
                 {/* Water */}
@@ -324,6 +331,7 @@ export function DailyCheckoutModal({
                       />
                     </div>
                   </div>
+                  <MeterDecreaseWarning prev={waterPrevNum} curr={waterCurr} />
                 </div>
               </div>
 
@@ -425,8 +433,8 @@ export function DailyCheckoutModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold transition cursor-pointer shadow-md shadow-emerald-500/20 flex items-center gap-2 disabled:opacity-50"
+              disabled={isSubmitting || hasDecreasedMeter}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold transition cursor-pointer shadow-md shadow-emerald-500/20 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <>
@@ -437,9 +445,9 @@ export function DailyCheckoutModal({
                 <>
                   <CheckCircle2 className="w-4 h-4" />
                   <span>
-                    ยืนยันเช็คเอาท์
-                    {grandTotal > 0 ? ` · เก็บ ${formatCurrency(grandTotal)}` : ""}
-                    {amounts.refund > 0 ? ` · คืนมัดจำ ${formatCurrency(amounts.refund)}` : ""}
+                    {hasDecreasedMeter ? "เลขมิเตอร์ต่ำกว่าเดิม แก้ก่อนยืนยัน" : "ยืนยันเช็คเอาท์"}
+                    {!hasDecreasedMeter && grandTotal > 0 ? ` · เก็บ ${formatCurrency(grandTotal)}` : ""}
+                    {!hasDecreasedMeter && amounts.refund > 0 ? ` · คืนมัดจำ ${formatCurrency(amounts.refund)}` : ""}
                   </span>
                 </>
               )}

@@ -14,7 +14,7 @@ function loadApp(file, mocks, now) {
     const module = { exports: {} };
     cache[path] = module.exports;
     const { outputText } = ts.transpileModule(fs.readFileSync(path, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
     });
     vm.runInNewContext(outputText, {
       module, exports: module.exports, Date: FakeDate, Intl, Buffer, URL, setTimeout, clearTimeout, setInterval, clearInterval,

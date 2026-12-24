@@ -35,6 +35,7 @@ import { DailyCheckoutModal, dailyCheckoutAmounts } from "@/components/dashboard
 import { DailyCheckInModal, DailyPayMethod, PayMethodPicker, dailyRoomAmounts } from "@/components/dashboard/daily-checkin-modal";
 import { DatabaseInspectorModal } from "@/components/admin/database-inspector-modal";
 import { ConfirmModal, ConfirmVariant, ConfirmIconType } from "@/components/ui/confirm-modal";
+import { meterDecreaseMessage } from "@/lib/meter-check";
 import { invoiceDateKey, invoiceMonth, thaiDate } from "@/lib/invoice-dates";
 import { INVOICE_SAVE_PROBLEM_EVENT } from "@/lib/supabase-relational";
 import { DatabaseService } from "@/lib/database.service";
@@ -1634,6 +1635,11 @@ export default function HomePage() {
     const targetRoom = rooms.find((r) => r.id === roomId);
     const electricPrev = targetRoom?.currentElectricMeter || 0;
     const waterPrev = targetRoom?.currentWaterMeter || 0;
+    const meterProblem = meterDecreaseMessage({ prev: electricPrev, curr: electricCurr }, { prev: waterPrev, curr: waterCurr });
+    if (meterProblem) {
+      showToast(meterProblem, "warning");
+      return;
+    }
 
     setRooms((prev) =>
       prev.map((r) =>
@@ -2740,6 +2746,15 @@ export default function HomePage() {
     const totalAmount = amounts.collect;
 
     const targetRoom = rooms.find((r) => r.roomNumber === booking.roomNumber);
+    // ตรวจซ้ำกับเลขล่าสุดของห้อง ก่อนบันทึกอะไรทั้งนั้น
+    const meterProblem = meterDecreaseMessage(
+      { prev: targetRoom?.currentElectricMeter ?? electricPrev ?? 0, curr: electricCurr },
+      { prev: targetRoom?.currentWaterMeter ?? waterPrev ?? 0, curr: waterCurr }
+    );
+    if (meterProblem) {
+      showToast(meterProblem, "warning");
+      return;
+    }
     const elecUnits = passedElecUnits !== undefined ? passedElecUnits : Math.max(0, (electricCurr ?? 0) - (electricPrev ?? 0));
     const waterUnits = passedWaterUnits !== undefined ? passedWaterUnits : Math.max(0, (waterCurr ?? 0) - (waterPrev ?? 0));
 
@@ -2979,12 +2994,23 @@ export default function HomePage() {
     showToast(`บันทึกการแจ้งซ่อมห้อง ${item.roomNumber} เรียบร้อยแล้ว`, "success");
   };
 
+  /** ค่าซ่อมลงรายจ่ายให้ตอนปิดงาน (DatabaseService.syncRepairExpense) → ดึงมาแสดง และบอกผลต่อท้ายข้อความ */
+  const refreshRepairExpenses = async (): Promise<string> => {
+    const fresh = await DatabaseService.getExpenses(property.id);
+    const total = (list: ExpenseItem[]) => list.filter((e) => e.category === "repairs").reduce((sum, e) => sum + e.amount, 0);
+    const diff = total(fresh) - total(expenses);
+    setExpenses(fresh);
+    if (diff === 0) return "";
+    return diff > 0 ? ` · ลงรายจ่ายค่าซ่อม ฿${diff.toLocaleString()} ให้แล้ว` : ` · ลดรายจ่ายค่าซ่อม ฿${(-diff).toLocaleString()} ให้แล้ว`;
+  };
+
   // ใบรับแจ้งซ่อม / ใบงานช่าง: บันทึกช่าง นัดซ่อม รายละเอียด
   const handleUpdateRepair = async (id: string, patch: Partial<Omit<RepairItem, "id">>) => {
     try {
       const updated = await DatabaseService.updateRepair(id, patch);
       if (updated) setRepairs((prev) => prev.map((r) => (r.id === id ? updated : r)));
-      showToast("บันทึกใบงานซ่อมเรียบร้อยแล้ว", "success");
+      const expenseNote = await refreshRepairExpenses();
+      showToast(`บันทึกใบงานซ่อมเรียบร้อยแล้ว${expenseNote}`, "success");
     } catch (err: any) {
       showToast("บันทึกใบงานซ่อมลงฐานข้อมูลไม่สำเร็จ: " + (err?.message || err), "error");
     }
@@ -2994,7 +3020,8 @@ export default function HomePage() {
     try {
       await DatabaseService.updateRepairStatus(id, status);
       setRepairs((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
-      showToast("อัปเดตสถานะการซ่อมเรียบร้อยแล้ว", "success");
+      const expenseNote = await refreshRepairExpenses();
+      showToast(`อัปเดตสถานะการซ่อมเรียบร้อยแล้ว${expenseNote}`, "success");
     } catch (err: any) {
       showToast("อัปเดตสถานะไม่สำเร็จ (ยังไม่ถึงฐานข้อมูล): " + (err?.message || err), "error");
     }
@@ -3304,6 +3331,16 @@ export default function HomePage() {
     const elecCurr = data ? data.elecCurr : (checkoutElecCurr === "" ? targetRoom.currentElectricMeter : Number(checkoutElecCurr));
     const waterPrev = data ? data.waterPrev : (checkoutWaterPrev === "" ? targetRoom.currentWaterMeter : Number(checkoutWaterPrev));
     const waterCurr = data ? data.waterCurr : (checkoutWaterCurr === "" ? targetRoom.currentWaterMeter : Number(checkoutWaterCurr));
+    // ตรวจซ้ำกับเลขล่าสุดของห้อง (เครื่องอื่นอาจเพิ่งจดมิเตอร์)
+    const latestRoom = rooms.find((r) => r.id === targetRoom.id) || targetRoom;
+    const meterProblem = meterDecreaseMessage(
+      { prev: latestRoom.currentElectricMeter, curr: elecCurr },
+      { prev: latestRoom.currentWaterMeter, curr: waterCurr }
+    );
+    if (meterProblem) {
+      showToast(meterProblem, "warning");
+      return;
+    }
     const cleaningFee = data ? data.cleaningFee : (checkoutCleaningFee === "" ? 0 : Number(checkoutCleaningFee));
     const damageFee = data ? data.damageFee : (checkoutDamageFee === "" ? 0 : Number(checkoutDamageFee));
 

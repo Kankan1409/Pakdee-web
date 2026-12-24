@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { invoiceMonth } from "@/lib/invoice-dates";
+import { isMeterDecreased } from "@/lib/meter-check";
+import { MeterDecreaseWarning } from "@/components/meter/meter-decrease-warning";
 
 export interface CheckoutExecutionData {
   targetRoom: Room;
@@ -47,9 +49,7 @@ export function CheckoutManagementView({
   onExecuteCheckout,
 }: CheckoutManagementViewProps) {
   const [roomId, setRoomId] = useState<string>(selectedRoomId);
-  const [elecPrev, setElecPrev] = useState<number | "">(0);
   const [elecCurr, setElecCurr] = useState<number | "">(0);
-  const [waterPrev, setWaterPrev] = useState<number | "">(0);
   const [waterCurr, setWaterCurr] = useState<number | "">(0);
   const [cleaningFee, setCleaningFee] = useState<number | "">(500);
   const [damageFee, setDamageFee] = useState<number | "">(0);
@@ -79,18 +79,14 @@ export function CheckoutManagementView({
       onSelectRoomId(selId);
     }
     if (!selId) {
-      setElecPrev(0);
       setElecCurr(0);
-      setWaterPrev(0);
       setWaterCurr(0);
       setDepositAmount(0);
       return;
     }
     const r = rooms.find((rm) => rm.id === selId);
     if (r) {
-      setElecPrev(r.currentElectricMeter);
       setElecCurr(r.currentElectricMeter);
-      setWaterPrev(r.currentWaterMeter);
       setWaterCurr(r.currentWaterMeter);
       const act = contracts.find((c) => c.roomNumber === r.roomNumber && c.status === "active");
       const dep =
@@ -114,15 +110,17 @@ export function CheckoutManagementView({
     0
   );
 
-  const elecPrevVal = elecPrev === "" ? (selectedRoom?.currentElectricMeter ?? 0) : Number(elecPrev);
-  const elecCurrVal = elecCurr === "" ? (selectedRoom?.currentElectricMeter ?? 0) : Number(elecCurr);
+  const elecPrevVal = selectedRoom?.currentElectricMeter ?? 0; // เลขล่าสุดของห้อง แก้ในหน้านี้ไม่ได้
+  const elecCurrVal = elecCurr === "" ? elecPrevVal : Number(elecCurr);
   const elecUnits = Math.max(0, elecCurrVal - elecPrevVal);
   const elecCost = elecUnits * property.electricRate;
 
-  const waterPrevVal = waterPrev === "" ? (selectedRoom?.currentWaterMeter ?? 0) : Number(waterPrev);
-  const waterCurrVal = waterCurr === "" ? (selectedRoom?.currentWaterMeter ?? 0) : Number(waterCurr);
+  const waterPrevVal = selectedRoom?.currentWaterMeter ?? 0; // เลขล่าสุดของห้อง แก้ในหน้านี้ไม่ได้
+  const waterCurrVal = waterCurr === "" ? waterPrevVal : Number(waterCurr);
   const waterUnits = Math.max(0, waterCurrVal - waterPrevVal);
   const waterCost = waterUnits * property.waterRate;
+
+  const hasDecreasedMeter = isMeterDecreased(elecPrevVal, elecCurr) || isMeterDecreased(waterPrevVal, waterCurr);
 
   const cleanFeeVal = cleaningFee === "" ? 0 : Number(cleaningFee);
   const dmgFeeVal = damageFee === "" ? 0 : Number(damageFee);
@@ -132,7 +130,7 @@ export function CheckoutManagementView({
   const netRefund = depositVal - totalDeductions;
 
   const handleConfirm = () => {
-    if (!selectedRoom) return;
+    if (!selectedRoom || hasDecreasedMeter) return;
     onExecuteCheckout({
       targetRoom: selectedRoom,
       elecPrev: elecPrevVal,
@@ -341,12 +339,10 @@ export function CheckoutManagementView({
                     </label>
                     <input
                       type="number"
-                      value={elecPrev}
-                      onChange={(e) =>
-                        setElecPrev(e.target.value === "" ? "" : Number(e.target.value))
-                      }
-                      placeholder="0"
-                      className="w-full p-2 rounded-lg bg-[var(--card)] border border-[var(--border)] font-mono text-xs focus:outline-emerald-500 text-[var(--foreground)]"
+                      value={elecPrevVal}
+                      readOnly
+                      aria-label="เลขมิเตอร์ไฟเดิม"
+                      className="w-full p-2 rounded-lg bg-[var(--subtle)] border border-[var(--border)] font-mono text-xs text-[var(--muted)] cursor-not-allowed"
                     />
                   </div>
                   <div>
@@ -364,6 +360,7 @@ export function CheckoutManagementView({
                     />
                   </div>
                 </div>
+                <MeterDecreaseWarning prev={elecPrevVal} curr={elecCurr} />
                 <div className="flex justify-between items-center text-xs pt-1 text-[var(--muted)] border-t border-[var(--border)]">
                   <span>คิดเป็นค่าไฟฟ้า:</span>
                   <span className="font-bold text-[var(--foreground)] font-mono">
@@ -390,12 +387,10 @@ export function CheckoutManagementView({
                     </label>
                     <input
                       type="number"
-                      value={waterPrev}
-                      onChange={(e) =>
-                        setWaterPrev(e.target.value === "" ? "" : Number(e.target.value))
-                      }
-                      placeholder="0"
-                      className="w-full p-2 rounded-lg bg-[var(--card)] border border-[var(--border)] font-mono text-xs focus:outline-emerald-500 text-[var(--foreground)]"
+                      value={waterPrevVal}
+                      readOnly
+                      aria-label="เลขมิเตอร์น้ำเดิม"
+                      className="w-full p-2 rounded-lg bg-[var(--subtle)] border border-[var(--border)] font-mono text-xs text-[var(--muted)] cursor-not-allowed"
                     />
                   </div>
                   <div>
@@ -413,6 +408,7 @@ export function CheckoutManagementView({
                     />
                   </div>
                 </div>
+                <MeterDecreaseWarning prev={waterPrevVal} curr={waterCurr} />
                 <div className="flex justify-between items-center text-xs pt-1 text-[var(--muted)] border-t border-[var(--border)]">
                   <span>คิดเป็นค่าน้ำประปา:</span>
                   <span className="font-bold text-[var(--foreground)] font-mono">
@@ -582,11 +578,11 @@ export function CheckoutManagementView({
           <div className="pt-2">
             <button
               onClick={handleConfirm}
-              disabled={!roomId}
-              className="w-full sm:w-auto bg-rose-600 hover:bg-rose-500 active:scale-98 disabled:opacity-50 text-white font-bold px-6 py-3 rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-rose-600/20 text-sm"
+              disabled={!roomId || hasDecreasedMeter}
+              className="w-full sm:w-auto bg-rose-600 hover:bg-rose-500 active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold px-6 py-3 rounded-xl transition cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-rose-600/20 text-sm"
             >
               <DoorOpen className="w-4 h-4" />
-              <span>ยืนยันการย้ายออกและส่งต่องานแม่บ้าน</span>
+              <span>{hasDecreasedMeter ? "เลขมิเตอร์ต่ำกว่าเดิม แก้ก่อนยืนยัน" : "ยืนยันการย้ายออกและส่งต่องานแม่บ้าน"}</span>
             </button>
           </div>
         </div>
