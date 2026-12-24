@@ -47,6 +47,9 @@ interface RoomDetailModalProps {
   property?: Property;
   contracts?: ContractItem[];
   dailyBookings?: DailyBooking[];
+  /** การจองล่วงหน้าของห้องนี้ (ยังไม่ถึงวันเช็คอิน) */
+  upcomingBookings?: DailyBooking[];
+  onCancelBooking?: (bookingId: string) => void;
   onDailyCheckIn?: (bookingId: string, roomNumber: string) => void;
   onDailyCheckOut?: (bookingId: string, roomNumber: string, keyDeposit: number) => void;
   onOpenCheckout?: (roomId: string) => void;
@@ -71,6 +74,8 @@ export function RoomDetailModal({
   property = initialProperty,
   contracts = [],
   dailyBookings = [],
+  upcomingBookings = [],
+  onCancelBooking,
   onDailyCheckIn,
   onDailyCheckOut,
   onOpenCheckout,
@@ -428,6 +433,18 @@ export function RoomDetailModal({
                           <span>เช็คอินเข้าพัก (Check-in ผู้เข้าพัก)</span>
                         </button>
                       )}
+                      {activeDailyBooking.status === "confirmed" && onCancelBooking && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onCancelBooking(activeDailyBooking.id);
+                            onClose();
+                          }}
+                          className="w-full py-2.5 rounded-xl border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 font-bold text-xs transition cursor-pointer"
+                        >
+                          ยกเลิกการจอง
+                        </button>
+                      )}
                       {activeDailyBooking.status === "checked_in" && onDailyCheckOut && (
                         <button
                           type="button"
@@ -517,6 +534,34 @@ export function RoomDetailModal({
                     </button>
                   )}
                 </div>
+              </div>
+            )}
+
+            {upcomingBookings.length > 0 && (
+              <div className="border border-blue-500/30 bg-blue-500/10 rounded-2xl p-4 space-y-2">
+                <div className="font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4" />
+                  <span>จองล่วงหน้า ({upcomingBookings.length})</span>
+                </div>
+                {upcomingBookings.map((b) => (
+                  <div key={b.id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[var(--foreground)]">
+                      <strong>{b.guestName}</strong> {b.checkInDate} ถึง {b.checkOutDate}
+                    </span>
+                    {onCancelBooking && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onCancelBooking(b.id);
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 font-semibold transition cursor-pointer"
+                      >
+                        ยกเลิกการจอง
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
 

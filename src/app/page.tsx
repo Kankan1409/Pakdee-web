@@ -40,6 +40,15 @@ import { prepaidCharges, recurringItem } from "@/lib/first-month-rent";
 import { invoiceDateKey, invoiceMonth, thaiDate } from "@/lib/invoice-dates";
 import { INVOICE_SAVE_PROBLEM_EVENT } from "@/lib/supabase-relational";
 import { DatabaseService } from "@/lib/database.service";
+import {
+  addDays,
+  checkInProblem,
+  currentBooking,
+  overlappingBooking,
+  roomBookingProblem,
+  roomsWithBookings,
+  upcomingBookings,
+} from "@/lib/daily-availability";
 import { globalPopup } from "@/lib/popup-context";
 import {
   isValidThaiIdCard,
@@ -130,7 +139,7 @@ export default function HomePage() {
   const [property, setProperty] = useState<Property>(initialProperty);
   /** สาขาที่ใช้สร้าง URL (/P0001/rooms) — ตั้งเมื่อโหลดข้อมูลสาขาเสร็จ / สลับสาขา (2026-12-23) */
   const activeBranchIdRef = useRef<string | null>(null);
-  const [rooms, setRooms] = useState<Room[]>(initialRooms);
+  const [savedRooms, setRooms] = useState<Room[]>(initialRooms);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [contracts, setContracts] = useState<ContractItem[]>(initialContracts);
@@ -166,6 +175,15 @@ export default function HomePage() {
 
   // Daily Bookings interactive state
   const [dailyBookings, setDailyBookings] = useState<DailyBooking[]>([]);
+  // สถานะห้องที่ทุกหน้าใช้ = สถานะที่บันทึกไว้ + การจองที่ถึงวันแล้ว (จองล่วงหน้าไม่ล็อกห้อง — 2026-12-24)
+  const today = thaiDate();
+  const rooms = React.useMemo(() => roomsWithBookings(savedRooms, dailyBookings, today), [savedRooms, dailyBookings, today]);
+  /** การจองที่ใช้ห้องอยู่ตอนนี้ ห้องละไม่เกิน 1 รายการ (ผังห้อง / มิเตอร์ / รายละเอียดห้อง) */
+  const currentBookings = React.useMemo(
+    () => rooms.map((r) => currentBooking(r, dailyBookings, today)).filter((b): b is DailyBooking => Boolean(b)),
+    [rooms, dailyBookings, today]
+  );
+  const savingBookingRef = React.useRef(false);
   const [dailyCheckoutBooking, setDailyCheckoutBooking] = useState<DailyBooking | null>(null);
   // เช็คอินรายวัน = รับค่าห้องที่เหลือ + มัดจำคีย์การ์ด (2026-12-04)
   const [dailyCheckInBooking, setDailyCheckInBooking] = useState<DailyBooking | null>(null);
@@ -255,8 +273,8 @@ export default function HomePage() {
     guestPhone: "",
     idCard: "",
     vehiclePlate: "",
-    checkInDate: new Date().toISOString().slice(0, 10),
-    checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+    checkInDate: thaiDate(),
+    checkOutDate: addDays(thaiDate(), 1),
     nightlyRate: 650,
     monthlyRate: 4000,
     depositAmount: 500,
@@ -446,8 +464,8 @@ export default function HomePage() {
         dailyRooms.forEach((dr) => {
           const found = synchronizedBookings.some((b) => b.roomNumber === dr.roomNumber);
           if (!found) {
-            const todayStr = new Date().toISOString().slice(0, 10);
-            const tomorrowStr = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+            const todayStr = thaiDate();
+            const tomorrowStr = addDays(todayStr, 1);
             const autoBooking: DailyBooking = {
               id: `b-auto-${dr.roomNumber}-${Date.now()}`,
               propertyId: activeId,
@@ -1262,6 +1280,19 @@ export default function HomePage() {
     return false;
   };
 
+  /** ห้องที่มีการจองค้างอยู่ (รวมจองล่วงหน้า) ลบไม่ได้ จนกว่าจะเช็คเอาท์หรือยกเลิกการจอง */
+  const blockDeleteWithBookings = (targets: Room[]): boolean => {
+    const booked = targets.filter((r) =>
+      dailyBookings.some((b) => b.roomNumber === r.roomNumber && (b.status === "confirmed" || b.status === "checked_in"))
+    );
+    if (booked.length === 0) return false;
+    globalPopup.error(
+      "ลบห้องที่มีการจองอยู่ไม่ได้",
+      `ห้อง ${booked.map((r) => r.roomNumber).join(", ")} มีการจองรายวันอยู่ กรุณายกเลิกการจองที่หน้า "รายวัน" ก่อน`
+    );
+    return true;
+  };
+
   // Handler: Delete room (ป้องกันการลบห้องที่มีผู้เช่าอยู่ พร้อม Popup แจ้งเตือน)
   const handleDeleteRoom = (roomId: string) => {
     const target = rooms.find((r) => r.id === roomId);
@@ -1288,6 +1319,8 @@ export default function HomePage() {
       });
       return;
     }
+
+    if (blockDeleteWithBookings([target])) return;
 
     setConfirmDialog({
       isOpen: true,
@@ -1340,6 +1373,8 @@ export default function HomePage() {
       });
       return;
     }
+
+    if (blockDeleteWithBookings(targetRooms)) return;
 
     setConfirmDialog({
       isOpen: true,
@@ -1533,6 +1568,23 @@ export default function HomePage() {
     await apply();
   };
 
+  /** ห้องนี้ใช้งานแบบรายวันอยู่ตอนนี้ (ไม่นับการจองล่วงหน้า) */
+  const isDailyStay = (room: Room) =>
+    room.status === "daily" ||
+    Boolean(currentBooking(room, dailyBookings, today)) ||
+    Boolean(room.currentTenant && tenantTypeOf(room.currentTenant) === "daily");
+
+  /** เปิดหน้าเช็คเอาท์รายวันของคนที่พักอยู่ · ยังไม่เช็คอิน = ต้องเช็คอินหรือยกเลิกการจองก่อน */
+  const openDailyCheckout = (room: Room) => {
+    const booking = currentBooking(room, dailyBookings, today);
+    if (booking?.status === "confirmed") {
+      showToast(`ห้อง ${room.roomNumber} มีการจองของ${booking.guestName} ที่ยังไม่เช็คอิน กรุณาเช็คอินหรือยกเลิกการจองก่อน`, "warning");
+      return;
+    }
+    setSelectedRoom(null);
+    handleDailyCheckOut(booking?.id || `b-${room.roomNumber}`, room.roomNumber, booking?.keyDeposit || 0);
+  };
+
   const handleUpdateStatus = async (roomId: string, newStatus: RoomStatus) => {
     const targetRoom = rooms.find((r) => r.id === roomId || r.roomNumber === roomId);
 
@@ -1545,18 +1597,11 @@ export default function HomePage() {
       (targetRoom.status === "occupied" || targetRoom.status === "overdue" || targetRoom.status === "daily" || !!targetRoom.currentTenant) &&
       (newStatus === "cleaning" || newStatus === "vacant")
     ) {
-      const isDailyRoom =
-        targetRoom.status === "daily" ||
-        dailyBookings.some((b) => b.roomNumber === targetRoom.roomNumber && (b.status === "confirmed" || b.status === "checked_in")) ||
-        tenantTypeOf(targetRoom.currentTenant) === "daily";
+      const isDailyRoom = isDailyStay(targetRoom);
 
       if (isDailyRoom) {
         // รายวัน: ให้เปิดหน้าต่างเช็คเอาท์รายวัน (รูปที่ 2) โดยตรง ไม่ไปหน้าย้ายออกรายเดือน!
-        const booking = dailyBookings.find((b) => b.roomNumber === targetRoom.roomNumber && (b.status === "confirmed" || b.status === "checked_in"));
-        const bookingId = booking?.id || `b-${targetRoom.roomNumber}`;
-        const keyDeposit = booking?.keyDeposit || 0;
-        setSelectedRoom(null);
-        handleDailyCheckOut(bookingId, targetRoom.roomNumber, keyDeposit);
+        openDailyCheckout(targetRoom);
         return;
       }
 
@@ -1614,9 +1659,11 @@ export default function HomePage() {
               : c
           )
         );
-        setDailyBookings((prev) => prev.filter((b) => b.roomNumber !== targetRoom.roomNumber));
         await DatabaseService.terminateRoomContracts(targetRoom.roomNumber, targetRoom.propertyId);
-        await DatabaseService.removeDailyBooking("", targetRoom.roomNumber);
+        // ล้างเฉพาะคนที่ค้างสถานะ "เข้าพัก" — การจองล่วงหน้าของห้องนี้ต้องอยู่ครบ
+        const stale = dailyBookings.filter((b) => b.roomNumber === targetRoom.roomNumber && b.status === "checked_in");
+        setDailyBookings((prev) => prev.filter((b) => !stale.some((s) => s.id === b.id)));
+        for (const b of stale) await DatabaseService.removeDailyBooking(b.id);
       }
     }
     const freshProps = await DatabaseService.getAllProperties();
@@ -2044,6 +2091,8 @@ export default function HomePage() {
         try {
           // ให้บิลใหม่ขึ้นฐานข้อมูลก่อน เพราะเซิร์ฟเวอร์อ่านบิลจาก Supabase
           await DatabaseService.refreshFromServer();
+          // โหลดใหม่แล้วรหัสการจองเปลี่ยนเป็นรหัสจากฐานข้อมูล หน้าจอต้องใช้รหัสเดียวกัน
+          setDailyBookings(await DatabaseService.getDailyBookings(property.id));
           let lineSent = 0;
           let lineError = "";
           for (const inv of newBills) {
@@ -2454,23 +2503,9 @@ export default function HomePage() {
       return;
     }
 
-    // Defensive check: ห้องพักต้องอยู่ในสถานะ "vacant" เท่านั้น และไม่มีผู้เช่า
     const targetRoom = rooms.find((r) => r.roomNumber === newBookingForm.roomNumber);
-    if (!targetRoom || targetRoom.status !== "vacant" || targetRoom.currentTenant) {
-      const statusThai =
-        targetRoom?.status === "cleaning"
-          ? "รอทำความสะอาด"
-          : targetRoom?.status === "occupied"
-          ? "มีผู้เช่ารายเดือน"
-          : targetRoom?.status === "daily"
-          ? "มีผู้เช่ารายวัน"
-          : targetRoom?.status === "overdue"
-          ? "ค้างชำระ"
-          : targetRoom?.status || "ไม่พบห้อง";
-      showToast(
-        `ห้อง ${newBookingForm.roomNumber} ไม่สามารถจองได้ เนื่องจากอยู่ในสถานะ "${statusThai}" (ต้องกดยืนยันเป็นห้องว่างก่อนจึงจะเปิดจองได้)`,
-        "error"
-      );
+    if (!targetRoom) {
+      showToast(`ไม่พบห้อง ${newBookingForm.roomNumber}`, "error");
       return;
     }
 
@@ -2479,6 +2514,12 @@ export default function HomePage() {
     const checkOut = new Date(newBookingForm.checkOutDate);
     if (checkOut.getTime() <= checkIn.getTime()) {
       showToast("วันที่เช็คเอาท์ต้องอยู่หลังวันที่เช็คอินอย่างน้อย 1 วัน", "error");
+      return;
+    }
+    // ห้องต้องว่างในช่วงวันที่จอง (ไม่ใช่แค่ว่างตอนนี้)
+    const problem = roomBookingProblem(targetRoom, dailyBookings, newBookingForm.checkInDate, newBookingForm.checkOutDate, today);
+    if (problem) {
+      showToast(`จองห้อง ${targetRoom.roomNumber} ช่วงนี้ไม่ได้: ${problem}`, "error");
       return;
     }
     const diffTime = checkOut.getTime() - checkIn.getTime();
@@ -2493,109 +2534,130 @@ export default function HomePage() {
       return;
     }
 
-    // บันทึกผู้เข้าพักรายวันเข้าทะเบียนผู้เช่าก่อน (tenant_type = daily) แล้วผูกการจองด้วย tenant_id
-    // ผู้เข้าพักแต่ละครั้งเป็นแถวของตัวเอง ไม่จับคู่กับคนอื่นด้วยเบอร์หรือชื่อ
-    const dailyTenant = await DatabaseService.createTenant({
-      tenantType: "daily",
-      propertyId: property.id,
-      fullName: newBookingForm.guestName.trim(),
-      phone: newBookingForm.guestPhone.trim(),
-      idCard: newBookingForm.idCard || "",
-      vehiclePlate: newBookingForm.vehiclePlate || "",
-      roomNumber: newBookingForm.roomNumber,
-      roomId: targetRoom.id,
-      notes: `[ผู้เข้าพักรายวัน] ห้อง ${newBookingForm.roomNumber} (${newBookingForm.checkInDate} ถึง ${newBookingForm.checkOutDate})`,
-      depositAmount: keyDepositVal,
-    });
+    // ตรวจซ้ำกับฐานข้อมูลก่อนบันทึก (เครื่องอื่นอาจเพิ่งจองห้องนี้ไป) + กันกดบันทึกซ้ำ
+    if (savingBookingRef.current) return;
+    savingBookingRef.current = true;
+    try {
+      const latest = await DatabaseService.fetchRoomBookings(targetRoom.roomNumber, property.id);
+      const clash = overlappingBooking(latest, targetRoom.roomNumber, newBookingForm.checkInDate, newBookingForm.checkOutDate, today);
+      if (clash) {
+        showToast(`ห้อง ${targetRoom.roomNumber} เพิ่งถูกจองจากเครื่องอื่น (${clash.checkInDate} ถึง ${clash.checkOutDate}) กรุณารีเฟรชแล้วเลือกห้องหรือวันอื่น`, "error");
+        return;
+      }
 
-    const newBooking: DailyBooking = {
-      id: `b-${Date.now()}`,
-      propertyId: property.id,
-      tenantId: dailyTenant?.id,
-      roomNumber: newBookingForm.roomNumber,
-      guestName: newBookingForm.guestName.trim(),
-      guestPhone: newBookingForm.guestPhone.trim(),
-      idCard: newBookingForm.idCard.trim(),
-      vehiclePlate: newBookingForm.vehiclePlate?.trim() || "",
-      checkInDate: newBookingForm.checkInDate,
-      checkInTime: "14:00",
-      checkOutDate: newBookingForm.checkOutDate,
-      checkOutTime: "12:00",
-      nights: totalNights,
-      dailyRate: nightlyRateVal,
-      totalRoomPrice: totalAmount,
-      keyDeposit: keyDepositVal,
-      roomDeposit: 0,
-      bookingFee: bookingFeeVal,
-      bookingFeePaidAt: bookingFeeVal > 0 ? new Date().toISOString() : undefined,
-      electricCheckIn: targetRoom.currentElectricMeter,
-      waterCheckIn: targetRoom.currentWaterMeter,
-      status: "confirmed",
-    };
+      // บันทึกผู้เข้าพักรายวันเข้าทะเบียนผู้เช่าก่อน (tenant_type = daily) แล้วผูกการจองด้วย tenant_id
+      // ผู้เข้าพักแต่ละครั้งเป็นแถวของตัวเอง ไม่จับคู่กับคนอื่นด้วยเบอร์หรือชื่อ
+      const dailyTenant = await DatabaseService.createTenant({
+        tenantType: "daily",
+        propertyId: property.id,
+        fullName: newBookingForm.guestName.trim(),
+        phone: newBookingForm.guestPhone.trim(),
+        idCard: newBookingForm.idCard || "",
+        vehiclePlate: newBookingForm.vehiclePlate || "",
+        // ผูกกับห้องตอนเช็คอิน (ตอนจองล่วงหน้าคนอื่นอาจยังพักอยู่)
+        notes: `[ผู้เข้าพักรายวัน] ห้อง ${newBookingForm.roomNumber} (${newBookingForm.checkInDate} ถึง ${newBookingForm.checkOutDate})`,
+        depositAmount: keyDepositVal,
+      });
 
-    const saved = await DatabaseService.addDailyBooking(newBooking, property.id);
-    setDailyBookings((prev) => [saved, ...prev]);
+      const newBooking: DailyBooking = {
+        id: `b-${Date.now()}`,
+        propertyId: property.id,
+        tenantId: dailyTenant?.id,
+        roomNumber: newBookingForm.roomNumber,
+        guestName: newBookingForm.guestName.trim(),
+        guestPhone: newBookingForm.guestPhone.trim(),
+        idCard: newBookingForm.idCard.trim(),
+        vehiclePlate: newBookingForm.vehiclePlate?.trim() || "",
+        checkInDate: newBookingForm.checkInDate,
+        checkInTime: "14:00",
+        checkOutDate: newBookingForm.checkOutDate,
+        checkOutTime: "12:00",
+        nights: totalNights,
+        dailyRate: nightlyRateVal,
+        totalRoomPrice: totalAmount,
+        keyDeposit: keyDepositVal,
+        roomDeposit: 0,
+        bookingFee: bookingFeeVal,
+        bookingFeePaidAt: bookingFeeVal > 0 ? new Date().toISOString() : undefined,
+        electricCheckIn: targetRoom.currentElectricMeter,
+        waterCheckIn: targetRoom.currentWaterMeter,
+        status: "confirmed",
+      };
 
-    // ใบเสร็จค่าจอง (รายรับวันจอง) — หักออกจากค่าห้องตอนเช็คอิน
-    if (bookingFeeVal > 0) {
-      await recordDailyReceipt(newBooking, "BK", [
-        {
-          name: `ค่าจองห้องพักรายวัน ห้อง ${newBooking.roomNumber} (หักจากค่าห้อง ${totalNights} คืน ${newBooking.checkInDate} ถึง ${newBooking.checkOutDate})`,
-          amount: bookingFeeVal,
-        },
-      ], bookingFeeMethod);
+      const saved = await DatabaseService.addDailyBooking(newBooking, property.id);
+      setDailyBookings((prev) => [saved, ...prev]);
+
+      // ใบเสร็จค่าจอง (รายรับวันจอง) — หักออกจากค่าห้องตอนเช็คอิน
+      if (bookingFeeVal > 0) {
+        await recordDailyReceipt(newBooking, "BK", [
+          {
+            name: `ค่าจองห้องพักรายวัน ห้อง ${newBooking.roomNumber} (หักจากค่าห้อง ${totalNights} คืน ${newBooking.checkInDate} ถึง ${newBooking.checkOutDate})`,
+            amount: bookingFeeVal,
+          },
+        ], bookingFeeMethod);
+      }
+
+      if (dailyTenant) {
+        setTenants((prev) => [dailyTenant, ...prev]);
+      }
+
+      // สถานะห้องไม่ถูกแก้ตอนจอง: ผังห้องคิดจากวันที่จองเอง (src/lib/daily-availability.ts)
+      // Refresh branch rooms count
+      const freshProps = await DatabaseService.getAllProperties();
+      setBranches(freshProps);
+
+      // Reset daily booking form state
+      setNewBookingForm({
+        bookingType: "daily",
+        roomNumber: "",
+        guestName: "",
+        guestPhone: "",
+        idCard: "",
+        vehiclePlate: "",
+        checkInDate: thaiDate(),
+        checkOutDate: addDays(thaiDate(), 1),
+        nightlyRate: 650,
+        depositAmount: 500,
+        roomDeposit: 0,
+      });
+
+      setIsNewBookingOpen(false);
+      showToast(
+        `จองห้อง ${newBooking.roomNumber} วันที่ ${newBooking.checkInDate} ถึง ${newBooking.checkOutDate} เรียบร้อยแล้ว${newBooking.checkInDate > today ? " (ห้องยังว่างจนถึงวันเช็คอิน)" : ""}`,
+        "success"
+      );
+    } finally {
+      savingBookingRef.current = false;
     }
+  };
 
-    if (dailyTenant) {
-      setTenants((prev) => [dailyTenant, ...prev]);
+  /** ยกเลิกการจองที่ยังไม่เช็คอิน — ไม่คืนค่าจอง ใบเสร็จค่าจองเดิมยังอยู่ (ผู้ใช้เลือก 2026-12-24) */
+  const handleCancelBooking = (bookingId: string) => {
+    const booking = dailyBookings.find((b) => b.id === bookingId);
+    if (!booking || booking.status !== "confirmed") {
+      showToast("การจองนี้เช็คอินหรือยกเลิกไปแล้ว", "warning");
+      return;
     }
-
-    // Update room status to 'daily' in database & local state
-    if (targetRoom) {
-      await DatabaseService.updateRoomStatus(targetRoom.id, "daily");
-    }
-    setRooms((prev) =>
-      prev.map((r) =>
-        r.roomNumber === newBookingForm.roomNumber
-          ? {
-              ...r,
-              status: "daily",
-              currentTenant: dailyTenant || {
-                id: `t-${newBooking.id}`,
-                tenantType: "daily",
-                fullName: newBooking.guestName,
-                phone: newBooking.guestPhone,
-                idCard: newBookingForm.idCard,
-                vehiclePlate: newBookingForm.vehiclePlate,
-                roomNumber: newBooking.roomNumber,
-                roomId: targetRoom.id,
-              },
-            }
-          : r
-      )
+    const fee = booking.bookingFeePaidAt ? Number(booking.bookingFee) || 0 : 0;
+    globalPopup.warning(
+      `ยกเลิกการจองห้อง ${booking.roomNumber}?`,
+      `${booking.guestName} วันที่ ${booking.checkInDate} ถึง ${booking.checkOutDate}\n\n${
+        fee > 0 ? `ค่าจอง ฿${fee.toLocaleString()} ไม่คืนให้ลูกค้า ใบเสร็จค่าจองยังอยู่ในระบบ` : "การจองนี้ไม่ได้เก็บค่าจอง"
+      }\nยกเลิกแล้วย้อนกลับไม่ได้ ถ้าลูกค้าจะพักต้องจองใหม่`,
+      async () => {
+        try {
+          const cancelled = await DatabaseService.cancelDailyBooking(booking.id);
+          if (!cancelled) throw new Error("ไม่พบการจองที่ยกเลิกได้");
+          setDailyBookings((prev) => prev.map((b) => (b.id === booking.id ? { ...b, status: "cancelled" } : b)));
+          setRooms(await DatabaseService.getRooms(property.id));
+          setBranches(await DatabaseService.getAllProperties());
+          showToast(`ยกเลิกการจองห้อง ${booking.roomNumber} ของ${booking.guestName} แล้ว`, "success");
+        } catch (e: any) {
+          showToast("ยกเลิกการจองไม่สำเร็จ: " + (e?.message || e), "error");
+        }
+      },
+      "ไม่ยกเลิก"
     );
-
-    // Refresh branch rooms count
-    const freshProps = await DatabaseService.getAllProperties();
-    setBranches(freshProps);
-
-    // Reset daily booking form state
-    setNewBookingForm({
-      bookingType: "daily",
-      roomNumber: "",
-      guestName: "",
-      guestPhone: "",
-      idCard: "",
-      vehiclePlate: "",
-      checkInDate: new Date().toISOString().slice(0, 10),
-      checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
-      nightlyRate: 650,
-      depositAmount: 500,
-      roomDeposit: 0,
-    });
-
-    setIsNewBookingOpen(false);
-    showToast(`บันทึกการจองห้องพักรายวัน ห้อง ${newBooking.roomNumber} เรียบร้อยแล้ว (อัปเดตสถานะห้องในผังเป็น "จองรายวัน")`, "success");
   };
 
   /** ใบเสร็จรายวัน (ชำระแล้ว) → หน้าใบแจ้งหนี้ + รายรับ Dashboard · stage: BK = จอง, CI = เช็คอิน, CO = เช็คเอาท์ */
@@ -2631,9 +2693,15 @@ export default function HomePage() {
 
   /** กดเช็คอิน → เปิดหน้ารับเงิน (ค่าห้องที่เหลือ + มัดจำคีย์การ์ด) */
   const handleDailyCheckIn = async (bookingId: string, roomNumber: string) => {
-    const booking = dailyBookings.find((b) => b.id === bookingId) || dailyBookings.find((b) => b.roomNumber === roomNumber && b.status === "confirmed");
+    const room = rooms.find((r) => r.roomNumber === roomNumber);
+    const booking = dailyBookings.find((b) => b.id === bookingId) || (room && currentBooking(room, dailyBookings, today));
     if (!booking) {
       showToast(`ไม่พบการจองของห้อง ${roomNumber}`, "error");
+      return;
+    }
+    const problem = checkInProblem(room, booking, dailyBookings, today);
+    if (problem) {
+      showToast(`เช็คอินห้อง ${roomNumber} ยังไม่ได้: ${problem}`, "warning");
       return;
     }
     setSelectedRoom(null);
@@ -2653,6 +2721,11 @@ export default function HomePage() {
     const roomNumber = booking.roomNumber;
     try {
       const targetRoom = rooms.find((r) => r.roomNumber === roomNumber);
+      const problem = checkInProblem(targetRoom, booking, dailyBookings, today);
+      if (problem) {
+        showToast(`เช็คอินห้อง ${roomNumber} ยังไม่ได้: ${problem}`, "warning");
+        return;
+      }
       const { roomTotal, feePaid, roomRemaining } = dailyRoomAmounts(booking);
       const items: InvoiceItem[] = [];
       if (roomRemaining > 0) {
@@ -2674,6 +2747,8 @@ export default function HomePage() {
         waterCheckIn: targetRoom?.currentWaterMeter,
       });
       setDailyCheckInBooking(null);
+      const registered = booking.tenantId ? tenants.find((t) => t.id === booking.tenantId) : undefined;
+      const guest = registered && targetRoom ? { ...registered, roomNumber, roomId: targetRoom.id } : undefined;
       if (targetRoom) {
         await DatabaseService.updateRoomStatus(targetRoom.id, "daily");
       }
@@ -2692,8 +2767,9 @@ export default function HomePage() {
         )
       );
       setRooms((prev) =>
-        prev.map((r) => (r.roomNumber === roomNumber ? { ...r, status: "daily" } : r))
+        prev.map((r) => (r.roomNumber === roomNumber ? { ...r, status: "daily", currentTenant: guest || r.currentTenant } : r))
       );
+      if (guest) setTenants((prev) => prev.map((t) => (t.id === guest.id ? guest : t)));
       const freshProps = await DatabaseService.getAllProperties();
       setBranches(freshProps);
       showToast(`เช็คอินห้อง ${roomNumber} เรียบร้อย — รับเงิน ฿${(roomRemaining + keyDeposit).toLocaleString()} (ค่าห้อง ${roomRemaining.toLocaleString()} + มัดจำ ${keyDeposit.toLocaleString()}) ✓`, "success");
@@ -2705,15 +2781,18 @@ export default function HomePage() {
 
   const handleDailyCheckOut = (bookingId: string, roomNumber: string, keyDeposit: number) => {
     const targetRoom = rooms.find((r) => r.roomNumber === roomNumber);
-    const existing = dailyBookings.find((b) => b.id === bookingId || b.roomNumber === roomNumber);
+    // หาด้วยรหัสก่อน แล้วค่อยหาคนที่เช็คอินอยู่ในห้อง (ห้องเดียวมีการจองล่วงหน้าของคนอื่นได้)
+    const existing =
+      dailyBookings.find((b) => b.id === bookingId) ||
+      dailyBookings.find((b) => b.roomNumber === roomNumber && b.status === "checked_in");
     const booking: DailyBooking = existing || {
       id: bookingId || `b-${roomNumber}-${Date.now()}`,
       roomNumber,
       guestName: targetRoom?.currentTenant?.fullName || "ลูกค้าห้อง " + roomNumber,
       guestPhone: targetRoom?.currentTenant?.phone || "-",
-      checkInDate: new Date().toISOString().slice(0, 10),
+      checkInDate: thaiDate(),
       checkInTime: "14:00",
-      checkOutDate: new Date().toISOString().slice(0, 10),
+      checkOutDate: thaiDate(),
       checkOutTime: "12:00",
       nights: 1,
       dailyRate: targetRoom?.dailyRate || 0,
@@ -2958,13 +3037,37 @@ export default function HomePage() {
     );
   };
 
-  const handleAddContract = async (newContract: Omit<ContractItem, "id" | "createdAt" | "contractNumber">) => {
+  /** ทำสัญญารายเดือนทับช่วงที่มีคนจองรายวันล่วงหน้า → เตือนพร้อมวันที่ก่อน (true = หยุดรอผู้ใช้ยืนยัน) */
+  const warnAdvanceBookings = (roomNumber: string | undefined, endDate: string | undefined, proceed: () => void): boolean => {
+    if (!roomNumber) return false;
+    const end = /^\d{4}-\d{2}-\d{2}/.test(endDate || "") ? endDate!.slice(0, 10) : "";
+    const booked = upcomingBookings(dailyBookings, roomNumber, today).filter((b) => !end || b.checkInDate < end);
+    if (booked.length === 0) return false;
+    globalPopup.warning(
+      `ห้อง ${roomNumber} มีคนจองรายวันไว้แล้ว`,
+      `${booked.map((b) => `• ${b.guestName} ${b.checkInDate} ถึง ${b.checkOutDate}`).join("\n")}\n\nถ้าทำสัญญารายเดือนต่อ ผู้ที่จองไว้จะเช็คอินห้องนี้ไม่ได้`,
+      proceed,
+      "ยกเลิก"
+    );
+    return true;
+  };
+
+  const handleAddContract = async (
+    newContract: Omit<ContractItem, "id" | "createdAt" | "contractNumber">,
+    bookingsAccepted = false
+  ) => {
     const dupActive = activeContractForRoom({ roomNumber: newContract.roomNumber, propertyId: property.id }, contracts);
     if (dupActive) {
       globalPopup.error(
         "ห้องนี้ยังมีสัญญาใช้งานอยู่",
         `ห้อง ${newContract.roomNumber} มีสัญญา ${dupActive.contractNumber} ของ${dupActive.tenantName} ใช้งานอยู่ — ระบบไม่ได้บันทึกสัญญาใหม่`
       );
+      return;
+    }
+    if (
+      !bookingsAccepted &&
+      warnAdvanceBookings(newContract.roomNumber, newContract.endDate, () => void handleAddContract(newContract, true))
+    ) {
       return;
     }
     const item = await DatabaseService.addContract({
@@ -3152,7 +3255,7 @@ export default function HomePage() {
     noSmoking?: boolean;
     additionalRules?: string[];
     clauses?: import("@/types/dormitory").ContractClause[];
-  }) => {
+  }, bookingsAccepted = false) => {
     // ห้องนี้ยังมีสัญญาใช้งานอยู่ (ผังอาจขึ้นว่างเพราะข้อมูลห้องถูกทับ) → ห้ามลงทะเบียนซ้ำ (2026-12-23)
     const regRoom = rooms.find((r) => r.id === tenantData.roomId);
     const regActive = regRoom && !regRoom.currentTenant ? activeContractForRoom(regRoom, contracts) : undefined;
@@ -3161,6 +3264,14 @@ export default function HomePage() {
         "ห้องนี้ยังมีสัญญาใช้งานอยู่",
         `ห้อง ${regRoom!.roomNumber} มีสัญญา ${regActive.contractNumber} ของ${regActive.tenantName} ใช้งานอยู่ — ระบบไม่ได้บันทึก\nถ้าผู้เช่าเดิมยังพักอยู่ ให้กด "ผูกผู้เช่ากลับเข้าห้อง" ที่ผังห้อง · ถ้าย้ายออกแล้ว ให้ทำย้ายออกก่อน`
       );
+      return;
+    }
+    if (
+      !bookingsAccepted &&
+      warnAdvanceBookings(regRoom?.roomNumber, tenantData.isContinuous ? undefined : tenantData.endDate, () =>
+        void handleAddTenantComplete(tenantData, true)
+      )
+    ) {
       return;
     }
     // 1. Create Tenant in Database
@@ -3978,10 +4089,7 @@ export default function HomePage() {
         propertyImageUrl={branches.find((b) => b.id === property.id)?.imageUrl || branchSettings.imageUrl || property.imageUrl}
         onOpenBranches={handleOpenBranchSelector}
         roomsCount={rooms.length}
-        dailyCount={Math.max(
-          rooms.filter((r) => r.status === "daily").length,
-          dailyBookings.filter((b) => b.status === "checked_in" || b.status === "confirmed").length
-        )}
+        dailyCount={rooms.filter((r) => r.status === "daily").length}
         overdueCount={invoices.filter((i) => i.status !== "paid" && i.status !== "carried_forward").length}
         cleaningCount={rooms.filter((r) => r.status === "cleaning").length}
         utilityBillsMissing={utilityReminders.length}
@@ -4202,7 +4310,8 @@ export default function HomePage() {
               <RoomMatrix
                 rooms={rooms}
                 rentalMode={branchSettings.rentalMode}
-                dailyBookings={dailyBookings}
+                dailyBookings={currentBookings}
+                nextBookingOf={(roomNumber) => upcomingBookings(dailyBookings, roomNumber, today)[0]}
                 invoices={invoices}
                 onSelectRoom={(room) => setSelectedRoom(room)}
                 onUpdateStatus={handleUpdateStatus}
@@ -4233,9 +4342,13 @@ export default function HomePage() {
           {currentTab === "daily" && (
             <DailyCalendarView
               dailyBookings={dailyBookings}
+              today={today}
+              onCancelBooking={handleCancelBooking}
               rooms={rooms.filter((r) => r.status === "daily" || roomAllowsDaily(r, branchSettings.rentalMode))}
               onOpenNewBooking={() => {
-                const firstVacant = rooms.find((r) => r.status === "vacant" && roomAllowsDaily(r, branchSettings.rentalMode));
+                const firstVacant = rooms.find(
+                  (r) => roomAllowsDaily(r, branchSettings.rentalMode) && !roomBookingProblem(r, dailyBookings, today, addDays(today, 1), today)
+                );
                 setNewBookingForm({
                   bookingType: "daily",
                   roomNumber: firstVacant?.roomNumber || "",
@@ -4243,8 +4356,8 @@ export default function HomePage() {
                   guestPhone: "",
                   idCard: "",
                   vehiclePlate: "",
-                  checkInDate: new Date().toISOString().slice(0, 10),
-                  checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                  checkInDate: thaiDate(),
+                  checkOutDate: addDays(thaiDate(), 1),
                   nightlyRate: firstVacant?.dailyRate || 0,
                   ...dailyDefaultsOf(firstVacant?.roomNumber),
                 });
@@ -4260,7 +4373,7 @@ export default function HomePage() {
             <MeterSpreadsheetView
               propertyId={property.id}
               rooms={rooms.filter((r) => roomAllowsMonthly(r, branchSettings.rentalMode))}
-              dailyBookings={dailyBookings}
+              dailyBookings={currentBookings}
               electricRate={property.electricRate}
               waterRate={property.waterRate}
               onSaveMeters={handleSaveMetersBatch}
@@ -4394,7 +4507,7 @@ export default function HomePage() {
               savedLeaseConditions={branchSettings.leaseConditions}
               onSaveDefaultLeaseConditions={handleSaveDefaultLeaseConditions}
               onBack={() => handleTabChange("tenants")}
-              onSubmit={handleAddTenantComplete}
+              onSubmit={(data) => handleAddTenantComplete(data)}
             />
           )}
 
@@ -4409,7 +4522,7 @@ export default function HomePage() {
               onOpenedContract={() => setContractToOpen(null)}
               propertyName={property.name}
               rooms={rooms}
-              onAddContract={handleAddContract}
+              onAddContract={(contract) => handleAddContract(contract)}
               onOpenNewTenantRegistration={() => {
                 setSelectedRoom(null);
                 setInitialAddTenantRoomId(undefined);
@@ -4586,7 +4699,9 @@ export default function HomePage() {
           setReceiptInvoice(inv);
         }}
         contracts={contracts}
-        dailyBookings={dailyBookings}
+        dailyBookings={currentBookings}
+        upcomingBookings={selectedRoom ? upcomingBookings(dailyBookings, selectedRoom.roomNumber, today) : []}
+        onCancelBooking={handleCancelBooking}
         onDailyCheckIn={handleDailyCheckIn}
         onDailyCheckOut={handleDailyCheckOut}
         onClose={() => setSelectedRoom(null)}
@@ -4621,8 +4736,8 @@ export default function HomePage() {
             guestPhone: "",
             idCard: "",
             vehiclePlate: "",
-            checkInDate: new Date().toISOString().slice(0, 10),
-            checkOutDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+            checkInDate: thaiDate(),
+            checkOutDate: addDays(thaiDate(), 1),
             nightlyRate: sel?.dailyRate || 0,
             ...dailyDefaultsOf(targetRoomNumber),
           });
@@ -4632,15 +4747,8 @@ export default function HomePage() {
           const r = rooms.find((rm) => rm.id === targetRoomId);
           if (r) {
             // Guard: หากเป็นห้องพักรายวัน ให้เปิดหน้าต่างเช็คเอาท์รายวัน (DailyCheckoutModal - รูปที่ 2) เสมอ! ห้ามไปหน้าระบบสรุปย้ายออก
-            const isDailyRoom =
-              r.status === "daily" ||
-              dailyBookings.some((b) => b.roomNumber === r.roomNumber && (b.status === "confirmed" || b.status === "checked_in")) ||
-              tenantTypeOf(r.currentTenant) === "daily";
-
-            if (isDailyRoom) {
-              const b = dailyBookings.find((item) => item.roomNumber === r.roomNumber && (item.status === "confirmed" || item.status === "checked_in"));
-              setSelectedRoom(null);
-              handleDailyCheckOut(b?.id || `b-${r.roomNumber}`, r.roomNumber, b?.keyDeposit || 0);
+            if (isDailyStay(r)) {
+              openDailyCheckout(r);
               return;
             }
 
@@ -4742,7 +4850,7 @@ export default function HomePage() {
           rooms={rooms}
           openContractId={roomContractPreviewId}
           onClosePreview={() => setRoomContractPreviewId(null)}
-          onAddContract={handleAddContract}
+          onAddContract={(contract) => handleAddContract(contract)}
           propertyName={property.name}
           propertyId={property.id}
           landlordSignatureUrl={branchSettings.signatureUrl || ""}
@@ -4803,7 +4911,7 @@ export default function HomePage() {
         rooms={rooms.filter((r) => r.currentTenant || (roomAllowsMonthly(r, branchSettings.rentalMode) && !activeContractForRoom(r, contracts)))}
         initialRoomId={initialAddTenantRoomId}
         existingTenants={tenants}
-        onAddTenant={handleAddTenantComplete}
+        onAddTenant={(data) => handleAddTenantComplete(data)}
       />
 
       {/* Add Room Modal (Single & Batch) */}
@@ -4848,22 +4956,59 @@ export default function HomePage() {
             </div>
 
             <form onSubmit={handleAddBooking} className="p-6 space-y-4 text-xs overflow-y-auto">
-              {/* กรองเฉพาะห้องที่ว่างจริงเท่านั้น (Status = vacant และไม่มีผู้เช่า) */}
+              {/* เฉพาะห้องที่ว่างตลอดช่วงวันที่เลือก (src/lib/daily-availability.ts) */}
               {(() => {
                 const availableRooms = rooms.filter(
-                  (r) => r.status === "vacant" && !r.currentTenant && (newBookingForm.bookingType === "monthly" ? roomAllowsMonthly(r, branchSettings.rentalMode) : roomAllowsDaily(r, branchSettings.rentalMode))
+                  (r) =>
+                    roomAllowsDaily(r, branchSettings.rentalMode) &&
+                    newBookingForm.checkInDate < newBookingForm.checkOutDate &&
+                    !roomBookingProblem(r, dailyBookings, newBookingForm.checkInDate, newBookingForm.checkOutDate, today)
                 );
                 const hasNoRooms = availableRooms.length === 0;
 
                 return (
                   <>
+                    {/* เลือกวันก่อน แล้วรายการห้องจะเหลือเฉพาะห้องที่ว่างทั้งช่วง */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold mb-1">วันเช็คอิน</label>
+                        <input
+                          type="date"
+                          value={newBookingForm.checkInDate}
+                          onChange={(e) => {
+                            const checkInDate = e.target.value;
+                            setNewBookingForm({
+                              ...newBookingForm,
+                              checkInDate,
+                              // เลื่อนวันออกตาม ถ้าวันออกเดิมไม่อยู่หลังวันเข้า
+                              checkOutDate:
+                                checkInDate && newBookingForm.checkOutDate <= checkInDate ? addDays(checkInDate, 1) : newBookingForm.checkOutDate,
+                            });
+                          }}
+                          required
+                          className="w-full p-2.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">วันเช็คเอาท์</label>
+                        <input
+                          type="date"
+                          value={newBookingForm.checkOutDate}
+                          min={newBookingForm.checkInDate ? addDays(newBookingForm.checkInDate, 1) : undefined}
+                          required
+                          onChange={(e) => setNewBookingForm({ ...newBookingForm, checkOutDate: e.target.value })}
+                          className="w-full p-2.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)]"
+                        />
+                      </div>
+                    </div>
+
                     <div>
                       <label className="block font-semibold mb-1">
-                        ห้องพัก (เฉพาะห้องที่มีสถานะ "ว่าง" เท่านั้น) <span className="text-rose-500">*</span>
+                        ห้องที่ว่างในช่วงวันที่เลือก <span className="text-rose-500">*</span>
                       </label>
                       {hasNoRooms ? (
                         <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl text-amber-800 dark:text-amber-300 text-xs leading-relaxed">
-                          ⚠️ ขณะนี้ไม่มีห้องว่างสำหรับเปิดจอง (ห้องทั้งหมดมีผู้เช่ารายเดือน หรือถูกจองรายวันแล้ว)
+                          ไม่มีห้องว่างในช่วงวันที่เลือก ลองเปลี่ยนวันเข้าพัก (ห้องที่มีผู้เช่ารายเดือน ปิดซ่อม หรือมีคนจองแล้วจะไม่แสดง)
                         </div>
                       ) : (
                         <select
@@ -4883,7 +5028,7 @@ export default function HomePage() {
                           <option value="">-- กรุณาเลือกห้องพักว่าง --</option>
                           {availableRooms.map((r) => (
                             <option key={r.id} value={r.roomNumber}>
-                              ห้อง {r.roomNumber} ({r.type}) • รายวัน {formatCurrency(r.dailyRate || 0)}/คืน — [ห้องว่าง ✨]
+                              ห้อง {r.roomNumber} ({r.type}) • รายวัน {formatCurrency(r.dailyRate || 0)}/คืน
                             </option>
                           ))}
                         </select>
@@ -4949,28 +5094,6 @@ export default function HomePage() {
                           placeholder="เช่น 1กข 1234 กทม."
                           value={newBookingForm.vehiclePlate}
                           onChange={(e) => setNewBookingForm({ ...newBookingForm, vehiclePlate: e.target.value })}
-                          className="w-full p-2.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)]"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Date Pickers */}
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block font-semibold mb-1">วันเช็คอิน</label>
-                        <input
-                          type="date"
-                          value={newBookingForm.checkInDate}
-                          onChange={(e) => setNewBookingForm({ ...newBookingForm, checkInDate: e.target.value })}
-                          className="w-full p-2.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-semibold mb-1">วันเช็คเอาท์</label>
-                        <input
-                          type="date"
-                          value={newBookingForm.checkOutDate}
-                          onChange={(e) => setNewBookingForm({ ...newBookingForm, checkOutDate: e.target.value })}
                           className="w-full p-2.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)]"
                         />
                       </div>

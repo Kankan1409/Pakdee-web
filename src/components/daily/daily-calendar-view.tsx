@@ -7,6 +7,9 @@ import { cn, formatCurrency } from "@/lib/utils";
 
 interface DailyCalendarViewProps {
   dailyBookings: DailyBooking[];
+  /** วันนี้ตามเวลาไทย (YYYY-MM-DD) */
+  today: string;
+  onCancelBooking: (bookingId: string) => void;
   rooms: Room[];
   onOpenNewBooking: () => void;
   onDailyCheckIn: (bookingId: string, roomNumber: string) => void;
@@ -14,19 +17,24 @@ interface DailyCalendarViewProps {
 }
 
 export function DailyCalendarView({
-  dailyBookings,
+  dailyBookings: allBookings,
+  today,
+  onCancelBooking,
   rooms,
   onOpenNewBooking,
   onDailyCheckIn,
   onDailyCheckOut,
 }: DailyCalendarViewProps) {
-  const [filterStatus, setFilterStatus] = useState<"all" | "checked_in" | "confirmed">("all");
+  const [filterStatus, setFilterStatus] = useState<"all" | "checked_in" | "confirmed" | "cancelled">("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
+  // รายการที่ยกเลิกแล้วแยกไว้ในตัวกรอง "ยกเลิก" ไม่ปนกับการจองที่ยังใช้อยู่
+  const dailyBookings = allBookings.filter((b) => b.status !== "cancelled");
+  const cancelledBookings = allBookings.filter((b) => b.status === "cancelled");
   const checkedInCount = dailyBookings.filter((b) => b.status === "checked_in").length;
   const confirmedCount = dailyBookings.filter((b) => b.status === "confirmed").length;
 
-  const filteredBookings = dailyBookings.filter((b) => {
+  const filteredBookings = (filterStatus === "cancelled" ? cancelledBookings : dailyBookings).filter((b) => {
     const matchStatus = filterStatus === "all" || b.status === filterStatus;
     const q = searchQuery.trim().toLowerCase();
     const matchSearch =
@@ -114,6 +122,19 @@ export function DailyCalendarView({
               <span className="w-2 h-2 rounded-full bg-amber-500" />
               <span>รอเข้าพัก ({confirmedCount})</span>
             </button>
+            {(cancelledBookings.length > 0 || filterStatus === "cancelled") && (
+              <button
+                type="button"
+                onClick={() => setFilterStatus("cancelled")}
+                className={cn(
+                  "flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-medium transition cursor-pointer",
+                  filterStatus === "cancelled" ? "bg-slate-500/15 text-[var(--foreground)] font-bold" : ""
+                )}
+              >
+                <span className="w-2 h-2 rounded-full bg-slate-400" />
+                <span>ยกเลิก ({cancelledBookings.length})</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -173,25 +194,42 @@ export function DailyCalendarView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 self-end md:self-center shrink-0">
+                <div className="flex flex-wrap items-center justify-end gap-2.5 self-end md:self-center shrink-0">
                   <span
                     className={cn(
                       "font-bold text-xs px-3 py-1.5 rounded-xl border flex items-center gap-1.5",
                       b.status === "checked_in"
                         ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                        : b.status === "cancelled"
+                        ? "bg-slate-500/15 text-[var(--muted)] border-[var(--border)]"
                         : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
                     )}
                   >
                     <span
                       className={cn(
                         "w-2 h-2 rounded-full",
-                        b.status === "checked_in" ? "bg-emerald-500 animate-pulse" : "bg-amber-500"
+                        b.status === "checked_in" ? "bg-emerald-500 animate-pulse" : b.status === "cancelled" ? "bg-slate-400" : "bg-amber-500"
                       )}
                     />
-                    {b.status === "checked_in" ? "กำลังเข้าพัก (In แล้ว)" : "ยืนยันการจองแล้ว"}
+                    {b.status === "checked_in"
+                      ? "กำลังเข้าพัก (In แล้ว)"
+                      : b.status === "cancelled"
+                      ? "ยกเลิกแล้ว"
+                      : b.checkInDate <= today
+                      ? "ถึงวันเข้าพักแล้ว"
+                      : "จองล่วงหน้า"}
                   </span>
 
                   {b.status === "confirmed" && (
+                    <button
+                      type="button"
+                      onClick={() => onCancelBooking(b.id)}
+                      className="border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 px-3.5 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer"
+                    >
+                      ยกเลิกการจอง
+                    </button>
+                  )}
+                  {b.status === "confirmed" && b.checkInDate <= today && (
                     <button
                       type="button"
                       onClick={() => onDailyCheckIn(b.id, b.roomNumber)}

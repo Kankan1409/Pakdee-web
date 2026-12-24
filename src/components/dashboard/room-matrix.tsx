@@ -26,7 +26,10 @@ interface RoomMatrixProps {
   rooms: Room[];
   /** ประเภทการเช่าของสาขา: monthly/daily → ราคาบนการ์ดแสดงตามแบบที่ใช้ */
   rentalMode?: "both" | "monthly" | "daily";
+  /** การจองที่ใช้ห้องอยู่ตอนนี้ (ห้องละ 1 รายการ) — ไม่รวมจองล่วงหน้า */
   dailyBookings?: DailyBooking[];
+  /** การจองล่วงหน้าที่ใกล้สุดของห้อง → แสดงบนการ์ดห้องว่าง */
+  nextBookingOf?: (roomNumber: string) => DailyBooking | undefined;
   invoices?: Invoice[];
   onSelectRoom: (room: Room) => void;
   onUpdateStatus?: (roomId: string, status: RoomStatus) => void;
@@ -46,6 +49,7 @@ export function RoomMatrix({
   rooms,
   rentalMode,
   dailyBookings = [],
+  nextBookingOf,
   invoices = [],
   onSelectRoom,
   onUpdateStatus,
@@ -485,6 +489,7 @@ export function RoomMatrix({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
               {floorRooms.map((room) => {
+                const nextBooking = nextBookingOf?.(room.roomNumber);
                 const roomUnpaidInvoices = unpaidInvoicesByRoom.get(room.roomNumber) || [];
                 const isOverdue = roomUnpaidInvoices.length > 0 || room.status === "overdue";
                 const totalOverdueAmount = roomUnpaidInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
@@ -564,6 +569,17 @@ export function RoomMatrix({
 
                     {/* Middle: Tenant / Status Info */}
                     <div className="min-h-[38px]">
+                      {nextBooking && (room.status === "vacant" || room.status === "cleaning") && (
+                        <div
+                          className="text-[10px] text-blue-600 dark:text-blue-400 font-semibold mb-0.5 flex items-center gap-1"
+                          title={`${nextBooking.guestName} ${nextBooking.checkInDate} ถึง ${nextBooking.checkOutDate}`}
+                        >
+                          <Calendar className="w-3 h-3" />
+                          <span>
+                            จองไว้ {new Date(`${nextBooking.checkInDate}T00:00:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}
+                          </span>
+                        </div>
+                      )}
                       {room.status === "vacant" && (
                         <div>
                           <div
@@ -672,7 +688,7 @@ export function RoomMatrix({
                             ) : (
                               <div className="text-[9px] text-blue-600 dark:text-blue-400 font-semibold mt-0.5 flex items-center gap-1">
                                 <ShieldCheck className="w-2.5 h-2.5" />
-                                <span>มัดจำแล้ว ✓ {guest ? `(${formatCurrency(guest.keyDeposit)})` : ""}</span>
+                                <span>จองแล้ว รอเช็คอิน</span>
                               </div>
                             )}
                           </div>
@@ -757,7 +773,7 @@ export function RoomMatrix({
                           </span>
                         ) : (
                           <span className="text-blue-600 dark:text-blue-400 font-semibold">
-                            มัดจำแล้ว
+                            รอเช็คอิน
                           </span>
                         );
                       })() : room.status === "cleaning" ? (

@@ -34,6 +34,7 @@ import { thaiDate } from "@/lib/invoice-dates";
 import { findRepairExpense, repairExpenseAction, repairExpenseOf } from "@/lib/repair-expense";
 import { AuditChange, BRANCH_SECRET_FIELDS, BRANCH_SETTING_LABELS, CONTRACT_LABELS, diffFields, REPAIR_LABELS, writeAuditLog } from "@/lib/audit-log";
 import { currentDbKey } from "@/lib/db-registry";
+import { roomsWithBookings } from "@/lib/daily-availability";
 import {
   syncKeyToRelationalTable,
   syncAllToRelationalTables,
@@ -728,6 +729,8 @@ export const DatabaseService = {
     }
     const props = getLocal<BranchItem[] | null>(KEYS.PROPERTIES, null);
     const allRooms = this.getAllRawRooms();
+    const allBookings = getLocal<DailyBooking[]>(KEYS.DAILY_BOOKINGS, []);
+    const today = thaiDate();
 
     const sessionUser = getCurrentSessionUser();
 
@@ -748,7 +751,12 @@ export const DatabaseService = {
 
     // Accurately compute totalRooms, vacantRooms, occupiedRooms and synchronize rates from each branch's settings
     const refreshed = userScopedProps.map((p) => {
-      const branchRooms = allRooms.filter((r) => (r.propertyId || "prop-1") === p.id);
+      // นับตามสถานะที่ผังห้องแสดง (จองล่วงหน้า = ยังว่าง)
+      const branchRooms = roomsWithBookings(
+        allRooms.filter((r) => (r.propertyId || "prop-1") === p.id),
+        allBookings.filter((b) => (b.propertyId || "prop-1") === p.id),
+        today
+      );
       const bSettingsKey = this.getBranchSettingsKey(p.id);
       const bSettings = stripLegacySampleSettings(getLocal<BranchSettingsDetail | null>(bSettingsKey, null));
 
@@ -2516,20 +2524,74 @@ export const DatabaseService = {
       propertyId: propId,
     };
     const updatedBookings = [item, ...all];
+    // ไม่แก้สถานะห้องตอนจอง: ห้องว่างจนถึงวันเช็คอิน (src/lib/daily-availability.ts)
     setLocal(KEYS.DAILY_BOOKINGS, updatedBookings);
-
-    // Update room status to 'daily'
-    const allRooms = this.getAllRawRooms();
-    const updatedRooms = allRooms.map((r) => {
-      if ((r.propertyId || "prop-1") === propId && r.roomNumber === booking.roomNumber) {
-        return { ...r, status: "daily" as RoomStatus };
-      }
-      return r;
-    });
-    setLocal(KEYS.ROOMS, updatedRooms);
 
     await this.logActivity("CREATE", "ROOM", `บันทึกการจองรายวันห้อง ${booking.roomNumber} (${booking.guestName})`, propId);
     return item;
+  },
+
+  /** การจองล่าสุดของห้องจากฐานข้อมูลโดยตรง (กันจองซ้อนจากเครื่องอื่น) · อ่านไม่ได้ = [] ใช้ข้อมูลในเครื่องตรวจแทน */
+  async fetchRoomBookings(
+    roomNumber: string,
+    propertyId: string
+  ): Promise<Pick<DailyBooking, "id" | "roomNumber" | "status" | "checkInDate" | "checkOutDate">[]> {
+    try {
+      // ส่งของที่ค้างในเครื่องก่อน เช่น การจองที่เพิ่งยกเลิก
+      await flushRelationalSync();
+      const { data, error } = await supabase
+        .from("daily_bookings")
+        .select("id, room_number, status, check_in_date, check_out_date")
+        .eq("property_id", toUuid(propertyId))
+        .eq("room_number", roomNumber);
+      if (error) throw error;
+      return (data || []).map((row: any) => ({
+        id: String(row.id),
+        roomNumber: String(row.room_number),
+        status: (row.status || "confirmed") as DailyBooking["status"],
+        checkInDate: String(row.check_in_date || ""),
+        checkOutDate: String(row.check_out_date || ""),
+      }));
+    } catch (err: any) {
+      console.warn("[DAILY BOOKING] read latest bookings failed:", err?.message || err);
+      return [];
+    }
+  },
+
+  /** ยกเลิกการจองที่ยังไม่เช็คอิน: เก็บรายการไว้เป็น "ยกเลิก" ไม่แตะใบเสร็จค่าจองและทะเบียนผู้เช่า */
+  async cancelDailyBooking(id: string): Promise<boolean> {
+    const all = getLocal<DailyBooking[]>(KEYS.DAILY_BOOKINGS, []);
+    const target = all.find((b) => b.id === id);
+    if (!target || target.status !== "confirmed") return false;
+    setLocal(
+      KEYS.DAILY_BOOKINGS,
+      all.map((b) => (b.id === id ? { ...b, status: "cancelled" as const } : b))
+    );
+
+    // ห้องที่ถูกล็อกเป็น "รายวัน" ตั้งแต่วันจอง (ข้อมูลเก่า) และไม่มีใครพักอยู่ → กลับเป็นว่าง
+    const branch = target.propertyId || "prop-1";
+    const someoneStaying = all.some(
+      (b) => (b.propertyId || "prop-1") === branch && b.roomNumber === target.roomNumber && b.status === "checked_in"
+    );
+    const allRooms = this.getAllRawRooms();
+    const isLocked = (r: Room) =>
+      (r.propertyId || "prop-1") === branch && r.roomNumber === target.roomNumber && r.status === "daily";
+    if (!someoneStaying && allRooms.some(isLocked)) {
+      setLocal(
+        KEYS.ROOMS,
+        allRooms.map((r) => (isLocked(r) ? { ...r, status: "vacant" as RoomStatus, currentTenant: undefined } : r))
+      );
+    }
+
+    const fee = target.bookingFeePaidAt ? Number(target.bookingFee) || 0 : 0;
+    await this.logActivity(
+      "UPDATE",
+      "ROOM",
+      `ยกเลิกการจองรายวันห้อง ${target.roomNumber} (${target.guestName}) ${target.checkInDate} ถึง ${target.checkOutDate}${fee > 0 ? ` — ไม่คืนค่าจอง ${fee} บาท` : ""}`,
+      target.propertyId,
+      { entityId: id, changes: [{ field: "สถานะการจอง", from: "ยืนยันการจอง", to: "ยกเลิก" }] }
+    );
+    return true;
   },
 
   async updateDailyBooking(id: string, updates: Partial<DailyBooking>): Promise<boolean> {
@@ -2548,6 +2610,18 @@ export const DatabaseService = {
         return r;
       });
       setLocal(KEYS.ROOMS, updatedRooms);
+
+      // ผูกผู้เข้าพักกับห้องตอนเช็คอิน (ตอนจองยังไม่ผูก)
+      const room = updatedRooms.find(
+        (r) => (r.propertyId || "prop-1") === (target.propertyId || "prop-1") && r.roomNumber === target.roomNumber
+      );
+      if (room && target.tenantId) {
+        const tenants = getLocal<Tenant[]>(KEYS.TENANTS, []);
+        setLocal(
+          KEYS.TENANTS,
+          tenants.map((t) => (t.id === target.tenantId ? { ...t, roomNumber: room.roomNumber, roomId: room.id } : t))
+        );
+      }
     }
 
     if (target) {
