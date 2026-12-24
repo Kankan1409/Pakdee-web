@@ -379,7 +379,7 @@ export function BroadcastLineView({
       {/* Share LINE OA Modal for Tenants */}
       {isShareModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl border border-slate-200 dark:border-slate-800 w-full max-w-md shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+          <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl border border-slate-200 dark:border-slate-800 w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-200 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             {/* Modal Header */}
             <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-800 bg-[#06C755]/10">
               <div className="flex items-center gap-2.5">

@@ -229,35 +229,35 @@ export function Header({
   };
 
   return (
-    <header className="h-16 border-b border-[var(--border)] bg-[var(--header)] backdrop-blur-md px-6 flex items-center justify-between shrink-0 z-20 transition-colors">
+    <header className="h-16 border-b border-[var(--border)] bg-[var(--header)] backdrop-blur-md px-3 sm:px-6 gap-2 flex items-center justify-between shrink-0 z-20 transition-colors">
       {/* Left: Breadcrumbs & Building switcher */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
         {onToggleSidebar && (
           <button
             type="button"
             onClick={onToggleSidebar}
-            className="p-1.5 -ml-1 rounded-xl text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--subtle)] transition cursor-pointer md:hidden flex items-center justify-center border border-[var(--border)] shadow-2xs"
+            className="p-1.5 -ml-1 rounded-xl text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--subtle)] transition cursor-pointer xl:hidden flex items-center justify-center border border-[var(--border)] shadow-2xs shrink-0"
             title="เปิด/ปิด เมนูนำทาง (Toggle Sidebar)"
           >
             <Menu className="w-4 h-4 text-[var(--foreground)]" />
           </button>
         )}
-        <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+        <div className="flex items-center gap-2 text-xs text-[var(--muted)] min-w-0 whitespace-nowrap">
           {onBackToBranches && (
             <button
               type="button"
               onClick={onBackToBranches}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--subtle)] hover:bg-emerald-500/10 text-slate-700 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 font-semibold border border-[var(--border)] transition cursor-pointer shadow-2xs group"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--subtle)] hover:bg-emerald-500/10 text-slate-700 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 font-semibold border border-[var(--border)] transition cursor-pointer shadow-2xs group shrink-0"
               title="ย้อนกลับไปหน้าเลือกสาขาหอพัก"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-emerald-600 group-hover:-translate-x-0.5 transition-transform" />
-              <span>เลือกสาขา</span>
+              <span className="hidden sm:inline">เลือกสาขา</span>
             </button>
           )}
-          <span>/</span>
-          <span className="text-slate-600 dark:text-slate-400">{propertyName || "ยังไม่ได้ตั้งชื่อหอพัก"}</span>
-          <span>/</span>
-          <span className="font-bold text-[var(--foreground)]">
+          <span className="hidden md:inline">/</span>
+          <span className="hidden md:inline text-slate-600 dark:text-slate-400 truncate max-w-[10rem]">{propertyName || "ยังไม่ได้ตั้งชื่อหอพัก"}</span>
+          <span className="shrink-0">/</span>
+          <span className="font-bold text-[var(--foreground)] truncate min-w-0">
             {activeViewTitle}
           </span>
         </div>
@@ -279,9 +279,9 @@ export function Header({
       </div>
 
       {/* Right: Search, Actions, Theme Toggle, Notifications */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
         {/* Interactive Global Search (เลขห้อง, ชื่อผู้เข้าพัก, เบอร์โทร) */}
-        <div ref={searchContainerRef} className="relative hidden md:block w-64 lg:w-72">
+        <div ref={searchContainerRef} className="relative hidden xl:block w-64 2xl:w-72">
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-[var(--muted)] pointer-events-none" />
           <input
             ref={searchInputRef}
@@ -413,7 +413,7 @@ export function Header({
         </div>
 
         {/* Mobile Search Button & Popover */}
-        <div className="relative md:hidden">
+        <div className="relative xl:hidden">
           <button
             type="button"
             onClick={() => {
@@ -427,7 +427,7 @@ export function Header({
           </button>
 
           {isMobileSearchOpen && (
-            <div className="fixed inset-x-3 top-20 bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-2xl z-50 p-3 space-y-2 animate-in fade-in duration-150">
+            <div className="fixed inset-x-3 top-20 sm:left-auto sm:right-6 sm:w-96 bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-2xl z-50 p-3 space-y-2 animate-in fade-in duration-150">
               <div className="relative">
                 <Search className="w-4 h-4 absolute left-3 top-3 text-[var(--muted)]" />
                 <input
@@ -481,7 +481,7 @@ export function Header({
         {onOpenQuickMeter && (
         <button
           onClick={onOpenQuickMeter}
-          className="hidden lg:flex items-center gap-2 bg-[var(--subtle)] hover:border-emerald-500 text-[var(--foreground)] border border-[var(--border)] px-3 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer shadow-xs"
+          className="hidden xl:flex items-center gap-2 bg-[var(--subtle)] hover:border-emerald-500 text-[var(--foreground)] border border-[var(--border)] px-3 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer shadow-xs"
         >
           <Zap className="w-3.5 h-3.5 text-amber-500" />
           <span>จดมิเตอร์ด่วน</span>
@@ -492,7 +492,7 @@ export function Header({
         {onClearAllData && (
           <button
             onClick={onClearAllData}
-            className="hidden xl:flex items-center gap-1.5 bg-[var(--subtle)] hover:bg-rose-500/10 hover:border-rose-500/30 text-rose-500 border border-[var(--border)] px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer"
+            className="hidden 2xl:flex items-center gap-1.5 bg-[var(--subtle)] hover:bg-rose-500/10 hover:border-rose-500/30 text-rose-500 border border-[var(--border)] px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer"
             title="เคลียร์ข้อมูลจำลองทั้งหมด รีเซ็ตสู่ Clean Slate"
           >
             <RotateCcw className="w-3.5 h-3.5" />

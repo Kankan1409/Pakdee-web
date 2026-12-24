@@ -228,8 +228,8 @@ export function StaffManager({ isOwner }: { isOwner: boolean }) {
 
       {error && <div className="text-xs text-rose-600">{error}</div>}
 
-      <div className="rounded-xl border border-[var(--border)] overflow-hidden">
-        <table className="w-full text-xs">
+      <div className="rounded-xl border border-[var(--border)] overflow-x-auto">
+        <table className="w-full min-w-[640px] text-xs [&_th]:whitespace-nowrap">
           <thead className="bg-[var(--subtle)] text-[11px] text-[var(--muted)]">
             <tr>
               <th className="px-3 py-2.5 text-left font-semibold">ชื่อ</th>

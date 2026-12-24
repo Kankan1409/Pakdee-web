@@ -305,8 +305,9 @@ export function TenantsListView({
       </div>
 
       {/* Status & move-in/out date filters */}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="text-[var(--muted)] font-semibold">สถานะ</span>
+      <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 sm:gap-x-4 text-xs">
+        <label className="flex items-center gap-2">
+        <span className="text-[var(--muted)] font-semibold w-16 sm:w-auto shrink-0">สถานะ</span>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as "all" | "active" | "inactive")}
@@ -316,10 +317,15 @@ export function TenantsListView({
           <option value="active">Active (ใช้งาน)</option>
           <option value="inactive">Inactive (ออกแล้ว)</option>
         </select>
-        <span className="text-[var(--muted)] font-semibold ml-2">วันที่เริ่ม</span>
-        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={filterInputCls} />
-        <span className="text-[var(--muted)] font-semibold ml-2">วันที่ออก</span>
-        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={filterInputCls} />
+        </label>
+        <label className="flex items-center gap-2">
+        <span className="text-[var(--muted)] font-semibold w-16 sm:w-auto shrink-0">วันที่เริ่ม</span>
+        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={`${filterInputCls} flex-1 sm:flex-none min-w-0`} />
+        </label>
+        <label className="flex items-center gap-2">
+        <span className="text-[var(--muted)] font-semibold w-16 sm:w-auto shrink-0">วันที่ออก</span>
+        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={`${filterInputCls} flex-1 sm:flex-none min-w-0`} />
+        </label>
         {hasExtraFilter && (
           <button
             type="button"
@@ -337,7 +343,7 @@ export function TenantsListView({
 
       {/* Directory Table */}
       <div className="overflow-x-auto">
-        <table className="w-full text-xs text-left">
+        <table className="w-full min-w-[960px] text-xs text-left [&_th]:whitespace-nowrap">
           <thead>
             <tr className="border-b border-[var(--border)] text-[var(--muted)] bg-[var(--subtle)]">
               <th className="py-3 px-3">ประเภท</th>

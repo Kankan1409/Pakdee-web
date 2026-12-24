@@ -400,7 +400,7 @@ export function AdvancedBillingView({
       {/* Custom Invoice Modal */}
       {modalMode === "custom" && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-md shadow-2xl p-5 space-y-4">
+          <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-md shadow-2xl p-5 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <h3 className="font-bold text-sm text-[var(--foreground)]">สร้างบิลกำหนดเอง (ค่าซ่อม / ค่าปรับ)</h3>
             <form onSubmit={handleCreateCustom} className="space-y-3 text-xs">
               <div>
@@ -457,7 +457,7 @@ export function AdvancedBillingView({
       {/* Move-in Invoice Modal */}
       {modalMode === "move_in" && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-md shadow-2xl p-5 space-y-4">
+          <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-md shadow-2xl p-5 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <h3 className="font-bold text-sm text-[var(--foreground)]">สร้างบิลแรกเข้า (ผู้เช่าใหม่)</h3>
             <form onSubmit={handleCreateMoveIn} className="space-y-3 text-xs">
               <div>
@@ -535,7 +535,7 @@ export function AdvancedBillingView({
       {/* Slip History / AI Verification Modal */}
       {slipModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-2xl shadow-2xl overflow-hidden p-6 space-y-4">
+          <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-2xl shadow-2xl p-6 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <div className="flex items-center gap-2">
                 <CreditCard className="w-5 h-5 text-blue-500" />

@@ -331,7 +331,7 @@ export default function HomePage() {
 
   // Auto-collapse sidebar on mobile screens on initial mount
   useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 768) {
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
       setIsSidebarCollapsed(true);
     }
   }, []);
@@ -3838,11 +3838,10 @@ export default function HomePage() {
   // Auth Loading Gate (Sunlight White Theme)
   if (isAuthLoading || (isAuthenticated && branchAccessUserId !== currentUser?.id)) {
     return (
-      <div className="h-screen w-full flex flex-col items-center justify-center bg-[#FFFDF9] text-slate-800 select-none relative overflow-hidden">
-        <div className="absolute top-[-50px] right-[-50px] w-96 h-96 rounded-full bg-amber-200/30 blur-3xl pointer-events-none" />
+      <div className="h-screen w-full flex flex-col items-center justify-center bg-[#f6f3ea] text-slate-800 select-none relative overflow-hidden px-6 text-center">
         <PakdeeLogo size="xl" variant="light" className="animate-pulse mb-4 z-10" />
         <div className="text-sm font-bold text-slate-700 flex items-center gap-2.5 z-10">
-          <div className="w-4 h-4 border-2 border-emerald-600 border-t-amber-500 rounded-full animate-spin" />
+          <div className="w-4 h-4 border-2 border-emerald-600/25 border-t-emerald-600 rounded-full animate-spin shrink-0" />
           <span>กำลังเริ่มต้นระบบจัดการหอพัก PAKDEE...</span>
         </div>
       </div>
@@ -3992,7 +3991,7 @@ export default function HomePage() {
         />
 
         {/* Scrollable Content Workspace */}
-        <main className="flex-1 overflow-y-auto p-6 space-y-6">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 lg:p-6 space-y-4 sm:space-y-6">
           {/* Toast Notification Banner */}
           {toast && <FloatingAlert type={toast.type} message={toast.message} onClose={() => setToast(null)} />}
 
@@ -4648,7 +4647,7 @@ export default function HomePage() {
         };
         return (
           <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-            <div className="bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] rounded-2xl w-full max-w-sm shadow-2xl p-5 space-y-4">
+            <div className="bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] rounded-2xl w-full max-w-sm shadow-2xl p-5 space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto">
               <div>
                 <h3 className="text-sm font-bold">ยืนยันรับชำระเงิน</h3>
                 <p className="text-xs text-[var(--muted)] mt-0.5">

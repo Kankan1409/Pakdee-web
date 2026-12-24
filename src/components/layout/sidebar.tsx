@@ -232,21 +232,21 @@ export function Sidebar({
 
   const handleNavClick = (tabId: string) => {
     onTabChange(tabId);
-    if (typeof window !== "undefined" && window.innerWidth < 768 && !isCollapsed && onToggleCollapse) {
+    if (typeof window !== "undefined" && window.innerWidth < 1280 && !isCollapsed && onToggleCollapse) {
       onToggleCollapse();
     }
   };
 
   const handleOpenBranchesClick = () => {
     onOpenBranches?.();
-    if (typeof window !== "undefined" && window.innerWidth < 768 && !isCollapsed && onToggleCollapse) {
+    if (typeof window !== "undefined" && window.innerWidth < 1280 && !isCollapsed && onToggleCollapse) {
       onToggleCollapse();
     }
   };
 
   const handleOpenSuperAdminClick = () => {
     onOpenSuperAdmin?.();
-    if (typeof window !== "undefined" && window.innerWidth < 768 && !isCollapsed && onToggleCollapse) {
+    if (typeof window !== "undefined" && window.innerWidth < 1280 && !isCollapsed && onToggleCollapse) {
       onToggleCollapse();
     }
   };
@@ -256,7 +256,7 @@ export function Sidebar({
       {/* Mobile Drawer Backdrop */}
       {!isCollapsed && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 md:hidden animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 xl:hidden animate-in fade-in duration-200"
           onClick={() => onToggleCollapse?.()}
           aria-hidden="true"
         />
@@ -266,8 +266,8 @@ export function Sidebar({
         className={cn(
           "bg-[var(--sidebar)] border-r border-[var(--sidebar-border)] flex flex-col justify-between shrink-0 select-none transition-all duration-300 ease-in-out",
           isCollapsed
-            ? "hidden md:flex md:w-20 md:relative md:z-30"
-            : "fixed inset-y-0 left-0 z-50 w-72 shadow-2xl md:relative md:shadow-none md:z-30 md:w-72 flex"
+            ? "hidden xl:flex xl:w-20 xl:relative xl:z-30"
+            : "fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] shadow-2xl xl:relative xl:shadow-none xl:z-30 xl:w-72 flex"
         )}
       >
       {/* 1. Top Section: Logo & Property Switcher */}

@@ -352,7 +352,7 @@ export function LoginView() {
       {/* ลืมรหัสผ่าน */}
       {isForgotModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-xl border border-[#e2dccd] shadow-2xl overflow-hidden" style={{ background: CREAM }}>
+          <div className="w-full max-w-md rounded-xl border border-[#e2dccd] shadow-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto" style={{ background: CREAM }}>
             <div className="px-5 py-4 flex items-center justify-between border-b border-[#e2dccd]">
               <div className="flex items-center gap-2.5" style={{ color: GREEN }}>
                 <KeyRound className="w-5 h-5" />

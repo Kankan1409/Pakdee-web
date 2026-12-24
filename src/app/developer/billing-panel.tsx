@@ -379,7 +379,7 @@ export function BillingPanel({ call, toast }: { call: Call; toast: (m: string) =
 
       {edit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
-          <div className="w-full max-w-sm rounded-2xl bg-[var(--card)] border border-[var(--border)] p-6 space-y-4 text-xs">
+          <div className="w-full max-w-sm rounded-2xl bg-[var(--card)] border border-[var(--border)] p-6 space-y-4 text-xs max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">ตั้งแพ็กเกจบัญชี: {edit.row.ownerName || edit.row.ownerId}</h3>
               <button onClick={() => setEdit(null)} className="p-1 text-[var(--muted)] cursor-pointer">

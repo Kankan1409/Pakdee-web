@@ -222,7 +222,7 @@ export function SlipVerificationView({
               <h1 className="text-xl font-black text-[var(--foreground)] tracking-tight">
                 ระบบตรวจสลิปโอนเงิน (AI & PromptPay Slip Verification)
               </h1>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/25">
+              <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/25">
                 <Sparkles className="w-3 h-3 text-amber-500" /> AI OCR Vision 2.0
               </span>
             </div>
@@ -307,13 +307,13 @@ export function SlipVerificationView({
 
       {/* 3. Filter Toolbar & Slips Table */}
       <div className="bg-[var(--card)] border border-[var(--border)] rounded-3xl overflow-hidden shadow-sm">
-        <div className="p-4 border-b border-[var(--border)] bg-[var(--subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-4 border-b border-[var(--border)] bg-[var(--subtle)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Tabs */}
-          <div className="flex items-center gap-1 bg-[var(--card)] p-1 rounded-2xl border border-[var(--border)] text-xs">
+          <div className="flex items-center gap-1 overflow-x-auto max-w-full bg-[var(--card)] p-1 rounded-2xl border border-[var(--border)] text-xs">
             <button
               type="button"
               onClick={() => setActiveTab("all")}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer ${activeTab === "all"
+              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${activeTab === "all"
                   ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs"
                   : "text-[var(--muted)] hover:text-[var(--foreground)]"
                 }`}
@@ -323,7 +323,7 @@ export function SlipVerificationView({
             <button
               type="button"
               onClick={() => setActiveTab("pending")}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1 ${activeTab === "pending"
+              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1 ${activeTab === "pending"
                   ? "bg-amber-500 text-white shadow-2xs"
                   : "text-[var(--muted)] hover:text-[var(--foreground)]"
                 }`}
@@ -336,7 +336,7 @@ export function SlipVerificationView({
             <button
               type="button"
               onClick={() => setActiveTab("verified")}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1 ${activeTab === "verified"
+              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1 ${activeTab === "verified"
                   ? "bg-emerald-600 text-white shadow-2xs"
                   : "text-[var(--muted)] hover:text-[var(--foreground)]"
                 }`}
@@ -349,7 +349,7 @@ export function SlipVerificationView({
             <button
               type="button"
               onClick={() => setActiveTab("failed")}
-              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center gap-1 ${activeTab === "failed"
+              className={`px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1 ${activeTab === "failed"
                   ? "bg-rose-600 text-white shadow-2xs"
                   : "text-[var(--muted)] hover:text-[var(--foreground)]"
                 }`}
@@ -362,7 +362,7 @@ export function SlipVerificationView({
           </div>
 
           {/* Search Bar */}
-          <div className="relative w-full sm:w-72">
+          <div className="relative w-full lg:w-72">
             <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[var(--muted)] pointer-events-none" />
             <input
               type="text"
@@ -385,7 +385,7 @@ export function SlipVerificationView({
 
         {/* Table Content */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full min-w-[820px] text-left border-collapse text-xs [&_th]:whitespace-nowrap">
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--card)] text-[11px] font-bold text-[var(--muted)] uppercase tracking-wider">
                 <th className="p-3.5">ห้องพัก & ผู้เช่า</th>

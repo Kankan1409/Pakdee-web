@@ -1747,7 +1747,7 @@ export default function DeveloperConsolePage() {
           {resetTarget && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
               <div className="absolute inset-0 bg-black/60" onClick={() => !resetBusy && setResetTarget(null)} />
-              <div className="relative w-full max-w-lg rounded-2xl bg-[var(--card)] border-2 border-rose-500/40 shadow-2xl p-6 space-y-4 text-xs">
+              <div className="relative w-full max-w-lg rounded-2xl bg-[var(--card)] border-2 border-rose-500/40 shadow-2xl p-6 space-y-4 text-xs max-h-[calc(100dvh-2rem)] overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold">คืนฐาน {resetTarget} ให้ลูกค้าใหม่</h3>
                   <button onClick={() => !resetBusy && setResetTarget(null)} className="p-1.5 rounded-lg text-[var(--muted)] cursor-pointer">
@@ -1968,7 +1968,7 @@ export default function DeveloperConsolePage() {
       {lineEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="fixed inset-0 bg-black/60" onClick={() => !busy && setLineEdit(null)} />
-          <div className="relative w-full max-w-lg bg-[var(--card)] rounded-2xl p-5 space-y-4 shadow-2xl border border-[var(--border)]">
+          <div className="relative w-full max-w-lg bg-[var(--card)] rounded-2xl p-5 space-y-4 shadow-2xl border border-[var(--border)] max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-base font-bold">LINE OA — {lineEdit.branch.name}</h2>

@@ -914,7 +914,7 @@ export function ExecutiveDashboard({
 
             return (
               <>
-                <div className="pt-2 grid grid-cols-6 gap-2 text-center text-xs">
+                <div className="pt-2 grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
                   {monthlyTrends.map((d, idx) => (
                     <div
                       key={idx}

@@ -1210,7 +1210,7 @@ export function MeterSpreadsheetView({
       {undoRow && undoRecord && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
           <div className="fixed inset-0 bg-black/70" onClick={() => !undoBusy && setUndoRoomId(null)} />
-          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border-2 border-rose-500/40 rounded-3xl p-6 shadow-2xl z-10 space-y-4 text-xs">
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border-2 border-rose-500/40 rounded-3xl p-6 shadow-2xl z-10 space-y-4 text-xs max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">ย้อนกลับเลขมิเตอร์ ห้อง {undoRow.roomNumber}</h3>
               <button type="button" onClick={() => setUndoRoomId(null)} disabled={undoBusy} className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
@@ -1264,7 +1264,7 @@ export function MeterSpreadsheetView({
       {resetRow && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
           <div className="fixed inset-0 bg-black/70" onClick={() => setResetRoomId(null)} />
-          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border-2 border-rose-500/40 rounded-3xl p-6 shadow-2xl z-10 space-y-4 text-xs">
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border-2 border-rose-500/40 rounded-3xl p-6 shadow-2xl z-10 space-y-4 text-xs max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">ตั้งเลขเริ่มต้น / รีเซ็ตมิเตอร์ ห้อง {resetRow.roomNumber}</h3>
               <button type="button" onClick={() => setResetRoomId(null)} className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">

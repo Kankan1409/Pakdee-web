@@ -145,7 +145,7 @@ export function AddRoomModal({ isOpen, onClose, onAddRoom, onAddBatchRooms, room
   if (activeRoomTypes.length === 0) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-        <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-sm shadow-2xl p-6 text-center space-y-3">
+        <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] w-full max-w-sm shadow-2xl p-6 text-center space-y-3 max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
             <Building className="w-5 h-5" />
           </div>

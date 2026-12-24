@@ -162,7 +162,7 @@ export function DatabaseInspectorModal({ isOpen, onClose }: DatabaseInspectorMod
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-3xl w-full max-w-6xl shadow-2xl overflow-hidden flex flex-col h-[90vh]">
+      <div className="bg-[var(--card)] border border-[var(--border)] rounded-3xl w-full max-w-6xl shadow-2xl flex flex-col h-[90vh] max-h-[calc(100dvh-2rem)] overflow-y-auto">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between shrink-0 bg-[var(--header)]">
           <div className="flex items-center gap-3">

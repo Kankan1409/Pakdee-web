@@ -361,12 +361,12 @@ export function BranchSelectorView({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
       {/* 1. Top Navbar with Official PAKDEE Branding */}
-      <header className="w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 sm:px-8 py-3.5 flex items-center justify-between sticky top-0 z-30 shadow-xs">
+      <header className="w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-8 py-3 sm:py-3.5 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-xs">
         {/* Brand Logo AP */}
-        <PakdeeLogo size="sm" showText={true} subtitle="APARTMENT MANAGEMENT" />
+        <div className="min-w-0 overflow-hidden"><PakdeeLogo size="sm" showText={true} subtitle="APARTMENT MANAGEMENT" /></div>
 
         {/* User Profile & Actions */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           {billingPanel && (
             <button
               type="button"
@@ -381,11 +381,11 @@ export function BranchSelectorView({
               <span className="hidden sm:inline">{showBilling ? "กลับไปเลือกสาขา" : "แพ็กเกจ & อัปเกรด"}</span>
             </button>
           )}
-          <div className="flex items-center gap-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 px-3.5 py-1.5 rounded-full shadow-xs text-xs font-semibold">
+          <div className="flex items-center gap-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 p-1 md:px-3.5 md:py-1.5 rounded-full shadow-xs text-xs font-semibold" title={currentUser?.name || ""}>
             <div className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px] font-bold shadow-xs">
               {currentUser?.avatarText || "พด"}
             </div>
-            <div className="flex flex-col text-left">
+            <div className="hidden md:flex flex-col text-left whitespace-nowrap">
               <span className="leading-tight">{currentUser?.name || "คุณพักดี มีสุข"}</span>
               <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-normal leading-none">
                 {currentUser?.roleTitle || "เจ้าของหอพัก (Owner)"}
@@ -434,9 +434,9 @@ export function BranchSelectorView({
 
       {/* 3. Main Center Container Card (PAKDEE Bento UI) */}
       <div className="max-w-5xl w-full mx-auto px-4 pb-16 flex-1">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-8 shadow-sm">
           {/* Top Card Action Bar */}
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-5 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-5 mb-6">
             <div className="flex items-center gap-2 text-slate-700 dark:text-slate-200 font-bold text-sm">
               <Building2 className="w-4 h-4 text-emerald-500" />
               <span>สาขาหอพักทั้งหมดในระบบ ({branches.length} สาขา)</span>
@@ -445,7 +445,7 @@ export function BranchSelectorView({
             {branchFull ? (
               <button
                 onClick={openUpgrade}
-                className="bg-slate-600 hover:bg-slate-500 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+                className="justify-center bg-slate-600 hover:bg-slate-500 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm"
               >
                 <span>
                   ครบ {usedBranches}/{branchQuota?.branchLimit} สาขา · อัปเกรดเป็น {nextPlanName}
@@ -454,7 +454,7 @@ export function BranchSelectorView({
             ) : (
               <button
                 onClick={() => setIsModalOpen(true)}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-emerald-600/20"
+                className="justify-center bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-emerald-600/20"
               >
                 <Plus className="w-4 h-4" />
                 <span>
@@ -1181,7 +1181,7 @@ export function BranchSelectorView({
       {/* 5. Security Modal: Delete Branch Confirmation with Login Password */}
       {branchToDelete && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg shadow-2xl p-6 sm:p-7 animate-in zoom-in-95 duration-150">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg shadow-2xl p-6 sm:p-7 animate-in zoom-in-95 duration-150 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             {/* Header */}
             <div className="flex items-center gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
               <div className="w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center font-bold">

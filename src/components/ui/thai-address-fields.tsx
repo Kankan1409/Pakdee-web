@@ -91,15 +91,15 @@ export function ThaiAddressFields({
         <span className="text-xs font-bold text-[var(--foreground)]">{title}</span>
       </div>
 
-      <div className={`grid grid-cols-6 ${compact ? "gap-2" : "gap-3"}`}>
-        {field("houseNo", "บ้านเลขที่", "col-span-2", { placeholder: "เช่น 182/35", required: true, maxLength: 40 })}
+      <div className={`grid grid-cols-2 sm:grid-cols-6 ${compact ? "gap-2" : "gap-3"}`}>
+        {field("houseNo", "บ้านเลขที่", "col-span-1 sm:col-span-2", { placeholder: "เช่น 182/35", required: true, maxLength: 40 })}
         {field("moo", "หมู่", "col-span-1", { placeholder: "3", maxLength: 10 })}
-        {field("soi", "ซอย", "col-span-3", { placeholder: "เช่น สุขุมวิท 71" })}
-        {field("road", "ถนน", "col-span-3", { placeholder: "เช่น สุขุมวิท" })}
-        {field("subdistrict", bkk ? "แขวง" : "ตำบล / แขวง", "col-span-3", { placeholder: bkk ? "เช่น พระโขนงเหนือ" : "เช่น ในเมือง", required: true })}
-        {field("district", bkk ? "เขต" : "อำเภอ / เขต", "col-span-2", { placeholder: bkk ? "เช่น วัฒนา" : "เช่น เมือง", required: true })}
-        {field("province", "จังหวัด", "col-span-2", { placeholder: "เช่น ขอนแก่น", required: true })}
-        {field("postalCode", "รหัสไปรษณีย์", "col-span-2", { placeholder: "10110", required: true, maxLength: 5, numeric: true })}
+        {field("soi", "ซอย", "col-span-2 sm:col-span-3", { placeholder: "เช่น สุขุมวิท 71" })}
+        {field("road", "ถนน", "col-span-2 sm:col-span-3", { placeholder: "เช่น สุขุมวิท" })}
+        {field("subdistrict", bkk ? "แขวง" : "ตำบล / แขวง", "col-span-1 sm:col-span-3", { placeholder: bkk ? "เช่น พระโขนงเหนือ" : "เช่น ในเมือง", required: true })}
+        {field("district", bkk ? "เขต" : "อำเภอ / เขต", "col-span-1 sm:col-span-2", { placeholder: bkk ? "เช่น วัฒนา" : "เช่น เมือง", required: true })}
+        {field("province", "จังหวัด", "col-span-1 sm:col-span-2", { placeholder: "เช่น ขอนแก่น", required: true })}
+        {field("postalCode", "รหัสไปรษณีย์", "col-span-1 sm:col-span-2", { placeholder: "10110", required: true, maxLength: 5, numeric: true })}
       </div>
 
       {value && (
