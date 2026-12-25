@@ -29,6 +29,8 @@ import {
 import { PakdeeLogo } from "@/components/ui/pakdee-logo";
 import { expandChange } from "@/lib/audit-log";
 import { BillingPanel } from "./billing-panel";
+import { CustomerLogsPanel, type CustomerLogRow } from "./customer-logs-panel";
+import { Badge, DateRange, inDateRange, Pager, showChangeValue } from "./log-ui";
 import { copyText } from "@/lib/copy-text";
 
 /**
@@ -96,118 +98,6 @@ interface DevLogRow {
   error: string | null;
   ip: string | null;
 }
-
-interface CustomerLogRow {
-  id: number;
-  db: string;
-  created_at: string;
-  property_id: string | null;
-  branch_name: string;
-  user_id: string | null;
-  user_name: string;
-  user_role: string;
-  user_role_title: string;
-  action: string;
-  entity: string;
-  entity_id: string | null;
-  description: string;
-  changes: { field: string; from: any; to: any }[] | null;
-}
-const CUSTOMER_ACTION_TH: Record<string, string> = {
-  CREATE: "สร้าง",
-  UPDATE: "แก้ไข",
-  DELETE: "ลบ",
-  SEND: "ส่ง LINE",
-  PAYMENT: "รับชำระ",
-  VERIFY: "ตรวจสลิป",
-  RESET: "รีเซ็ตระบบ",
-};
-const CUSTOMER_ENTITY_TH: Record<string, string> = {
-  SETTINGS: "ตั้งค่าหอพัก",
-  CONTRACT: "สัญญาเช่า",
-  ROOM: "ห้องพัก",
-  TENANT: "ผู้เช่า",
-  INVOICE: "ใบแจ้งหนี้",
-  METER: "มิเตอร์",
-  REPAIR: "แจ้งซ่อม",
-  PROPERTY: "สาขา",
-  SYSTEM: "ทั้งระบบ",
-};
-
-/** ค่าใน "ดูค่าที่เปลี่ยน": ว่าง → (ว่าง) · JSON แบบเก่าที่ถูกตัดท้าย (อ่านไม่ออก) → ข้อความแทน */
-const showChangeValue = (v: unknown) => {
-  const s = String(v ?? "").trim();
-  if (!s) return "(ว่าง)";
-  if (/^[[{]/.test(s) && /"\w+":/.test(s)) return "(บันทึกแบบเก่า — ดูรายละเอียดไม่ได้)";
-  return s;
-};
-
-/** แบ่งหน้าตาราง: "แสดง 1–20 จาก 135" + ก่อนหน้า / เลขหน้า / ถัดไป + จำนวนต่อหน้า */
-function Pager({
-  total,
-  page,
-  size,
-  onPage,
-  onSize,
-}: {
-  total: number;
-  page: number;
-  size: number;
-  onPage: (p: number) => void;
-  onSize: (n: number) => void;
-}) {
-  const pages = Math.max(1, Math.ceil(total / size));
-  const cur = Math.min(page, pages);
-  if (total === 0) return null;
-  // เลขหน้าที่แสดง: หน้าแรก, รอบ ๆ หน้าปัจจุบัน, หน้าสุดท้าย
-  const nums = Array.from(new Set([1, cur - 1, cur, cur + 1, pages].filter((n) => n >= 1 && n <= pages))).sort((a, b) => a - b);
-  const btn = "min-w-[32px] h-8 px-2 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
-  return (
-    <div className="px-4 py-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3 text-xs">
-      <div className="flex items-center gap-2 text-[var(--muted)]">
-        แสดง {(cur - 1) * size + 1}–{Math.min(cur * size, total)} จาก {total.toLocaleString()} รายการ
-        <select
-          value={size}
-          onChange={(e) => onSize(Number(e.target.value))}
-          className="px-2 py-1 rounded-lg bg-[var(--subtle)] border border-[var(--border)] cursor-pointer"
-        >
-          {[20, 50, 100].map((n) => (
-            <option key={n} value={n}>
-              {n} / หน้า
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="flex items-center gap-1">
-        <button className={btn + " border-[var(--border)]"} disabled={cur <= 1} onClick={() => onPage(cur - 1)}>
-          ‹ ก่อนหน้า
-        </button>
-        {nums.map((n, i) => (
-          <React.Fragment key={n}>
-            {i > 0 && n - nums[i - 1] > 1 && <span className="px-1 text-[var(--muted)]">…</span>}
-            <button
-              className={btn + (n === cur ? " bg-emerald-600 border-emerald-600 text-white" : " border-[var(--border)]")}
-              onClick={() => onPage(n)}
-            >
-              {n}
-            </button>
-          </React.Fragment>
-        ))}
-        <button className={btn + " border-[var(--border)]"} disabled={cur >= pages} onClick={() => onPage(cur + 1)}>
-          ถัดไป ›
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** วันที่ (เวลาไทย) ของ log เป็น yyyy-mm-dd */
-const bkkDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
-const inDateRange = (iso: string, from: string, to: string) => {
-  const d = bkkDay(iso);
-  return (!from || d >= from) && (!to || d <= to);
-};
-
 /** ชื่อการกระทำใน log (ภาษาไทย) */
 const ACTION_LABELS: Record<string, string> = {
   login: "เข้าสู่ระบบ",
@@ -271,17 +161,6 @@ const thaiDate = (iso: string) => {
     : "-";
 };
 
-function Badge({ tone, children }: { tone: "ok" | "warn" | "muted" | "info" | "danger"; children: React.ReactNode }) {
-  const cls = {
-    ok: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
-    warn: "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30",
-    muted: "bg-[var(--subtle)] text-[var(--muted)] border-[var(--border)]",
-    info: "bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30",
-    danger: "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30",
-  }[tone];
-  return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cls}`}>{children}</span>;
-}
-
 export default function DeveloperConsolePage() {
   const [code, setCode] = useState("");
   const [codeInput, setCodeInput] = useState("");
@@ -300,7 +179,7 @@ export default function DeveloperConsolePage() {
   const [logsError, setLogsError] = useState("");
   const [logDevFilter, setLogDevFilter] = useState("all");
   const [logSearch, setLogSearch] = useState("");
-  // แบ่งหน้า log (ทั้ง dev และลูกค้า) — เปลี่ยนตัวกรอง/แท็บ = กลับหน้า 1
+  // แบ่งหน้า log dev — เปลี่ยนตัวกรอง/แท็บ = กลับหน้า 1
   const [logPage, setLogPage] = useState(1);
   const [logPageSize, setLogPageSize] = useState(20);
   const [logKind, setLogKind] = useState<"dev" | "customer">("dev");
@@ -309,10 +188,6 @@ export default function DeveloperConsolePage() {
   // กรองวันที่ (yyyy-mm-dd ตามเวลาไทย) — ว่าง = ไม่จำกัด
   const [logFrom, setLogFrom] = useState("");
   const [logTo, setLogTo] = useState("");
-  const [custLogs, setCustLogs] = useState<CustomerLogRow[]>([]);
-  const [custMissing, setCustMissing] = useState<string[]>([]);
-  const [custRoleFilter, setCustRoleFilter] = useState("all");
-  const [openChanges, setOpenChanges] = useState<number | null>(null);
 
   // modals
   const [lineEdit, setLineEdit] = useState<{ db: string; branch: BranchRow } | null>(null);
@@ -359,45 +234,39 @@ export default function DeveloperConsolePage() {
   }, []);
 
   const loadLogs = useCallback(async () => {
-    if (!code) return;
+    // log ลูกค้าโหลดเองทีละบัญชี (customer-logs-panel.tsx)
+    if (!code || logKind !== "dev") return;
     setLogsLoading(true);
     setLogsError("");
     try {
-      if (logKind === "customer") {
-        const r = await callDev({ code, action: "customerLogs", from: logFrom, to: logTo });
-        setCustLogs(r.logs || []);
-        setCustMissing(r.missingDbs || []);
-        if (r.errors?.length) setLogsError(r.errors.join(" · "));
-      } else {
-        const [r, c] = await Promise.all([
-          callDev({ code, action: "logs", from: logFrom, to: logTo }),
-          callDev({ code, action: "customerLogs", from: logFrom, to: logTo }).catch(() => ({ logs: [] })),
-        ]);
-        setDevInAccount(
-          ((c.logs || []) as CustomerLogRow[])
-            .filter((l) => l.user_role === "dev")
-            .map((l) => {
-              const dev = l.user_role_title.match(/^ผู้ดูแลระบบ (.+) ทำแทน$/)?.[1] || l.user_name.match(/^dev (.+?) \(/)?.[1] || "";
-              const account = l.user_name.match(/\(ในบัญชี (.+)\)$/)?.[1] || "";
-              return {
-                id: `c-${l.db}-${l.id}`,
-                created_at: l.created_at,
-                dev_name: dev,
-                action: "inAccount",
-                target: `บัญชี ${l.user_id || "-"}${account ? ` (${account})` : ""} · ${l.branch_name || l.property_id || "-"}`,
-                detail: { description: l.description },
-                changes: l.changes,
-                success: true,
-                error: null,
-                ip: null,
-              };
-            })
-        );
-        setLogs(r.logs || []);
-        setLogDevs(r.devs || []);
-        setLogsNeedSql(Boolean(r.needsSql));
-        if (r.error) setLogsError(r.error);
-      }
+      const [r, c] = await Promise.all([
+        callDev({ code, action: "logs", from: logFrom, to: logTo }),
+        callDev({ code, action: "devInAccountLogs", from: logFrom, to: logTo }).catch(() => ({ logs: [] })),
+      ]);
+      setDevInAccount(
+        ((c.logs || []) as CustomerLogRow[])
+          .filter((l) => l.user_role === "dev")
+          .map((l) => {
+            const dev = l.user_role_title.match(/^ผู้ดูแลระบบ (.+) ทำแทน$/)?.[1] || l.user_name.match(/^dev (.+?) \(/)?.[1] || "";
+            const account = l.user_name.match(/\(ในบัญชี (.+)\)$/)?.[1] || "";
+            return {
+              id: `c-${l.db}-${l.id}`,
+              created_at: l.created_at,
+              dev_name: dev,
+              action: "inAccount",
+              target: `บัญชี ${l.user_id || "-"}${account ? ` (${account})` : ""} · ${l.branch_name || l.property_id || "-"}`,
+              detail: { description: l.description },
+              changes: l.changes,
+              success: true,
+              error: null,
+              ip: null,
+            };
+          })
+      );
+      setLogs(r.logs || []);
+      setLogDevs(r.devs || []);
+      setLogsNeedSql(Boolean(r.needsSql));
+      if (r.error) setLogsError(r.error);
     } catch (e: any) {
       setLogsError(e.message);
     } finally {
@@ -406,7 +275,7 @@ export default function DeveloperConsolePage() {
   }, [code, logKind, logFrom, logTo]);
   useEffect(() => {
     setLogPage(1);
-  }, [logKind, logFrom, logTo, logSearch, logDevFilter, custRoleFilter, logPageSize]);
+  }, [logKind, logFrom, logTo, logSearch, logDevFilter, logPageSize]);
   useEffect(() => {
     if (tab === "logs") void loadLogs();
   }, [tab, loadLogs]);
@@ -1407,69 +1276,9 @@ export default function DeveloperConsolePage() {
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center gap-1.5 text-xs">
-                  <span className="text-[var(--muted)]">วันที่</span>
-                  <input
-                    type="date"
-                    value={logFrom}
-                    max={logTo || undefined}
-                    onChange={(e) => setLogFrom(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs"
-                  />
-                  <span className="text-[var(--muted)]">ถึง</span>
-                  <input
-                    type="date"
-                    value={logTo}
-                    min={logFrom || undefined}
-                    onChange={(e) => setLogTo(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs"
-                  />
-                  {[
-                    ["วันนี้", 0],
-                    ["7 วัน", 6],
-                    ["30 วัน", 29],
-                  ].map(([label, back]) => (
-                    <button
-                      key={String(label)}
-                      type="button"
-                      onClick={() => {
-                        const today = bkkDay(new Date().toISOString());
-                        const start = new Date(`${today}T00:00:00Z`);
-                        start.setUTCDate(start.getUTCDate() - Number(back));
-                        setLogFrom(start.toISOString().slice(0, 10));
-                        setLogTo(today);
-                      }}
-                      className="px-2 py-1.5 rounded-lg border border-[var(--border)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--subtle)]"
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  {(logFrom || logTo) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLogFrom("");
-                        setLogTo("");
-                      }}
-                      className="px-2 py-1.5 rounded-lg text-[11px] text-rose-600 cursor-pointer"
-                    >
-                      ล้าง
-                    </button>
-                  )}
-                </div>
-                {logKind === "customer" ? (
-                  <select
-                    value={custRoleFilter}
-                    onChange={(e) => setCustRoleFilter(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-[var(--subtle)] border border-[var(--border)] text-xs cursor-pointer"
-                  >
-                    <option value="all">ทุกคน</option>
-                    <option value="owner">เจ้าของ</option>
-                    <option value="manager">ผู้จัดการ/ผู้ดูแล</option>
-                    <option value="system">ระบบอัตโนมัติ / LINE</option>
-                    <option value="dev">dev ทำแทนลูกค้า</option>
-                  </select>
-                ) : (
+                {logKind === "dev" && (
+                <>
+                <DateRange from={logFrom} to={logTo} onChange={(f, t) => { setLogFrom(f); setLogTo(t); }} />
                 <select
                   value={logDevFilter}
                   onChange={(e) => setLogDevFilter(e.target.value)}
@@ -1483,7 +1292,6 @@ export default function DeveloperConsolePage() {
                   ))}
                   <option value="__unknown">ใส่รหัสผิด (ไม่รู้ว่าใคร)</option>
                 </select>
-                )}
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
                   <input
@@ -1500,128 +1308,12 @@ export default function DeveloperConsolePage() {
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${logsLoading ? "animate-spin" : ""}`} /> รีเฟรช
                 </button>
+                </>
+                )}
               </div>
 
               {logKind === "customer" ? (
-                <>
-                  {custMissing.length > 0 && (
-                    <div className="px-4 py-3 text-xs bg-amber-500/10 border-b border-amber-500/30 text-amber-700 dark:text-amber-400">
-                      ฐาน {custMissing.join(", ")} ยังไม่ได้สร้างตาราง log ลูกค้า — รัน <code className="font-mono">docs/supabase_audit_logs.sql</code> ใน SQL Editor ของฐานนั้น
-                    </div>
-                  )}
-                  {logsError && <div className="px-4 py-3 text-xs text-rose-600">{logsError}</div>}
-                  {(() => {
-                    const q = logSearch.trim().toLowerCase();
-                    const rows = custLogs.filter((l) => {
-                      if (!inDateRange(l.created_at, logFrom, logTo)) return false;
-                      if (custRoleFilter !== "all" && l.user_role !== custRoleFilter) return false;
-                      if (!q) return true;
-                      return [l.user_name, l.user_id, l.user_role_title, l.branch_name, l.db, l.description, l.entity_id, JSON.stringify(l.changes || "")]
-                        .join(" ")
-                        .toLowerCase()
-                        .includes(q);
-                    });
-                    return (
-                      <>
-                      <table className="w-full text-xs">
-                        <thead className="text-[11px] text-[var(--muted)] bg-[var(--subtle)] border-b border-[var(--border)]">
-                          <tr>
-                            <th className="px-4 py-3 text-left font-semibold">เวลา</th>
-                            <th className="px-4 py-3 text-left font-semibold">ผู้ทำ</th>
-                            <th className="px-4 py-3 text-left font-semibold">ฐาน / สาขา</th>
-                            <th className="px-4 py-3 text-left font-semibold">การกระทำ</th>
-                            <th className="px-4 py-3 text-left font-semibold">รายละเอียด</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[var(--border)]">
-                          {rows.length === 0 ? (
-                            <tr>
-                              <td colSpan={5} className="px-4 py-8 text-center text-[var(--muted)]">
-                                {logsLoading ? "กำลังโหลด..." : "ยังไม่มีบันทึก"}
-                              </td>
-                            </tr>
-                          ) : (
-                            rows.slice((logPage - 1) * logPageSize, logPage * logPageSize).map((l) => {
-                              const key = l.id * 100 + l.db.length;
-                              const hasChanges = Array.isArray(l.changes) && l.changes.length > 0;
-                              return (
-                                <tr key={`${l.db}-${l.id}`} className={l.action === "RESET" ? "bg-rose-500/5" : "align-top"}>
-                                  <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px]">
-                                    {new Date(l.created_at).toLocaleString("th-TH", {
-                                      timeZone: "Asia/Bangkok",
-                                      day: "2-digit",
-                                      month: "2-digit",
-                                      year: "numeric",
-                                      hour: "2-digit",
-                                      minute: "2-digit",
-                                      second: "2-digit",
-                                    })}
-                                  </td>
-                                  <td className="px-4 py-3 whitespace-nowrap">
-                                    <div className="font-semibold">{l.user_name || "-"}</div>
-                                    <div className="mt-0.5 flex items-center gap-1">
-                                      <Badge tone={l.user_role === "owner" ? "info" : l.user_role === "manager" ? "warn" : l.user_role === "dev" ? "danger" : "muted"}>
-                                        {l.user_role_title || l.user_role}
-                                      </Badge>
-                                      {l.user_id && <span className="font-mono text-[10px] text-[var(--muted)]">{l.user_id}</span>}
-                                    </div>
-                                  </td>
-                                  <td className="px-4 py-3 whitespace-nowrap">
-                                    <div className="font-mono font-bold">{l.db}</div>
-                                    <div className="text-[11px] text-[var(--muted)]">
-                                      {l.branch_name || "-"} {l.property_id ? <span className="font-mono">({l.property_id})</span> : null}
-                                    </div>
-                                  </td>
-                                  <td className="px-4 py-3 whitespace-nowrap">
-                                    <Badge tone={l.action === "RESET" || l.action === "DELETE" ? "danger" : l.action === "UPDATE" ? "warn" : "info"}>
-                                      {CUSTOMER_ACTION_TH[l.action] || l.action}
-                                    </Badge>
-                                    <div className="text-[11px] text-[var(--muted)] mt-0.5">{CUSTOMER_ENTITY_TH[l.entity] || l.entity}</div>
-                                  </td>
-                                  <td className="px-4 py-3">
-                                    <div>{l.description}</div>
-                                    {hasChanges && (
-                                      <>
-                                        <button
-                                          onClick={() => setOpenChanges(openChanges === key ? null : key)}
-                                          className="mt-1 text-[11px] text-emerald-600 hover:underline cursor-pointer"
-                                        >
-                                          {openChanges === key ? "ซ่อน" : `ดูค่าที่เปลี่ยน (${l.changes!.flatMap(expandChange).length})`}
-                                        </button>
-                                        {openChanges === key && (
-                                          <table className="mt-2 w-full text-[11px] border border-[var(--border)] rounded-lg overflow-hidden">
-                                            <thead className="bg-[var(--subtle)] text-[var(--muted)]">
-                                              <tr>
-                                                <th className="px-2 py-1.5 text-left font-semibold">ช่อง</th>
-                                                <th className="px-2 py-1.5 text-left font-semibold">ค่าเดิม</th>
-                                                <th className="px-2 py-1.5 text-left font-semibold">ค่าใหม่</th>
-                                              </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-[var(--border)]">
-                                              {l.changes!.flatMap(expandChange).map((c, i) => (
-                                                <tr key={i}>
-                                                  <td className="px-2 py-1.5 font-semibold ">{c.field}</td>
-                                                  <td className="px-2 py-1.5 text-rose-600 break-all">{showChangeValue(c.from)}</td>
-                                                  <td className="px-2 py-1.5 text-emerald-600 break-all">{showChangeValue(c.to)}</td>
-                                                </tr>
-                                              ))}
-                                            </tbody>
-                                          </table>
-                                        )}
-                                      </>
-                                    )}
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          )}
-                        </tbody>
-                      </table>
-                      <Pager total={rows.length} page={logPage} size={logPageSize} onPage={setLogPage} onSize={setLogPageSize} />
-                      </>
-                    );
-                  })()}
-                </>
+                <CustomerLogsPanel call={(b) => callDev({ code, ...b })} accounts={data.accounts} />
               ) : logsNeedSql ? (
                 <div className="p-6 text-xs space-y-1">
                   <div className="font-bold text-amber-600">ยังไม่ได้สร้างตารางเก็บ log</div>

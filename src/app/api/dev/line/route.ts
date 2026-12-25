@@ -9,6 +9,7 @@ import { clearLineSuspensionCache } from "@/lib/line/account-suspension";
 import { createImpersonationToken } from "@/lib/impersonation";
 import { buildSessionForAccount } from "@/lib/session-builder";
 import { parseStaffTags } from "@/lib/staff";
+import { readCustomerLogs } from "@/lib/customer-logs";
 import { hashPassword } from "@/lib/password";
 import { applyExpiredPlans, getBillingConfig, ownerAccountStatus, saveBillingConfig, setAccountPlan } from "@/lib/billing";
 import { saveSystemLine, systemLineSummary } from "@/lib/system-line";
@@ -731,7 +732,6 @@ export async function POST(req: NextRequest) {
   return res;
 }
 
-/** log ฝั่งลูกค้า (audit_logs) ของทุกฐาน รวมกัน ล่าสุดก่อน — ฐานที่ยังไม่ได้รัน SQL บอกใน missingDbs */
 /** ช่วงวันที่ (yyyy-mm-dd เวลาไทย) → เวลาเริ่ม/จบสำหรับกรอง created_at */
 function dateRange(body: any): { from?: string; to?: string } {
   const ok = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
@@ -741,28 +741,38 @@ function dateRange(body: any): { from?: string; to?: string } {
   };
 }
 
-async function customerLogs(limitPerDb: number, range: { from?: string; to?: string } = {}) {
+/** log ของลูกค้าบัญชีเดียว (src/lib/customer-logs.ts) — ไม่มีทางดึงของทุกคนมารวมกัน */
+async function customerLogs(accountId: string, range: { from?: string; to?: string }) {
+  const mainDb = serviceClient(MAIN_DB_KEY);
+  if (!mainDb) return NextResponse.json({ ok: false, error: "ไม่มี service key ของฐานหลัก" }, { status: 500, headers: noStore });
+  const { data: profiles, error } = await mainDb.from("user_profiles").select("id, phone, role, data_db, assigned_branch_ids");
+  if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500, headers: noStore });
+  const r = await readCustomerLogs({
+    accountId,
+    range,
+    profiles: profiles || [],
+    dbKeys: listDatabases().map((d) => d.key),
+    client: serviceClient,
+  });
+  return NextResponse.json(r, { status: r.ok ? 200 : 404, headers: noStore });
+}
+
+/** เฉพาะสิ่งที่ dev แก้ในบัญชีลูกค้า (ทุกฐาน) — แสดงรวมในตาราง log ผู้ดูแลระบบ */
+async function devInAccountLogs(range: { from?: string; to?: string }) {
   const logs: any[] = [];
-  const missingDbs: string[] = [];
-  const errors: string[] = [];
   for (const cfg of listDatabases()) {
     const db = serviceClient(cfg.key);
     if (!db) continue;
-    let q = db.from("audit_logs").select("*");
+    let q = db.from("audit_logs").select("*").eq("user_role", "dev");
     if (range.from) q = q.gte("created_at", range.from);
     if (range.to) q = q.lte("created_at", range.to);
-    const { data, error } = await q.order("created_at", { ascending: false }).limit(Math.min(Math.max(limitPerDb, 1), 1000));
-    if (error) {
-      if (/audit_logs/.test(error.message)) missingDbs.push(cfg.key);
-      else errors.push(`${cfg.key}: ${error.message}`);
-      continue;
-    }
+    const { data, error } = await q.order("created_at", { ascending: false }).limit(500);
+    if (error || !data?.length) continue;
     const { data: props } = await db.from("properties").select("id, name");
     const nameOf = new Map((props || []).map((p: any) => [String(p.id), p.name]));
-    for (const l of data || []) logs.push({ ...l, db: cfg.key, branch_name: nameOf.get(String(l.property_id)) || "" });
+    for (const l of data) logs.push({ ...l, db: cfg.key, branch_name: nameOf.get(String(l.property_id)) || "" });
   }
-  logs.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-  return NextResponse.json({ ok: true, logs, missingDbs, errors }, { headers: noStore });
+  return NextResponse.json({ ok: true, logs }, { headers: noStore });
 }
 
 async function handleAction(req: NextRequest, body: any): Promise<NextResponse> {
@@ -784,7 +794,8 @@ async function handleAction(req: NextRequest, body: any): Promise<NextResponse> 
       const r = await readDevLogs(Number(body.limit) || 500, dateRange(body));
       return NextResponse.json({ ok: true, ...r, devs: devUsers().map((u) => u.name) }, { headers: noStore });
     }
-    if (body.action === "customerLogs") return await customerLogs(Number(body.limit) || 500, dateRange(body));
+    if (body.action === "customerLogs") return await customerLogs(String(body.accountId || ""), dateRange(body));
+    if (body.action === "devInAccountLogs") return await devInAccountLogs(dateRange(body));
     // ---------- แพ็กเกจ & ราคา (src/lib/billing.ts) ----------
     if (body.action === "billingGet") {
       await applyExpiredPlans().catch(() => 0);

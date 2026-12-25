@@ -60,6 +60,7 @@ import { useAuth } from "@/lib/auth-context";
 import { FINANCE_TABS, isFinanceHidden } from "@/lib/dev-privacy";
 import { firstIncompleteStep } from "@/lib/branch-setup";
 import { staffCanOpenTab } from "@/lib/staff";
+import { setAuditPage } from "@/lib/audit-pages";
 import { accountAuthHeader } from "@/lib/account-auth";
 import { rentalHiddenTabs, hasDaily, hasMonthly, roomAllowsDaily, roomAllowsMonthly } from "@/lib/rental-mode";
 import { activeContractForRoom, orphanedOccupant, type OrphanedOccupant } from "@/lib/room-occupancy";
@@ -1097,6 +1098,7 @@ export default function HomePage() {
   // สลับสาขาแล้วแท็บยังเป็น "สาขา 2" ทั้งที่ใช้ "สาขา 1") → ตั้งใหม่ทุกครั้งที่หน้า / สาขา / ชื่อสาขาเปลี่ยน
   useEffect(() => {
     if (typeof window === "undefined" || !isAuthenticated) return;
+    setAuditPage(isBranchSelectorOpen ? "branches" : currentTab); // log ลูกค้ารู้ว่าทำที่หน้าไหน
     const config = isBranchSelectorOpen ? ROUTE_CONFIG["branches"] : ROUTE_CONFIG[currentTab] || ROUTE_CONFIG["room-grid"];
     if (!config) return;
     document.title = isBranchSelectorOpen

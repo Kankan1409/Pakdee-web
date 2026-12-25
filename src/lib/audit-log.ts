@@ -1,9 +1,10 @@
 import { supabase } from "@/lib/supabase";
-import { getSessionUser } from "@/lib/branch-ownership";
+import { effectiveOwner, getSessionUser } from "@/lib/branch-ownership";
+import { getAuditPage, guessAuditPage } from "@/lib/audit-pages";
 
 /**
  * บันทึกการใช้งานฝั่งลูกค้า (เจ้าของ / ผู้ดูแล) แบบเพิ่มได้อย่างเดียว — ตาราง audit_logs ในฐานของบัญชี
- * (docs/supabase_audit_logs.sql: RLS ให้ insert/select ได้ แต่ update/delete ไม่ได้ → แก้/ลบ log จากหน้าเว็บไม่ได้)
+ * (docs/supabase_audit_logs.sql: หน้าเว็บ insert ได้อย่างเดียว → อ่าน/แก้/ลบ log จากหน้าเว็บไม่ได้)
  *
  * ต่างจาก activity_logs เดิม (เก็บแค่ 50 รายการในเครื่อง, ชื่อซ้ำ id ทับกันได้, โดนปุ่มรีเซ็ตระบบลบ):
  * - insert ตรงทุกครั้ง ไม่ทับ ไม่ตัด
@@ -28,42 +29,56 @@ export interface AuditEntry {
 
 const ROLE_TITLE: Record<string, string> = { owner: "เจ้าของ", manager: "ผู้จัดการ/ผู้ดูแล" };
 
+/** เจ้าของสาขา (log จากระบบ/LINE ไม่มีคนล็อกอิน) — เก็บไว้ตอนเขียน ลบสาขาทีหลังก็ยังรู้ว่าเป็นของลูกค้าคนไหน */
+async function branchOwnerId(propertyId?: string): Promise<string | null> {
+  if (!propertyId) return null;
+  const { data } = await supabase.from("properties").select("owner_id").eq("id", propertyId).maybeSingle();
+  return data?.owner_id || null;
+}
+
+async function insertAuditRow(row: Record<string, unknown>): Promise<void> {
+  let { error } = await supabase.from("audit_logs").insert(row);
+  // ฐานที่ยังไม่ได้รัน docs/supabase_audit_logs_account_page.sql → เก็บแบบเดิม ไม่ให้ log หาย
+  if (error && /'account_id'|'page'/.test(error.message)) {
+    const legacy = { ...row };
+    delete legacy.account_id;
+    delete legacy.page;
+    ({ error } = await supabase.from("audit_logs").insert(legacy));
+  }
+  if (error && !/audit_logs/.test(error.message)) console.warn("[audit-log] เขียน log ไม่ได้:", error.message);
+}
+
 /** บันทึก log (ไม่สำเร็จ = เตือนใน console ไม่ทำให้งานหลักล้ม) */
 export async function writeAuditLog(entry: AuditEntry): Promise<void> {
   try {
     const user = typeof window !== "undefined" ? getSessionUser() : null;
     // dev เข้าบัญชีแทนลูกค้า (หน้าผู้ดูแลระบบ) → บันทึกว่าเป็น dev คนไหน ไม่ใช่ลูกค้าทำเอง
     const devName = String((user as any)?.impersonatedBy || "");
-    if (devName) {
-      const { error } = await supabase.from("audit_logs").insert({
-        property_id: entry.propertyId || null,
-        user_id: user?.id || null,
-        user_name: `dev ${devName} (ในบัญชี ${(user as any)?.name || user?.id})`,
-        user_role: "dev",
-        user_role_title: `ผู้ดูแลระบบ ${devName} ทำแทน`,
-        action: entry.action.slice(0, 20),
-        entity: entry.entity.slice(0, 30),
-        entity_id: entry.entityId || null,
-        description: entry.description,
-        changes: entry.changes && entry.changes.length ? entry.changes : null,
-      });
-      if (error && !/audit_logs/.test(error.message)) console.warn("[audit-log] เขียน log ไม่ได้:", error.message);
-      return;
-    }
     const role = String((user as any)?.role || (user ? "owner" : "system"));
-    const { error } = await supabase.from("audit_logs").insert({
+    const who = devName
+      ? {
+          user_name: `dev ${devName} (ในบัญชี ${(user as any)?.name || user?.id})`,
+          user_role: "dev",
+          user_role_title: `ผู้ดูแลระบบ ${devName} ทำแทน`,
+        }
+      : {
+          user_name: (user as any)?.name || (user ? "ผู้ใช้งาน" : "ระบบอัตโนมัติ / LINE"),
+          user_role: role,
+          user_role_title: ROLE_TITLE[role] || (role === "system" ? "ระบบ" : role),
+        };
+    await insertAuditRow({
+      // บัญชีเจ้าของ + หน้าที่ทำ → หน้าผู้ดูแลระบบแยก log ตามลูกค้า / ตามหน้าได้
+      account_id: effectiveOwner(user)?.id || (await branchOwnerId(entry.propertyId)),
+      page: getAuditPage() || guessAuditPage(entry.entity, entry.description) || null,
       property_id: entry.propertyId || null,
       user_id: user?.id || null,
-      user_name: (user as any)?.name || (user ? "ผู้ใช้งาน" : "ระบบอัตโนมัติ / LINE"),
-      user_role: role,
-      user_role_title: ROLE_TITLE[role] || (role === "system" ? "ระบบ" : role),
+      ...who,
       action: entry.action.slice(0, 20),
       entity: entry.entity.slice(0, 30),
       entity_id: entry.entityId || null,
       description: entry.description,
       changes: entry.changes && entry.changes.length ? entry.changes : null,
     });
-    if (error && !/audit_logs/.test(error.message)) console.warn("[audit-log] เขียน log ไม่ได้:", error.message);
   } catch (e: any) {
     console.warn("[audit-log] เขียน log ไม่ได้:", e?.message);
   }

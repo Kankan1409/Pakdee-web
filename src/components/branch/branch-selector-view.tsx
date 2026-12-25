@@ -468,7 +468,7 @@ export function BranchSelectorView({
             <div className="hidden md:flex flex-col text-left whitespace-nowrap">
               <span className="leading-tight">{currentUser?.name || "คุณพักดี มีสุข"}</span>
               <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-normal leading-none">
-                {currentUser?.roleTitle || "เจ้าของหอพัก (Owner)"}
+                {currentUser?.roleTitle || "เจ้าของหอพัก"}
               </span>
             </div>
           </div>

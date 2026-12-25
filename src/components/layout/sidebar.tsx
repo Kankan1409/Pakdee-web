@@ -522,7 +522,7 @@ export function Sidebar({
                   {currentUser?.name || "คุณพักดี มีสุข"}
                 </div>
                 <div className="text-[10px] text-[var(--muted)] truncate">
-                  {currentUser?.roleTitle || "เจ้าของหอพัก (Owner)"}
+                  {currentUser?.roleTitle || "เจ้าของหอพัก"}
                 </div>
               </div>
             </div>

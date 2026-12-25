@@ -23,7 +23,7 @@ export function buildSessionForAccount(
       email: account.email || `${account.phone}@pakdee.com`,
       phone: account.phone,
       role: isOwner ? "owner" : "manager",
-      roleTitle: isOwner ? "เจ้าของหอพัก (Owner / Super Admin)" : STAFF_ROLE_TITLE,
+      roleTitle: isOwner ? "เจ้าของหอพัก" : STAFF_ROLE_TITLE,
       avatarText: name.slice(0, 2) || "พด",
       assignedBranches: isOwner ? ["all"] : staff.branches,
       ownerId: isOwner ? undefined : String(owner.id),

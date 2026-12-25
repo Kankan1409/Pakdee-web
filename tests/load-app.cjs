@@ -2,8 +2,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-/** โหลดโค้ดจริงพร้อม import "@/…" ต่อเนื่อง · now = เวลาปัจจุบันจำลอง */
-function loadApp(file, mocks, now, env = {}) {
+/** โหลดโค้ดจริงพร้อม import "@/…" ต่อเนื่อง · now = เวลาปัจจุบันจำลอง · globals = ตัวแปรเบราว์เซอร์ (window ...) */
+function loadApp(file, mocks, now, env = {}, globals = {}) {
   class FakeDate extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
     static now() { return new Date(now).getTime(); }
@@ -17,6 +17,7 @@ function loadApp(file, mocks, now, env = {}) {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
     });
     vm.runInNewContext(outputText, {
+      ...globals,
       module, exports: module.exports, Date: FakeDate, Intl, Buffer, URL, setTimeout, clearTimeout, setInterval, clearInterval,
       process: { env }, console: { log() {}, warn() {}, error() {}, info() {} },
       fetch: async () => { throw new Error('no network in tests'); },

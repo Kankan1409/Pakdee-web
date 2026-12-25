@@ -994,7 +994,8 @@ export const DatabaseService = {
       } catch {}
     }
 
-    await this.logActivity("DELETE", "SETTINGS", `ลบข้อมูลสาขา ID: ${propertyId}`);
+    const deletedName = rawProps.find((p) => p.id === propertyId)?.name;
+    await this.logActivity("DELETE", "SETTINGS", `ลบสาขา ${deletedName ? `${deletedName} (${propertyId})` : propertyId}`, propertyId);
     return true;
   },
 
@@ -1353,14 +1354,20 @@ export const DatabaseService = {
       console.warn("[Supabase Relational] Batch delete rooms error:", err?.message);
     }
 
-    await this.logActivity("DELETE", "ROOM", `ลบห้องพักจำนวน ${roomIds.length} ห้องพร้อมกัน`);
+    await this.logActivity(
+      "DELETE",
+      "ROOM",
+      `ลบห้องพัก ${targets.length} ห้องพร้อมกัน: ${targets.map((t) => t.roomNumber).join(", ")}`,
+      targets[0]?.propertyId
+    );
     return { success: true };
   },
 
   async checkoutRoom(roomId: string): Promise<boolean> {
     const allRooms = this.getAllRawRooms();
     // บันทึกวันย้ายออกไว้ที่ตัวผู้เช่า (หน้า "ผู้เช่า" แสดงวันที่ออก แม้ไม่มีสัญญา)
-    const leaving = allRooms.find((r) => r.id === roomId)?.currentTenant;
+    const room = allRooms.find((r) => r.id === roomId);
+    const leaving = room?.currentTenant;
     if (leaving?.id) {
       const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
       const allTenants = getLocal<Tenant[]>(KEYS.TENANTS, []);
@@ -1379,7 +1386,7 @@ export const DatabaseService = {
     );
     setLocal(KEYS.ROOMS, updated);
 
-    await this.logActivity("UPDATE", "ROOM", `สรุปย้ายออกห้อง ID: ${roomId} และส่งต่อแผนกแม่บ้าน`);
+    await this.logActivity("UPDATE", "ROOM", `สรุปย้ายออกห้อง ${room?.roomNumber || roomId} และส่งต่อแผนกแม่บ้าน`, room?.propertyId);
     return true;
   },
 
